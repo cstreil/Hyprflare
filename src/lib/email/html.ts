@@ -53,8 +53,17 @@ const SAFE_AT_RULES = new Set([
 	"container", "scope", "starting-style", "page", "property", "counter-style",
 ]);
 
+/** Decode CSS escapes so color-scheme queries cannot hide behind `\70 refers-color-scheme`. */
+function decodeCssText(source: string): string {
+	return source.replace(/\\(?:([0-9a-f]{1,6})\s?|(.))/gi, (match: string, hex: string | undefined, char: string | undefined) => {
+		if (!hex) return char ?? "";
+		const code = parseInt(hex, 16);
+		return code <= 0x10ffff ? String.fromCodePoint(code) : match;
+	});
+}
+
 /** Only remove unsupported syntax at its declaration/rule boundary, not an entire sheet. */
-function transformCss(source: string, inline: boolean, resource: (value: string) => string | null, doc?: MailDocument, classScope = false, allowIndirect = false, onIndirect?: () => void): string {
+function transformCss(source: string, inline: boolean, resource: (value: string) => string | null, doc?: MailDocument, classScope = false, allowIndirect = false, onIndirect?: () => void, stripColorScheme = false): string {
 	try {
 		const ast = css.parse(source, {
 			context: inline ? "declarationList" : "stylesheet",
@@ -77,6 +86,11 @@ function transformCss(source: string, inline: boolean, resource: (value: string)
 						remove(); return css.walk.skip;
 					}
 					node.name = name;
+					// The reader renders mail on its own light "paper" and handles dark mode by inverting it.
+					// The sender's color-scheme queries follow the system setting and collide with that.
+					if (stripColorScheme && name === "media" && node.prelude && /prefers-color-scheme/i.test(decodeCssText(css.generate(node.prelude)))) {
+						remove(); return css.walk.skip;
+					}
 				}
 				if (node.type === "Raw") { remove(); return css.walk.skip; }
 				if (node.type === "Selector" && css.find(node, child =>
@@ -270,8 +284,9 @@ export function prepareEmailHtml(source: string, options: Options = {}) {
 				} else element.replaceWith(placeholder);
 				continue;
 			}
+			if (options.reader && /prefers-color-scheme/i.test(decodeCssText(element.getAttribute("media") ?? ""))) { element.remove(); continue; }
 			if (!options.reader && !options.forOutgoing) { element.remove(); continue; }
-			element.textContent = transformCss(element.textContent ?? "", false, resource, options.reader || outgoing ? doc : undefined, outgoing, allowIndirect, markIndirect);
+			element.textContent = transformCss(element.textContent ?? "", false, resource, options.reader || outgoing ? doc : undefined, outgoing, allowIndirect, markIndirect, options.reader);
 		}
 		// Editor placeholders preserve source addresses without loading them. Validate again on send.
 		for (const attr of [...RESOURCE_ATTRIBUTES, "srcset", "style"]) {
@@ -281,7 +296,7 @@ export function prepareEmailHtml(source: string, options: Options = {}) {
 		}
 		if (element.hasAttribute("style")) {
 			const original = element.getAttribute("style")!;
-			const safe = transformCss(original, true, resource, options.reader ? doc : undefined, false, allowIndirect, markIndirect);
+			const safe = transformCss(original, true, resource, options.reader ? doc : undefined, false, allowIndirect, markIndirect, options.reader);
 			if (options.editor && original !== safe) element.setAttribute("data-mailflare-style", encodeURIComponent(transformCss(original, true, value => {
 				try { const url = new URL(value); return ["http:", "https:"].includes(url.protocol) ? url.href : resource(value); }
 				catch { return resource(value); }

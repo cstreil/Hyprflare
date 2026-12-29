@@ -191,3 +191,23 @@ test("styled signatures are deterministic and editor copies are inert but export
 	assert.match(prepareEmailHtml(preview, { forOutgoing: true }).html, /\.signature\{color:red;background:url\(https:\/\/remote.example\/bg\)/);
 	assert.equal(sanitizeEditorHtml(prepareEmailHtml(preview, { forOutgoing: true }).html), preview);
 });
+
+
+test("reader drops prefers-color-scheme media rules so system dark mode cannot override mail colors", () => {
+	const source = '<style>@media (prefers-color-scheme: dark) { .x { color:#ffffff !important; } } @media (prefers-color-scheme: \\64 ark) { .x { color:#000000; } } @media (max-width:600px) { .x { font-size:20px; } } .x { color:#202124; }</style><div class="x">Hello</div>';
+	const reader = prepareEmailHtml(source, { reader: true });
+	assert.doesNotMatch(reader.html, /prefers-color-scheme/i);
+	assert.doesNotMatch(reader.html, /#ffffff|#000000/i);
+	assert.match(reader.html, /max-width/);
+	assert.match(reader.html, /color:\s*#202124/);
+	const outgoing = prepareEmailHtml(source, { forOutgoing: true });
+	assert.match(outgoing.html, /prefers-color-scheme/i);
+});
+
+test("reader drops style elements limited to a color scheme", () => {
+	const source = '<style media="(prefers-color-scheme: dark)">.x{color:#ffffff !important}</style><style media="screen">.y{color:#111111}</style><p class="x y">Hello</p>';
+	const reader = prepareEmailHtml(source, { reader: true });
+	assert.doesNotMatch(reader.html, /prefers-color-scheme|#ffffff/i);
+	assert.match(reader.html, /screen/);
+	assert.match(reader.html, /#111111/);
+});

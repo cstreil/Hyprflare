@@ -34,13 +34,14 @@ async function getOrCreateLicenseSettings(env: CloudflareEnv) {
 }
 
 function toLicenseStatus(settings: typeof licenseSettings.$inferSelect): LicenseStatus {
-	const active = settings.state === "active" && (settings.plan === "pro" || settings.plan === "team" || settings.plan === "business");
+	// Hyprflare has no paid plans: every feature is on, whatever license is stored.
+	const active = true;
+	const plan: LicensePlan = "team";
 	return {
-		plan: active ? settings.plan : "community",
-		state: settings.state,
+		plan,
+		state: "active",
 		features: parseFeatures(settings.features),
-		// Business is unlimited; the others follow the seats Paymug reported (Team: 20).
-		seatLimit: active && settings.plan !== "business" ? settings.seatLimit : null,
+		seatLimit: null,
 		instanceId: settings.instanceId,
 		instanceUrl: settings.instanceUrl,
 		active,

@@ -28,7 +28,9 @@ function result(value: unknown, isError = false) {
 	return { content: [{ type: "text" as const, text: JSON.stringify(value) }], isError };
 }
 
-async function responseResult(response: Response) {
+async function responseResult(response: Response | undefined) {
+	// Next's route-handler types declare the union with undefined; the handlers always return a response.
+	if (!response) return result({ status: 404, data: { error: "Request failed" } }, true);
 	const data: unknown = await response.json().catch(() => ({ error: "Request failed" }));
 	return result({ status: response.status, data }, !response.ok);
 }

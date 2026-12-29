@@ -254,11 +254,16 @@ Open **Booking** to create an event type: name, link, duration, location, weekda
 
 **Use HTTPS.** Plain HTTP works but exposes the key.
 
-The account ID is your user ID. Each mailbox has `inbox`, `drafts`, `sent`, `archive`, `junk`, `trash` and your folders. A message is in exactly one.
+The account ID is your user ID. Each mailbox has `inbox`, `drafts`, `sent`, `archive`, `junk`, `trash` and one mailbox per label. A message is in exactly one of the first six, and in one more for each label.
+
+- **Labels belong to the conversation.** Adding or removing one through `mailboxIds` changes every message of it, and `Email/changes` lists them. It needs more than read-only access; a move needs full access.
+- Setting only a label applies it and leaves the mail where it is (mail in `junk` or `trash` returns). Moving mail to another system mailbox with a set that names no label keeps its labels. The answer then has the message's real `mailboxIds`.
+- Mail in `junk` and `trash` shows no labels. They are back when it returns.
+- `Mailbox/set` destroy answers `mailboxHasEmail` for a label in use. With `onDestroyRemoveEmails` the label is removed and its mail stays.
 
 | Methods | Support |
 | --- | --- |
-| `Mailbox/get\|query\|set\|changes` | Yes (`set` for folders only) |
+| `Mailbox/get\|query\|set\|changes` | Yes (`set` for labels only) |
 | `Thread/get\|changes` | Yes |
 | `Email/get\|query\|set\|import\|changes` | Yes |
 | `Identity/get\|set\|changes`, `EmailSubmission/get\|query\|set\|changes` | Yes |
@@ -267,7 +272,7 @@ The account ID is your user ID. Each mailbox has `inbox`, `drafts`, `sent`, `arc
 
 - Real change lists: `Email/changes`, `Mailbox/changes`, `Thread/changes`. `*/queryChanges`, `Identity/changes` and `EmailSubmission/changes` return `cannotCalculateChanges`; query again.
 - `/jmap/eventsource` pushes changes by polling.
-- `Email/set` creates drafts, sets `$seen` and `$flagged`, moves, and destroys (Trash first).
+- `Email/set` creates drafts, sets `$seen` and `$flagged`, labels, moves, and destroys (Trash first).
 - `EmailSubmission/set` sends a draft, which is reported destroyed.
 - Upload and download use the session's URLs.
 - `Email/query` header filter supports only `Message-ID`, `In-Reply-To`, `References` (angle brackets and case ignored). Example: `["Message-ID", "<id@example.com>"]`. Others return `unsupportedFilter`.

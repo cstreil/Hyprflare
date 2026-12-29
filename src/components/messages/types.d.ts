@@ -13,7 +13,7 @@ export type MessageFolderConfig = {
 	emptyTextKey?: TranslationKey;
 	hrefPrefix: string;
 	folderId?: string;
-	/** When set, the list is the inbox filtered to conversations carrying this label. */
+	/** When set, the list is all mail of the conversations carrying this label, except Trash, Spam and drafts. */
 	labelId?: string;
 	icon: LucideIcon;
 	/** Colour of the icon beside the title; labels only. */
@@ -94,7 +94,7 @@ export type BulkMessageToolbarProps = {
 	folder?: MessageFolder;
 };
 
-export type SelectedMessage = Pick<Message, "id" | "read" | "threadMessageIds">;
+export type SelectedMessage = Pick<Message, "id" | "read" | "threadMessageIds" | "inboundMessageIds">;
 
 export type MessageListStateControl = {
 	selectedMessages: SelectedMessage[];

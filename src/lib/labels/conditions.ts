@@ -1,4 +1,4 @@
-import { inArray, sql } from "drizzle-orm";
+import { inArray, notInArray, sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import { conversationLabels, folders, messages } from "@/db/schema";
 
@@ -20,6 +20,9 @@ export function labelledMessages(columns: SQL, labelFilter?: SQL, union: SQL = s
 const conversationHasLabel = (labelFilter: SQL): SQL => inArray(messages.id, sql`(${labelledMessages(sql`${messages.id}`, labelFilter)})`);
 
 export const hasLabelId = (labelId: string) => conversationHasLabel(sql`${conversationLabels.folderId} = ${labelId}`);
+
+/** What the page of a label lists: its mail wherever it is filed, but not what was thrown out or never sent. */
+export const inLabelView = notInArray(messages.status, ["trash", "spam", "draft", "template"]);
 
 /** `label:name` in search: names match without regard to case. */
 export const hasLabelNamed = (name: string) =>

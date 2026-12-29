@@ -64,6 +64,10 @@ export type Message = {
 	threadUnread?: number;
 	/** In conversation view: every message this row stands for within the current folder. */
 	threadMessageIds?: string[];
+	/** On the page of a label: the inbound messages this row stands for; archive and inbox act on them only. */
+	inboundMessageIds?: string[];
+	/** On the page of a label: whether one of the row's inbound messages is in the inbox. */
+	inInbox?: boolean;
 	createdAt: string;
 };
 
@@ -100,6 +104,8 @@ export type MessageFilterOptions = {
 	group?: "thread";
 	/** Inbox conversations that carry this label. */
 	labelId?: string;
+	/** List the mail of the labelled conversations wherever it is filed. */
+	anyFolder?: boolean;
 };
 
 export type MessageListResponse = {

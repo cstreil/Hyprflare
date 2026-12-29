@@ -257,7 +257,9 @@ Open **Booking** to create an event type: name, link, duration, location, weekda
 The account ID is your user ID. Each mailbox has `inbox`, `drafts`, `sent`, `archive`, `junk`, `trash` and one mailbox per label. A message is in exactly one of the first six, and in one more for each label.
 
 - **Labels belong to the conversation.** Adding or removing one through `mailboxIds` changes every message of it, and `Email/changes` lists them. It needs more than read-only access; a move needs full access.
-- Setting only a label applies it and leaves the mail where it is (mail in `junk` or `trash` returns). Moving mail to another system mailbox with a set that names no label keeps its labels. The answer then has the message's real `mailboxIds`.
+- **Moving mail to a label archives it**, as in Gmail: a set with only labels takes the mail out of `inbox`, `junk` or `trash` into `archive`. To label mail and leave it in the inbox, add the label with a patch (`mailboxIds/<id>: true`) or name `inbox` too.
+- A patch that adds another system mailbox moves the mail there. A whole set that names another system mailbox and no label keeps the labels.
+- When the message ends up with other `mailboxIds` than asked for, the answer to the update has the real ones.
 - Mail in `junk` and `trash` shows no labels. They are back when it returns.
 - `Mailbox/set` destroy answers `mailboxHasEmail` for a label in use. With `onDestroyRemoveEmails` the label is removed and its mail stays.
 

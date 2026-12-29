@@ -10,6 +10,9 @@ export type MessageMembershipFields = Pick<
 	category?: string | null;
 };
 
+/** The lists a message can be in: the folders, and the page of a label. */
+export type MessageListView = MessageFolder | "label";
+
 function snoozedAt(value: string | null | undefined, now: number): boolean {
 	if (!value) return false;
 	const time = Date.parse(value);
@@ -22,7 +25,7 @@ function snoozedAt(value: string | null | undefined, now: number): boolean {
  */
 export function messageMatchesFolder(
 	state: MessageMembershipFields,
-	folder: MessageFolder,
+	folder: MessageListView,
 	folderId?: string | null,
 	now = Date.now(),
 ): boolean {
@@ -31,6 +34,7 @@ export function messageMatchesFolder(
 		// folder/snooze branch, so snoozed messages stay in the folder.
 		return state.status === "received" && state.folderId === folderId;
 	}
+	if (folder === "label") return state.status !== "trash" && state.status !== "spam" && state.status !== "draft";
 	if (folder === "starred") return state.starred && state.status !== "trash" && state.status !== "spam";
 	if (folder === "inbox") {
 		return state.status === "received"
@@ -63,10 +67,11 @@ export function messageMatchesFolder(
  */
 export function getListMembershipContext(
 	params: URLSearchParams | string,
-): { folder: MessageFolder; folderId?: string | null } | null {
+): { folder: MessageListView; folderId?: string | null } | null {
 	const search = typeof params === "string" ? new URLSearchParams(params) : params;
 	const folderId = search.get("folderId");
 	if (folderId) return { folder: "inbox", folderId };
+	if (search.get("labelId") && !search.get("status")) return { folder: "label" };
 	if (search.get("starred") === "true") return { folder: "starred" };
 	if (search.get("snoozed") === "true") return { folder: "snoozed" };
 	if (search.get("scheduled") === "true") return { folder: "scheduled" };

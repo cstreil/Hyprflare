@@ -60,11 +60,11 @@ export function SettingsNav({ section: activeSection, getHref, query, onQueryCha
 			scroll={false}
 			aria-current={active ? "page" : undefined}
 			className={cn(
-				"flex flex-1 items-center gap-2 whitespace-nowrap rounded-full px-3 py-1.5 text-sm font-medium transition-colors",
-				active ? "bg-accent-selected font-semibold dark:text-on-fill" : "hover:bg-surface-muted",
+				"flex h-9 flex-1 items-center gap-2 whitespace-nowrap rounded-control px-2.5 text-sm font-medium transition-colors",
+				active ? "bg-accent-selected font-semibold" : "hover:bg-surface-muted",
 			)}
 		>
-			<span aria-hidden="true" className="relative -my-1.5 flex w-4 shrink-0 items-center justify-center self-stretch max-md:hidden">
+			<span aria-hidden="true" className="relative -my-2 flex w-4 shrink-0 items-center justify-center self-stretch max-md:hidden">
 				<span className="absolute left-1/2 top-0 h-1/2 w-px -translate-x-1/2 bg-line" />
 				{!last && <span className="absolute bottom-0 left-1/2 h-1/2 w-px -translate-x-1/2 bg-line" />}
 				<span className={cn("relative size-[5px] rounded-full", active ? "bg-current" : "bg-line")} />
@@ -109,8 +109,8 @@ export function SettingsNav({ section: activeSection, getHref, query, onQueryCha
 												onClick={() => children.length > 0 && setToggled((current) => ({ ...current, [item.href]: true }))}
 												aria-current={active && !activeChild ? "page" : undefined}
 												className={cn(
-													"flex flex-1 items-center gap-2 whitespace-nowrap rounded-full px-3 py-1.5 text-sm font-medium transition-colors",
-													active && !activeChild ? "bg-accent-selected font-semibold dark:text-on-fill" : "hover:bg-surface-muted",
+													"flex h-9 flex-1 items-center gap-2 whitespace-nowrap rounded-control px-2.5 text-sm font-medium transition-colors",
+													active && !activeChild ? "bg-accent-selected font-semibold" : "hover:bg-surface-muted",
 													children.length > 0 && "md:pr-9",
 												)}
 											>
@@ -121,7 +121,7 @@ export function SettingsNav({ section: activeSection, getHref, query, onQueryCha
 												<IconButton
 													aria-label={t(item.labelKey)}
 													aria-expanded={expanded}
-													className={cn("absolute right-2 hidden rounded-full p-1 hover:bg-fg/10 hover:text-fg md:inline-flex", active ? "text-fg" : "text-fg-muted opacity-60")}
+													className={cn("absolute end-2 hidden size-7 items-center justify-center rounded-control p-1 hover:bg-fg/10 hover:text-fg md:inline-flex", active ? "text-fg" : "text-fg-muted opacity-60")}
 													onClick={() => setToggled((current) => ({ ...current, [item.href]: !expanded }))}
 												>
 													<ChevronDown aria-hidden="true" className={cn("h-3 w-3 transition-transform", !expanded && "-rotate-90")} />
@@ -159,8 +159,8 @@ export function SettingsNav({ section: activeSection, getHref, query, onQueryCha
 												onClick={() => children.length > 0 && setToggled((current) => ({ ...current, [extension.value]: true }))}
 												aria-current={active && !children.length ? "page" : undefined}
 												className={cn(
-													"flex flex-1 items-center gap-2 whitespace-nowrap rounded-full px-3 py-1.5 text-sm font-medium transition-colors",
-													active && !children.length ? "bg-accent-selected font-semibold dark:text-on-fill" : "hover:bg-surface-muted",
+													"flex h-9 flex-1 items-center gap-2 whitespace-nowrap rounded-control px-2.5 text-sm font-medium transition-colors",
+													active && !children.length ? "bg-accent-selected font-semibold" : "hover:bg-surface-muted",
 													children.length > 0 && "md:pr-9",
 												)}
 											>
@@ -171,7 +171,7 @@ export function SettingsNav({ section: activeSection, getHref, query, onQueryCha
 												<IconButton
 													aria-label={extension.label}
 													aria-expanded={expanded}
-													className={cn("absolute right-2 hidden rounded-full p-1 hover:bg-fg/10 hover:text-fg md:inline-flex", active ? "text-fg" : "text-fg-muted opacity-60")}
+													className={cn("absolute end-2 hidden size-7 items-center justify-center rounded-control p-1 hover:bg-fg/10 hover:text-fg md:inline-flex", active ? "text-fg" : "text-fg-muted opacity-60")}
 													onClick={() => setToggled((current) => ({ ...current, [extension.value]: !expanded }))}
 												>
 													<ChevronDown aria-hidden="true" className={cn("h-3 w-3 transition-transform", !expanded && "-rotate-90")} />

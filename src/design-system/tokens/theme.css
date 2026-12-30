@@ -4,17 +4,58 @@
  * Only the tokens whose dark value is not a palette remap are redefined under `.dark`.
  */
 :root {
-	--ds-canvas-hover: #f2f6fc;
-	--ds-accent-surface: #eaf1fb;
-	--ds-primary: var(--color-blue-600);
-	--ds-primary-hover: var(--color-blue-700);
+	/* Hyprflare palette (from the approved mock-up). */
+	--ds-canvas: #f4f5f7;
+	--ds-panel: #ffffff;
+	--ds-ink: #14171c;
+	--ds-secondary: #586070;
+	--ds-canvas-hover: #f0f2f5;
+	--ds-accent-surface: #e8edfd;
+	--ds-primary: #2257f0;
+	--ds-primary-hover: #1b49d8;
+	--ds-primary-active: #1740c0;
+	--ds-row-hover: #f0f2f5;
+	--ds-nav-hover: #eaecef;
+	--ds-selected: #e8edfd;
+	--ds-field: #f4f5f7;
+	--ds-field-hover: #eceef2;
+	--ds-segment-active: #ffffff;
+	--ds-rail: #f4f5f7;
+	--ds-star: #e8a800;
+	--ds-scrim: rgb(14 18 25 / 0.42);
+	--ds-shadow-panel: 0 1px 2px rgb(16 24 40 / 0.04), 0 2px 6px rgb(16 24 40 / 0.035);
+	--ds-shadow-field: 0 1px 2px rgb(16 24 40 / 0.04);
+	--ds-shadow-segment: 0 1px 2px rgb(16 24 40 / 0.14), 0 0 0 0.5px rgb(16 24 40 / 0.04);
+	--ds-shadow-flyout: 0 16px 40px rgb(16 24 40 / 0.16), 0 3px 8px rgb(16 24 40 / 0.06);
+	--ds-shadow-compose: 0 28px 72px rgb(16 24 40 / 0.3), 0 8px 22px rgb(16 24 40 / 0.16), 0 2px 6px rgb(16 24 40 / 0.08);
+	--ds-shadow-toast: 0 16px 40px rgb(16 24 40 / 0.18), 0 2px 8px rgb(16 24 40 / 0.08);
 }
 
 .dark {
-	--ds-canvas-hover: #35363a;
-	--ds-accent-surface: #383a3e;
-	--ds-primary: oklch(54.6% 0.245 262.881);
-	--ds-primary-hover: oklch(48.8% 0.243 264.376);
+	--ds-canvas: #0e1013;
+	--ds-panel: #16191e;
+	--ds-ink: #e9ebef;
+	--ds-secondary: #9aa3b2;
+	--ds-canvas-hover: #1c2026;
+	--ds-accent-surface: #222b45;
+	--ds-primary: #3a66f0;
+	--ds-primary-hover: #325de2;
+	--ds-primary-active: #2b54d4;
+	--ds-row-hover: #1c2026;
+	--ds-nav-hover: #1b1f25;
+	--ds-selected: #222b45;
+	--ds-field: #1d2127;
+	--ds-field-hover: #242930;
+	--ds-segment-active: #2a2f38;
+	--ds-rail: #0e1013;
+	--ds-star: #f2c14b;
+	--ds-scrim: rgb(0 0 0 / 0.55);
+	--ds-shadow-panel: 0 1px 2px rgb(0 0 0 / 0.28), 0 2px 8px rgb(0 0 0 / 0.18);
+	--ds-shadow-field: 0 1px 2px rgb(0 0 0 / 0.28);
+	--ds-shadow-segment: 0 1px 2px rgb(0 0 0 / 0.35);
+	--ds-shadow-flyout: 0 18px 44px rgb(0 0 0 / 0.5), 0 3px 10px rgb(0 0 0 / 0.3);
+	--ds-shadow-compose: 0 30px 76px rgb(0 0 0 / 0.64), 0 8px 22px rgb(0 0 0 / 0.42), 0 2px 6px rgb(0 0 0 / 0.3);
+	--ds-shadow-toast: 0 18px 44px rgb(0 0 0 / 0.5), 0 2px 8px rgb(0 0 0 / 0.3);
 }
 
 @theme inline {
@@ -24,6 +65,23 @@
 	/* Small labels in dense interfaces. */
 	--text-2xs: 0.625rem;
 	--text-2xs--line-height: 1.25;
+
+	/* Radii of the mock-up; the old 2xl/3xl scale steps collapse to the same 12 px panel radius. */
+	--radius-panel: 0.75rem;
+	--radius-row: 0.5rem;
+	--radius-control: 0.5rem;
+	--radius-field: 0.75rem;
+	--radius-compose: 0.875rem;
+	--radius-2xl: 0.75rem;
+	--radius-3xl: 0.75rem;
+
+	/* Shadows of the mock-up. */
+	--shadow-panel: var(--ds-shadow-panel);
+	--shadow-field: var(--ds-shadow-field);
+	--shadow-segment: var(--ds-shadow-segment);
+	--shadow-flyout: var(--ds-shadow-flyout);
+	--shadow-compose: var(--ds-shadow-compose);
+	--shadow-toast: var(--ds-shadow-toast);
 
 	/* Theme previews: fixed, so the light picture stays light in dark mode and the other way round. */
 	--color-preview-light-frame: #ececec;
@@ -67,6 +125,13 @@
 	--color-accent-selected: var(--color-blue-100);
 	--color-accent-selected-fg: var(--color-blue-950);
 	--color-focus: var(--color-blue-600);
+
+	/* App frame */
+	--color-rail: var(--ds-rail);
+	--color-star: var(--ds-star);
+	--color-field: var(--ds-field);
+	--color-segment-active: var(--ds-segment-active);
+	--color-scrim: var(--ds-scrim);
 
 	/* Status */
 	--color-danger: var(--color-red-600);

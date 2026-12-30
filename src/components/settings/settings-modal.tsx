@@ -3,12 +3,10 @@
 import { clearSettingsCache } from "./settings-cache";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState, type ComponentType, type MouseEvent } from "react";
-import { Settings } from "@/components/icons";
 import { useLanguage } from "@/components/language-provider";
 import { useSelectedMailbox } from "@/components/mailbox-provider";
-import { headerButtonClass } from "@/components/page-header-utils";
 import { useSettingsFilter } from "@/components/use-settings-filter";
-import { Dialog, DialogContent, DialogTitle, setDialogReplaceHost, Skeleton, ToolbarButton } from "@/design-system";
+import { Dialog, DialogContent, DialogTitle, setDialogReplaceHost, Skeleton } from "@/design-system";
 import { InboxSwitcher } from "./inbox-switcher";
 import { SettingsModalContext } from "./settings-modal-context";
 import { canonicalSettingsValue, getSettingsHref, parseSettingsParam, SETTINGS_PARAM, type SettingsSection } from "./settings-modal-utils";
@@ -66,8 +64,8 @@ function preloadPages() {
 	for (const load of [...Object.values(LOADERS), loadMailboxPage]) void load().catch(() => undefined);
 }
 
-/** Header button plus the settings modal, opened by the `?settings=` query parameter. */
-export function SettingsModal({ hideButton = false }: { hideButton?: boolean }) {
+/** The settings modal, opened by the `?settings=` query parameter (the account menu links here). */
+export function SettingsModal(_props: { hideButton?: boolean } = {}) {
 	const { t } = useLanguage();
 	const router = useRouter();
 	const pathname = usePathname();
@@ -141,8 +139,7 @@ export function SettingsModal({ hideButton = false }: { hideButton?: boolean }) 
 	}, [value, pathname, search, router]);
 
 	useEffect(() => {
-		// A screen with no settings button (the Launcher) stays light and loads a page when it is opened.
-		if (hideButton) return;
+		// The pages are loaded in the background, so opening settings from the account menu is instant.
 		// Safari has no requestIdleCallback.
 		if (typeof window.requestIdleCallback !== "function") {
 			const timer = window.setTimeout(preloadPages, 2_000);
@@ -150,11 +147,10 @@ export function SettingsModal({ hideButton = false }: { hideButton?: boolean }) 
 		}
 		const handle = window.requestIdleCallback(preloadPages);
 		return () => window.cancelIdleCallback(handle);
-	}, [hideButton]);
+	}, []);
 
 	return (
 		<>
-			{!hideButton && <ToolbarButton label={label} icon={<Settings className="h-5 w-5" />} className={headerButtonClass} onClick={() => router.push(getSettingsHref(pathname, search, "appearance"), { scroll: false })} aria-haspopup="dialog" aria-expanded={open} />}
 			<Dialog open={open} onOpenChange={(next) => { if (next) return; setQuery(""); setPicked(null); clearSettingsCache(); router.replace(getSettingsHref(pathname, search, null), { scroll: false }); }}>
 				<DialogContent replaceable={false} aria-describedby={undefined} onClickCapture={onClickCapture} className="flex h-5/6 w-11/12 max-w-5xl flex-col overflow-hidden bg-canvas p-0 max-md:h-dvh max-md:max-h-none max-md:w-full max-md:max-w-none max-md:rounded-none max-md:pt-[env(safe-area-inset-top)] max-md:pb-[env(safe-area-inset-bottom)]" closeClassName="z-20 max-md:top-[calc(env(safe-area-inset-top)+1rem)]">
 					<DialogTitle className="sr-only">{label}</DialogTitle>

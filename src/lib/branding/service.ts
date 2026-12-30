@@ -5,7 +5,9 @@ import type { Branding } from "./types";
 import { getLicenseEntitlements } from "@/lib/licenses/service";
 
 export const APP_SETTINGS_ID = "default";
-export const DEFAULT_APP_NAME = "Mailflare";
+export const DEFAULT_APP_NAME = "Hyprflare";
+/** The name the first migration wrote into app_settings; treated as "never customized". */
+const LEGACY_DEFAULT_APP_NAME = "Mailflare";
 export const BRANDING_ICON_KEY = "branding/app-icon";
 
 export async function getBranding(env: CloudflareEnv): Promise<Branding> {
@@ -20,8 +22,9 @@ export async function getBranding(env: CloudflareEnv): Promise<Branding> {
 			.from(appSettings)
 			.where(eq(appSettings.id, APP_SETTINGS_ID))
 			.limit(1);
+		const storedName = settings?.appName?.trim();
 		return {
-			appName: settings?.appName || DEFAULT_APP_NAME,
+			appName: storedName && storedName !== LEGACY_DEFAULT_APP_NAME ? storedName : DEFAULT_APP_NAME,
 			hasCustomIcon: !!settings?.iconKey,
 			canCustomizeBranding: true,
 		};

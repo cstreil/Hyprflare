@@ -76,7 +76,7 @@ export function SectionGroup({ title, description, children, className, id }: Se
 	return (
 		<section id={id} className={cn("space-y-4", className)}>
 			{title && <SectionHeading title={title} description={description} />}
-			<div className="space-y-1 overflow-hidden rounded-3xl">{children}</div>
+			<div className="space-y-1 overflow-hidden rounded-panel">{children}</div>
 		</section>
 	);
 }
@@ -90,7 +90,7 @@ export function SectionGroup({ title, description, children, className, id }: Se
  */
 export function Section({ title, description, children, className, id }: SectionProps) {
 	return (
-		<div id={id} data-setting-block="" className={cn("rounded-lg bg-surface p-6", className)}>
+		<div id={id} data-setting-block="" className={cn("rounded-row bg-surface p-6", className)}>
 			<div className="border-b border-line-subtle pb-4">
 				<h3 className="text-lg font-semibold text-fg">{title}</h3>
 				{description && <p className="mt-1 text-sm text-fg-muted">{description}</p>}

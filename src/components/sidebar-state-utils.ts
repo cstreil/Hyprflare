@@ -14,14 +14,15 @@ export const sidebarBootstrapScript = `(() => {
 			const keys = Object.keys(localStorage).filter((key) => key.startsWith(widthKey + ":"));
 			if (keys.length === 1) width = localStorage.getItem(keys[0]);
 		}
-		if (minimal === "true") document.documentElement.style.setProperty("--persisted-sidebar-width", "72px");
+		if (minimal === "true") document.documentElement.style.setProperty("--persisted-sidebar-width", "0px");
 		else if (width !== null && Number.isFinite(Number(width))) document.documentElement.style.setProperty("--persisted-sidebar-width", Math.max(200, Math.min(480, Number(width))) + "px");
 	} catch {}
 })();`;
 
 export function syncInitialSidebarWidth(width: number, minimal: boolean): void {
 	if (typeof document === "undefined") return;
-	document.documentElement.style.setProperty("--persisted-sidebar-width", `${minimal ? 72 : width}px`);
+	// Collapsing hides the navigation completely; the app rail now carries the app icons.
+	document.documentElement.style.setProperty("--persisted-sidebar-width", `${minimal ? 0 : width}px`);
 }
 
 export function readInitialSidebarMinimal(): boolean {

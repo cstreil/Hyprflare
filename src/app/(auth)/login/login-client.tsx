@@ -257,7 +257,7 @@ export function LoginClient({
             <div className="space-y-4">
               <Button
                 type="button"
-                className="h-11 w-full rounded-full"
+                className="h-11 w-full rounded-field"
                 disabled={loading}
                 onClick={() => void onPasskeyMfa()}
               >
@@ -290,13 +290,13 @@ export function LoginClient({
                   required={hasCodeMethods}
                 />
               </div>
-              <Button type="submit" className="h-11 w-full rounded-full px-6 active:scale-[0.98]" disabled={loading}>
+              <Button type="submit" className="h-11 w-full px-6 active:scale-[0.98]" disabled={loading}>
                 {loading ? t("auth.verifying") : t("auth.verify")}
               </Button>
             </>
           )}
           {error && (
-            <p id="mfa-error" role="alert" className="rounded-2xl border border-red-100 bg-red-50 px-4 py-3 text-sm font-medium text-red-700">
+            <p id="mfa-error" role="alert" className="rounded-panel border border-danger-line bg-danger-tint px-4 py-3 text-sm font-medium text-danger-strong">
               {error}
             </p>
           )}
@@ -366,7 +366,7 @@ export function LoginClient({
           </>
         )}
         {error && (
-          <p id="login-error" role="alert" className="rounded-2xl border border-red-100 bg-red-50 px-4 py-3 text-sm font-medium text-red-700">
+          <p id="login-error" role="alert" className="rounded-panel border border-danger-line bg-danger-tint px-4 py-3 text-sm font-medium text-danger-strong">
             {error}
           </p>
         )}
@@ -375,7 +375,7 @@ export function LoginClient({
             <TurnstileField resetSignal={turnstileReset} />
             <Button
               type="submit"
-              className="h-11 w-full rounded-full px-6 active:scale-[0.98]"
+              className="h-11 w-full px-6 active:scale-[0.98]"
               disabled={loading}
             >
               {loading ? t("auth.signingIn") : t("auth.signIn")}
@@ -385,7 +385,7 @@ export function LoginClient({
         )}
         <div className="space-y-2">
           {oidcLabel && (
-            <Button asChild variant="outline" className="h-11 w-full rounded-full">
+            <Button asChild variant="outline" className="h-11 w-full">
               {/* A plain anchor on purpose: a Link would prefetch an API route that answers with a redirect. */}
               {/* eslint-disable-next-line next/no-html-link-for-pages */}
               <a href="/api/auth/oidc/start">
@@ -397,7 +397,7 @@ export function LoginClient({
           <Button
             type="button"
             variant="outline"
-            className="h-11 w-full rounded-full"
+            className="h-11 w-full rounded-field"
             disabled={loading}
             onClick={() => void onPasskey()}
           >
@@ -406,10 +406,10 @@ export function LoginClient({
           </Button>
         </div>
         <details className="text-center">
-          <summary className="cursor-pointer list-none text-xs font-medium text-neutral-500 underline decoration-neutral-300 underline-offset-2 hover:text-neutral-800 [&::-webkit-details-marker]:hidden">
+          <summary className="cursor-pointer list-none text-xs font-medium text-fg-secondary underline decoration-line-strong underline-offset-2 hover:text-fg [&::-webkit-details-marker]:hidden">
             {t("passkey.cantUse")}
           </summary>
-          <p className="mt-2 rounded-2xl border border-neutral-100 bg-neutral-50/60 px-4 py-3 text-left text-xs leading-5 text-neutral-500">
+          <p className="mt-2 rounded-panel border border-line-subtle bg-surface-subtle px-4 py-3 text-left text-xs leading-5 text-fg-secondary">
             {t("passkey.lostAllHint")}
           </p>
         </details>

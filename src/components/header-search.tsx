@@ -23,16 +23,16 @@ export function HeaderSearch({ value, onChange, label, placeholder, onSubmit, tr
 				type="button"
 				onClick={() => setExpanded(true)}
 				aria-label={label}
-				className={clsx("flex h-10 w-10 shrink-0 items-center justify-center rounded-full p-0 hover:bg-neutral-200 md:hidden", value ? "bg-blue-100 text-blue-700" : "text-neutral-600", expanded && "hidden")}
+				className={clsx("flex h-10 w-10 shrink-0 items-center justify-center rounded-control p-0 hover:bg-surface-muted md:hidden", value ? "bg-accent-selected text-accent-strong" : "text-fg-secondary", expanded && "hidden")}
 			>
 				<Search className="h-5 w-5" />
 			</IconButton>}
 			<form
 				role="search"
 				onSubmit={(event) => { event.preventDefault(); onSubmit?.(); }}
-				className={clsx("h-12 min-w-0 flex-1 items-center gap-2.5 rounded-full bg-[#eaf1fb] px-4 text-neutral-600 focus-within:ring-2 focus-within:ring-blue-500/30 transition-all md:flex", inlineOnMobile && "flex", !inlineOnMobile && (expanded ? "flex max-md:fixed max-md:inset-x-2 max-md:top-2 max-md:z-[60] max-md:shadow-md" : "max-md:hidden"), formClassName)}
+				className={clsx("h-11 min-w-0 flex-1 items-center gap-2.5 rounded-field bg-surface px-3.5 text-fg-secondary shadow-field transition-all focus-within:ring-2 focus-within:ring-focus md:flex", inlineOnMobile && "flex", !inlineOnMobile && (expanded ? "flex max-md:fixed max-md:inset-x-2 max-md:top-2 max-md:z-[60] max-md:shadow-flyout" : "max-md:hidden"), formClassName)}
 			>
-				<Search className="h-5 w-5 shrink-0" />
+				<Search className="h-[18px] w-[18px] shrink-0 text-fg-muted" />
 				<Input
 					ref={inputRef}
 					{...inputProps}
@@ -41,7 +41,7 @@ export function HeaderSearch({ value, onChange, label, placeholder, onSubmit, tr
 					onChange={(event) => onChange(event.target.value)}
 					aria-label={label}
 					placeholder={placeholder ?? label}
-					className="h-full min-w-0 flex-1 bg-transparent text-[15px] text-neutral-800 outline-none! shadow-none! border-none! placeholder:text-neutral-500"
+					className="h-full min-w-0 flex-1 border-none! bg-transparent px-0 py-0 text-sm text-fg shadow-none! outline-none! placeholder:text-fg-muted focus-visible:ring-0"
 				/>
 				{trailing}
 			</form>

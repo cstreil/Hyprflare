@@ -81,9 +81,9 @@ function ComposeNoticeToast({ notice }: { notice: ComposeNotice }) {
 			role={notice.tone === "error" ? "alert" : "status"}
 			aria-atomic="false"
 			className={cn(
-				"fixed z-[60] flex max-w-[calc(100vw-3rem)] items-center gap-4 rounded-lg px-4 py-3 text-sm font-medium text-white shadow-lg",
-				"inset-x-6 top-[max(0.75rem,env(safe-area-inset-top,0px))] max-md:z-[500] md:top-auto md:bottom-6 md:[inset-inline-end:auto] md:[inset-inline-start:1.5rem]",
-				notice.tone === "error" ? "bg-red-600" : notice.tone === "loading" ? "bg-neutral-900/95 dark:bg-neutral-200/95" : "bg-green-600",
+				"fixed z-[60] flex min-h-12 max-w-[calc(100vw-3rem)] items-center gap-4 rounded-panel bg-surface px-4 py-2 text-sm font-medium text-fg shadow-toast",
+				"inset-x-6 top-[max(0.75rem,calc(env(safe-area-inset-top,0px)))] max-md:z-[500] md:top-auto md:bottom-6 md:[inset-inline-end:auto] md:[inset-inline-start:calc(var(--app-rail-width,0px)+1.5rem)]",
+				notice.tone === "error" && "text-danger-strong",
 			)}
 		>
 			{notice.tone === "loading" && <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />}
@@ -110,7 +110,7 @@ function ComposeNoticeToast({ notice }: { notice: ComposeNotice }) {
 					type="button"
 					onClick={() => void runAction(action)}
 					disabled={pendingAction !== null}
-					className="shrink-0 rounded-md bg-white/20 px-2.5 py-1 font-semibold hover:bg-white/30 disabled:cursor-wait disabled:opacity-60"
+					className="shrink-0 rounded-control px-2.5 py-1.5 text-[13.5px] font-semibold text-accent transition-colors hover:bg-accent-selected disabled:cursor-wait disabled:opacity-60"
 				>
 					{action.label}
 				</button>
@@ -133,10 +133,10 @@ export function FloatingComposer({ showButton = false }: { showButton?: boolean 
 					type="button"
 					onClick={() => openComposer()}
 					aria-label={t("navigation.compose")}
-					className="fixed right-[max(1rem,env(safe-area-inset-right))] bottom-[max(1rem,env(safe-area-inset-bottom))] z-30 flex h-12 items-center gap-3 rounded-2xl bg-blue-100 px-5 text-base font-medium text-blue-950 shadow-sm transition-colors hover:bg-blue-200 active:bg-blue-200 md:hidden"
+					title={t("navigation.compose")}
+					className="fixed end-4 bottom-[calc(var(--app-bar-height,0px)+env(safe-area-inset-bottom,0px)+1rem)] z-50 grid size-14 place-items-center rounded-[18px] bg-primary text-white shadow-[0_10px_24px_rgb(34_87_240/0.32),0_2px_6px_rgb(16_24_40/0.18)] transition-[transform,background-color] hover:bg-primary-hover active:scale-[0.97] md:hidden"
 				>
-					<MailPlus size={19} />
-					{t("navigation.compose")}
+					<MailPlus size={24} />
 				</button>
 			)}
 			{notice && <ComposeNoticeToast key={notice.id} notice={notice} />}

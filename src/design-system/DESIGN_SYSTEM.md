@@ -24,7 +24,8 @@ Use as `bg-*`, `text-*`, `border-*`, `divide-*`, `ring-*`, `outline-*`. Dark mod
 
 | Group | Purpose | Tokens |
 | --- | --- | --- |
-| Surfaces | Backgrounds | `canvas` (app), `canvas-hover`, `accent-surface`, `surface` (panels), `surface-subtle`, `surface-muted` (hover), `surface-strong` |
+| Surfaces | Backgrounds | `canvas` (app), `canvas-hover`, `accent-surface`, `surface` (panels), `surface-subtle`, `surface-muted` (hover), `surface-strong`, `rail`, `field`, `segment-active`, `scrim` |
+| App frame | Rail and mail accents | `rail` (rail column/bottom bar), `star` (starred), `field` (quiet fields) |
 | Text | Hierarchy | `fg` (titles), `fg-body`, `fg-secondary`, `fg-muted` (help), `fg-subtle` (disabled), `on-fill` (on `primary`) |
 | Lines | Borders, dividers | `line`, `line-subtle`, `line-strong` |
 | Brand | Actions and selection | `primary`, `primary-hover` (fills); `accent`, `accent-strong` (text); `accent-tint`, `accent-selected`; `accent-selected-fg` (text on `accent-selected`); `focus` |
@@ -40,9 +41,9 @@ Use as `bg-*`, `text-*`, `border-*`, `divide-*`, `ring-*`, `outline-*`. Dark mod
 | Group | Allowed steps | Example |
 | --- | --- | --- |
 | Spacing | 0, 0.5, 1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10, 12 | `gap-3 px-4 py-3` |
-| Radius | `md` fields, `lg` menus and alerts, `xl` buttons and info rows, `2xl`/`3xl` panels, `full` | `rounded-3xl` |
+| Radius | `control`/`row` 8px controls and rows, `field` 12px inputs, `panel` 12px panels, `md`/`lg`/`xl`/`2xl`/`3xl`, `full` | `rounded-panel` |
 | Type | `2xs` (10px for dense labels), `xs`–`3xl`; `font-medium`, `font-semibold` | `text-sm font-medium` |
-| Shadow | `sm`, `lg`, `xl`, `2xl` | `shadow-lg` |
+| Shadow | `sm`, `lg`, `xl`, `2xl`, plus `panel`, `field`, `segment`, `flyout`, `compose`, `toast` | `shadow-lg` |
 | Breakpoints | `sm`, `md`, `lg`, `max-md`, `max-sm`; phones are below 768px | `max-md:hidden` |
 | Motion | `duration-200`, `duration-300`; `easeEmphasized` | `transition-colors duration-200` |
 | Layers | `zLayer.menu`, `menuRaised`, `menuTop`, `tooltip`, `select`, `confirm` | `cn(zLayer.menu, "…")` |
@@ -211,12 +212,27 @@ White rounded container.
 
 | Prop | Type | Default |
 | --- | --- | --- |
-| `radius` | `2xl` \| `3xl` | `3xl` |
+| `radius` | `panel` (12 px) \| `2xl` \| `3xl` | `panel` |
 | `padding` | `none` \| `md` \| `lg` | `lg` |
 | `asChild` | `boolean` | `false` |
 
 ```tsx
 <Panel asChild padding="none" className="overflow-x-auto"><section aria-label={title}>{table}</section></Panel>
+```
+
+### SegmentedControl
+One choice out of a few, as joined segments: the mail filter, the reading layout switch, the theme switch. `role="radiogroup"`: arrow keys move the selection, Space/Enter chooses it. `aria-label` is required on the group; icon-only options need `ariaLabel`.
+
+| Prop | Type | Default |
+| --- | --- | --- |
+| `label` | `string`, accessible name of the group | |
+| `value` / `onChange` | `string` / `(value: string) => void` | |
+| `options` | `{ value, label?, icon?, ariaLabel?, disabled? }[]` | |
+| `fill` | `boolean`, equal-width segments filling the row | `false` |
+| `size` | `sm` \| `md` | `md` |
+
+```tsx
+<SegmentedControl label={t("mail.filter")} value={filter} onChange={setFilter} fill options={[{ value: "all", label: t("mail.all") }, { value: "unread", label: t("mail.unread") }]} />
 ```
 
 ### PageHeader

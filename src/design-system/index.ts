@@ -30,6 +30,7 @@ export { StickyPageTitle } from "./patterns/sticky-page-title";
 export { PageHeader, SectionHeading, PanelSection, Section, SectionGroup } from "./patterns/heading";
 export { IconButton } from "./patterns/icon-button";
 export { Panel } from "./patterns/panel";
+export { SegmentedControl } from "./patterns/segmented-control";
 export { Table, TableAction, TableDate } from "./patterns/table";
 export { ColumnTable } from "./patterns/column-table";
 export { StickyActions } from "./patterns/sticky-actions";

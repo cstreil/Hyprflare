@@ -546,7 +546,7 @@ export function AgentPanel({ open, fullSize, onClose, onToggleFullSize, variant 
 			{jobs.filter((job) => job.status === "failed" || job.status === "skipped").slice(0, 5).map((job) => <p key={job.id} className="text-xs">{job.status}: {job.reason}{job.status === "failed" && <button type="button" className="ml-2 text-blue-700 underline" onClick={() => void retryJob(job.id)}>{t("agent.panel.retry")}</button>}</p>)}
 		
 	</>;
-	return <section id="email-assistant-panel" {...fileDropProps} onClick={page ? closeFromBeside : undefined} className={cn(page ? "relative flex h-full w-full min-w-0 flex-col text-fg [&_.max-w-3xl]:max-w-150" : "flex h-full w-full min-w-0 flex-col overflow-hidden rounded-3xl border border-neutral-200/70 bg-white text-neutral-900 shadow-xl shadow-neutral-300/30 dark:shadow-black/15 max-md:rounded-b-none max-md:border-0 max-md:shadow-none", draggingFiles && "ring-2 ring-blue-400 ring-inset")} aria-label={t("agent.panel.label")}>
+	return <section id="email-assistant-panel" {...fileDropProps} onClick={page ? closeFromBeside : undefined} className={cn(page ? "relative flex h-full w-full min-w-0 flex-col text-fg [&_.max-w-3xl]:max-w-150" : "flex h-full w-full min-w-0 flex-col overflow-hidden rounded-panel bg-surface text-fg shadow-panel max-md:rounded-none max-md:shadow-none", draggingFiles && "ring-2 ring-focus ring-inset")} aria-label={t("agent.panel.label")}>
 		{headerSlot ? header && createPortal(header, headerSlot) : header}
 		{!collapsed && error && <p role="alert" className="mx-4 mt-3 break-words rounded-xl border border-red-100 bg-red-50 p-3 text-sm text-red-700">{error}</p>}
 		{<>

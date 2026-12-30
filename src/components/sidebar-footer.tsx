@@ -18,13 +18,13 @@ export function SidebarFooter() {
         <button
           type="button"
           onClick={openHelpModal}
-          className="flex items-center justify-between w-full px-2.5 py-1.5 text-xs text-neutral-500 hover:text-neutral-800 hover:bg-neutral-200/60 rounded-lg transition-colors"
+          className="flex h-9 w-full items-center justify-between rounded-control px-2.5 text-[13px] text-fg-secondary transition-colors hover:bg-surface-muted hover:text-fg"
         >
-          <span className="flex items-center gap-1.5">
-            <Keyboard className="w-3.5 h-3.5 text-neutral-400" />
+          <span className="flex items-center gap-2">
+            <Keyboard className="h-4 w-4 text-fg-muted" />
             {t("navigation.shortcuts")}
           </span>
-          <kbd className="px-1.5 py-0.5 font-mono text-[10px] bg-white border border-neutral-200 rounded text-neutral-500 shadow-2xs">
+          <kbd className="inline-grid h-[22px] min-w-6 place-items-center rounded-md bg-field px-1.5 text-[11.5px] font-medium text-fg-secondary">
             ?
           </kbd>
         </button>
@@ -38,12 +38,12 @@ export function SidebarFooter() {
 export function PoweredBy({ className = "px-1" }: { className?: string }) {
 	const { t } = useLanguage();
 	return (
-      <p className={`${className} text-[11px] text-neutral-500`}>
+      <p className={`${className} text-[11px] text-fg-muted`}>
         {t("navigation.poweredBy")}{" "}
         <a
           href={`https://cowork.inc/?ref=${typeof window !== "undefined" ? location.hostname : ""}&v=${packageJson.version}`}
           target="_blank"
-          className="hover:underline text-neutral-500"
+          className="text-fg-muted hover:underline"
           rel="noreferrer"
         >
           Mailflare v{packageJson.version}

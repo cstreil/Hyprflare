@@ -16,14 +16,14 @@ import type {
 } from "./types";
 
 const contentVariants = {
-	default: cn(zLayer.menu, "min-w-56 rounded-lg border border-line bg-surface p-1 text-sm text-fg-body shadow-lg"),
-	raised: cn(zLayer.menuTop, "min-w-52 rounded-xl border border-line bg-surface p-1.5 text-fg-body shadow-xl"),
+	default: cn(zLayer.menu, "min-w-56 rounded-panel bg-surface p-1.5 text-[13.5px] text-fg-body shadow-flyout"),
+	raised: cn(zLayer.menuTop, "min-w-52 rounded-panel bg-surface p-1.5 text-[13.5px] text-fg-body shadow-flyout"),
 } as const;
 
 // Long menus scroll inside the viewport instead of running off screen.
 const scrollClass = "max-h-[min(24rem,var(--radix-dropdown-menu-content-available-height))] overflow-y-auto";
 
-const compactClass = "min-w-40 rounded-lg p-1 [&_[role^=menuitem]]:rounded-md [&_[role^=menuitem]]:px-2 [&_[role^=menuitem]]:py-1.5";
+const compactClass = "min-w-40 rounded-panel p-1 [&_[role^=menuitem]]:rounded-control [&_[role^=menuitem]]:px-2 [&_[role^=menuitem]]:py-1.5";
 const highlightedItemClasses = {
 	accent: "[&_[role^=menuitem][data-highlighted]]:bg-accent-tint",
 	neutral: "[&_[role^=menuitem][data-highlighted]]:bg-surface-muted",
@@ -33,7 +33,7 @@ const checkLayoutClass = "[&:not(:has([role=menuitemcheckbox],[role=menuitemradi
 const MenuAppearance = createContext<Required<Pick<DropdownMenuContentProps, "itemLayout" | "highlight">>>({ itemLayout: "default", highlight: "accent" });
 
 const itemClass =
-	"flex w-full cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-left text-sm outline-none data-[disabled]:cursor-not-allowed data-[disabled]:text-fg-subtle data-[highlighted]:bg-surface-muted";
+	"flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-control px-2.5 py-1.5 text-left outline-none data-[disabled]:cursor-not-allowed data-[disabled]:text-fg-subtle data-[highlighted]:bg-surface-muted";
 
 function ItemIcon({ children }: { children?: React.ReactNode }) {
 	return <span data-menu-item-slot className="flex h-4 w-4 shrink-0 items-center justify-center" aria-hidden="true">{children}</span>;
@@ -124,7 +124,7 @@ export function DropdownMenuCheckboxItem({ icon, className, children, ...props }
  * <DropdownMenuLabel>Move to</DropdownMenuLabel>
  */
 export function DropdownMenuLabel({ className, ...props }: DropdownMenuLabelProps) {
-	return <Menu.Label className={cn("px-3 pb-1 pt-2 text-sm font-medium text-fg-muted", className)} {...props} />;
+	return <Menu.Label className={cn("px-2.5 pb-1 pt-2 text-xs font-medium text-fg-muted", className)} {...props} />;
 }
 
 /**

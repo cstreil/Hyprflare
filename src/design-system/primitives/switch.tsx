@@ -25,9 +25,9 @@ export function Switch({
 			disabled={disabled}
 			onClick={() => onCheckedChange(!checked)}
 			className={cn(
-				"relative inline-flex shrink-0 items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50",
+				"relative inline-flex shrink-0 items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50",
 				size === "sm" ? "h-4 w-7" : "h-6 w-11",
-				checked ? "bg-blue-600" : "bg-neutral-300",
+				checked ? "bg-primary" : "bg-line-strong",
 				className,
 			)}
 			{...props}

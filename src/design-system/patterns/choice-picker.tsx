@@ -116,7 +116,7 @@ export function ChoicePicker<Value extends string>({ label, value, options, onCh
 					key={option.value}
 					title={option.label}
 					className={cn(
-						"block h-16 w-24 cursor-pointer overflow-hidden rounded-lg border-2 has-focus-visible:ring-2 has-focus-visible:ring-focus has-focus-visible:ring-offset-2",
+						"block h-16 w-24 cursor-pointer overflow-hidden rounded-field border-2 has-focus-visible:ring-2 has-focus-visible:ring-focus has-focus-visible:ring-offset-2",
 						value === option.value ? "border-accent" : "border-transparent",
 					)}
 				>

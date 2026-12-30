@@ -9,7 +9,9 @@ export function getMailboxName(mailbox: MailboxOption): string {
 }
 
 export function getAccountInitial(value: string): string {
-	return value.trim().slice(0, 1).toUpperCase() || "M";
+	const words = value.trim().split(/\s+/).filter(Boolean);
+	if (words.length >= 2) return (words[0][0] + words[words.length - 1][0]).toUpperCase();
+	return words[0]?.slice(0, 1).toUpperCase() || "M";
 }
 
 export function isAdminPath(pathname: string): boolean {

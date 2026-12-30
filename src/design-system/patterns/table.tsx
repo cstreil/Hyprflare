@@ -18,7 +18,7 @@ export function Table({ className, stickyHeader, divided, ...props }: TableProps
 				className={cn(
 					divided
 						? "w-full border-collapse text-left text-sm [&_th]:px-2 [&_th]:py-2 [&_th]:text-xs [&_th]:font-medium [&_th]:text-fg-muted [&_td]:px-2 [&_td]:py-2 [&_td]:align-top [&_tbody_tr]:border-t [&_tbody_tr]:border-line"
-						: "w-full border-separate border-spacing-y-1 text-left text-sm [&_th]:bg-surface [&_th]:px-5 [&_th]:py-3 [&_th]:text-xs [&_th]:font-medium [&_th]:capitalize [&_th]:whitespace-nowrap [&_th]:text-fg-muted [&_th:first-child]:rounded-tl-3xl [&_th:last-child]:rounded-tr-3xl [&_td]:bg-surface [&_td]:px-5 [&_td]:py-4 [&_td]:align-middle [&_td:first-child]:rounded-l-lg [&_td:last-child]:rounded-r-lg [&_tbody_tr:last-child_td:first-child]:rounded-bl-3xl [&_tbody_tr:last-child_td:last-child]:rounded-br-3xl",
+						: "w-full border-separate border-spacing-y-1 text-left text-sm [&_th]:bg-surface [&_th]:px-4 [&_th]:py-2.5 [&_th]:text-xs [&_th]:font-medium [&_th]:capitalize [&_th]:whitespace-nowrap [&_th]:text-fg-muted [&_th:first-child]:rounded-tl-panel [&_th:last-child]:rounded-tr-panel [&_td]:bg-surface [&_td]:px-4 [&_td]:py-3 [&_td]:align-middle [&_td:first-child]:rounded-l-lg [&_td:last-child]:rounded-r-lg [&_tbody_tr:last-child_td:first-child]:rounded-bl-panel [&_tbody_tr:last-child_td:last-child]:rounded-br-panel",
 					stickyHeader && "[&_th]:sticky [&_th]:top-[var(--sticky-top,0px)] [&_th]:z-10",
 					stickyHeader && divided && "[&_th]:bg-surface",
 					className,

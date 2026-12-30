@@ -49,6 +49,7 @@ test("manifest theme_color matches the light viewport theme colour", async () =>
 });
 
 // Android masks the icon to a circle of 40% of the width; the artwork must sit inside the 80% safe zone (radius 205 of 512).
+// The tile's black background and the white surround bleed to the edge; only the envelope and sun are artwork.
 test("maskable icon artwork fits inside the safe-zone circle", async () => {
 	const { default: sharp } = await import("sharp");
 	const { data, info } = await sharp(join(root, "public/icon-maskable-512.png")).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
@@ -56,7 +57,8 @@ test("maskable icon artwork fits inside the safe-zone circle", async () => {
 	for (let y = 0; y < info.height; y++) {
 		for (let x = 0; x < info.width; x++) {
 			const i = (y * info.width + x) * 4;
-			if (data[i + 3] > 16 && !(data[i] > 250 && data[i + 1] > 250 && data[i + 2] > 250)) {
+			const tile = data[i] < 40 && data[i + 1] < 40 && data[i + 2] < 40;
+			if (data[i + 3] > 16 && !tile && !(data[i] > 250 && data[i + 1] > 250 && data[i + 2] > 250)) {
 				x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
 			}
 		}

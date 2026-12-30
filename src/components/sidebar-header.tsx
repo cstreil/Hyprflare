@@ -1,24 +1,20 @@
 "use client";
 
 import Link from "next/link";
-import { Menu } from "@/components/icons";
 import { useBranding } from "./branding-provider";
 import { useSidebar } from "./sidebar-state";
 import type { SidebarHeaderProps } from "./sidebar-state-types";
-import { Tooltip } from "./ui/tooltip";
-import { useLanguage } from "./language-provider";
 
+/** The app's brand link in a sidebar. The menu button lives in the shell's header (MobileMenuButton). */
 export function SidebarHeader({ href, label }: SidebarHeaderProps) {
-	const { t } = useLanguage();
 	const branding = useBranding();
-	const { minimal, toggle } = useSidebar();
-	const toggleButton = <button type="button" onClick={toggle} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-neutral-600 hover:bg-neutral-200" aria-label={minimal ? t("navigation.expandMenu") : t("navigation.collapseMenu")}>
-		{minimal ? <img src={branding.iconUrl} height={32} width={32} alt="" /> : <Menu size={20} />}
-	</button>;
+	const { minimal } = useSidebar();
+	if (minimal) {
+		return <Link href={href} aria-label={label ?? branding.appName} className="flex h-8 w-8 items-center justify-center"><img src={branding.iconUrl} height={24} width={24} alt="" className="size-6 object-contain" /></Link>;
+	}
 	return (
-		<div className={`flex h-10 items-center ${minimal ? "" : "gap-2 px-1"}`}>
-			{minimal ? <Tooltip label={t("navigation.expandMenu")} placement="right">{toggleButton}</Tooltip> : toggleButton}
-			{!minimal && <Link href={href} className="flex min-w-0 items-center gap-3"><img src={branding.iconUrl} height={32} width={32} alt="" /><span className="truncate text-lg font-semibold text-neutral-800">{label ?? branding.appName}</span></Link>}
+		<div className="flex h-10 items-center px-1">
+			<Link href={href} className="flex min-w-0 items-center gap-2.5"><img src={branding.iconUrl} height={28} width={28} alt="" className="size-7 shrink-0 object-contain" /><span className="truncate text-[18px] font-semibold tracking-[-0.025em] text-fg">{label ?? branding.appName}</span></Link>
 		</div>
 	);
 }

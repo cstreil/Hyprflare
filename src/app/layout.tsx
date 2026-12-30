@@ -9,12 +9,12 @@ import { textSizeBootstrapScript } from "@/components/text-size-utils";
 import { getHomeBranding } from "./home-server-utils";
 import "./globals.css";
 
-// Colours are the --background tokens in globals.css (light #f6f8fc, dark #202124).
+// Colours are the --background tokens in globals.css (light #f4f5f7, dark #0e1013).
 // viewportFit "cover" lets the shell reach the notch and home indicator; the env(safe-area-inset-*) padding keeps content clear of them.
 export const viewport: Viewport = {
 	themeColor: [
-		{ media: "(prefers-color-scheme: light)", color: "#f6f8fc" },
-		{ media: "(prefers-color-scheme: dark)", color: "#202124" },
+		{ media: "(prefers-color-scheme: light)", color: "#f4f5f7" },
+		{ media: "(prefers-color-scheme: dark)", color: "#0e1013" },
 	],
 	viewportFit: "cover",
 };

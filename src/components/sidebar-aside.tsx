@@ -10,8 +10,10 @@ import { useLanguage } from "./language-provider";
 import { useBranding } from "./branding-provider";
 
 export function SidebarAside({ children, className }: { children: ReactNode; className?: string }) {
-	const { mobile, mobileOpen, toggle } = useSidebar();
+	const { mobile, mobileOpen, toggle, minimal } = useSidebar();
 	const hidden = mobile && !mobileOpen;
+	// On desktop the navigation collapses to nothing now that the app rail carries the app icons.
+	const collapsed = !mobile && minimal;
 
 	useEffect(() => {
 		if (!mobile || !mobileOpen) return;
@@ -32,12 +34,13 @@ export function SidebarAside({ children, className }: { children: ReactNode; cla
 				className={clsx("fixed inset-0 z-[100] bg-black/40 transition-opacity duration-200 ease-out motion-reduce:transition-none md:hidden", mobileOpen ? "opacity-100" : "pointer-events-none opacity-0")}
 			/>
 			<aside
-				aria-hidden={hidden}
-				inert={hidden}
+				aria-hidden={hidden || collapsed}
+				inert={hidden || collapsed}
 				className={clsx(
-					"fixed inset-y-0 left-0 z-[110] w-[min(85vw,300px)] pb-[env(safe-area-inset-bottom)] md:pb-0 min-h-0 min-w-0 bg-[#f6f8fc] transition-transform duration-200 ease-out motion-reduce:transition-none",
-					"md:relative md:z-30 md:w-[var(--sidebar-width)] md:translate-x-0 md:shadow-none",
-					mobileOpen ? "translate-x-0 shadow-xl" : "-translate-x-full",
+					"fixed inset-y-0 start-0 z-[110] w-[min(84vw,296px)] bg-canvas pb-[env(safe-area-inset-bottom)] md:pb-0 min-h-0 min-w-0 transition-transform duration-200 ease-out motion-reduce:transition-none",
+					"md:relative md:z-30 md:w-[var(--sidebar-width)] md:translate-x-0 md:overflow-hidden md:shadow-none",
+					mobileOpen ? "translate-x-0 shadow-flyout" : "-translate-x-full rtl:translate-x-full",
+					collapsed && "md:pointer-events-none md:opacity-0",
 					className,
 				)}
 			>
@@ -50,15 +53,24 @@ export function SidebarAside({ children, className }: { children: ReactNode; cla
 export function MobileMenuButton({ className }: { className?: string }) {
 	const { t } = useLanguage();
 	const branding = useBranding();
-	const { mobile, mobileOpen, toggle } = useSidebar();
-	if (!mobile) return null;
+	const { mobile, mobileOpen, minimal, toggle } = useSidebar();
+	const label = mobile
+		? mobileOpen ? t("navigation.close") : t("navigation.openMenu")
+		: minimal ? t("navigation.expandMenu") : t("navigation.collapseMenu");
 	return (
 		<>
-			<button type="button" data-mobile-menu onClick={toggle} aria-label={t("navigation.openMenu")} aria-expanded={mobileOpen} className={clsx("flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-neutral-600 hover:bg-neutral-200 md:hidden", className)}>
+			<button
+				type="button"
+				data-mobile-menu
+				onClick={toggle}
+				aria-label={label}
+				aria-expanded={mobile ? mobileOpen : !minimal}
+				className={clsx("flex h-10 w-10 shrink-0 items-center justify-center rounded-control text-fg-secondary transition-colors hover:bg-surface-muted hover:text-fg", className)}
+			>
 				<Menu size={20} />
 			</button>
-			<Link href="/inbox" aria-label={t("navigation.inbox")} className="-ml-2 flex h-10 w-10 shrink-0 items-center justify-center rounded-full hover:bg-neutral-200 md:hidden">
-				<img src={branding.iconUrl} height={28} width={28} alt="" />
+			<Link href="/inbox" aria-label={t("navigation.inbox")} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-control hover:bg-surface-muted md:hidden">
+				<img src={branding.iconUrl} height={28} width={28} alt="" className="-ms-2 size-7 object-contain" />
 			</Link>
 		</>
 	);

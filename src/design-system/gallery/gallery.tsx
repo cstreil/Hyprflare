@@ -11,7 +11,7 @@ import {
 	confirmDestructive, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
 	DialogTrigger, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, durationSteps,
 	EmptyState, Field, IconButton, InfoRow, Input, Label, List, ListRow, PageHeader, Panel, PanelSection,
-	ProgressBar, radiusSteps, ResizeHandle, Section, SectionGroup, SectionHeading, Select, shadowSteps, Skeleton, SkeletonRows,
+	ProgressBar, radiusSteps, ResizeHandle, Section, SectionGroup, SectionHeading, SegmentedControl, Select, shadowSteps, Skeleton, SkeletonRows,
 	spacingSteps, Spinner, Switch, Textarea, textSteps, Tooltip, weightSteps, zLayer, easeEmphasized,
 	DropdownMenuCheckboxItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuSub,
 	DropdownMenuSubContent, DropdownMenuSubTrigger, Table, TableAction, Toolbar, ToolbarButton, ToolbarDivider, ToolbarOverflow,
@@ -26,7 +26,7 @@ const menuIcons: Record<string, MenuIcon> = {
 	Button: Square, Badge: Tag, "Input, Textarea, Label, Select": Pencil, "Checkbox and Switch": CheckSquare2, "Dialog, confirm dialog, Tooltip": MessageCircle,
 	Card: File, List: ListIcon, Skeleton: Loader2, ResizeHandle: Maximize2,
 	Panel: Square, Headings: AlignLeft, "SectionGroup and Section": ListChecks, Field: Pencil, Alert: AlertCircle, "InfoRow and EmptyState": Info,
-	"Spinner and ProgressBar": Loader2, IconButton: Eye, DropdownMenu: ChevronDown, "Table and TableAction": Database, Toolbar: MoreHorizontal,
+	"Spinner and ProgressBar": Loader2, IconButton: Eye, DropdownMenu: ChevronDown, "Table and TableAction": Database, Toolbar: MoreHorizontal, SegmentedControl: AlignLeft,
 };
 
 function MenuLabel({ name }: { name: string }) {
@@ -51,6 +51,7 @@ function Demo({ title, children }: { title: string; children: ReactNode }) {
 export function Gallery() {
 	const [dark, setDark] = useState(false);
 	const [checked, setChecked] = useState(true);
+	const [segment, setSegment] = useState("all");
 	const [width, setWidth] = useState(0);
 	const mainRef = useRef<HTMLElement>(null);
 	const [query, setQuery] = useState("");
@@ -176,8 +177,13 @@ export function Gallery() {
 				<Panel className="divide-y divide-line-subtle">
 					<Demo title="Panel">
 						<Panel radius="2xl" padding="md" className="border border-line">2xl, md</Panel>
-						<Panel className="border border-line">3xl, lg</Panel>
+						<Panel className="border border-line">panel, lg</Panel>
 						<Panel padding="none" className="border border-line">none</Panel>
+					</Demo>
+					<Demo title="SegmentedControl">
+						<SegmentedControl label="Filter" value={segment} onChange={setSegment} options={[{ value: "all", label: "All" }, { value: "unread", label: "Unread" }, { value: "starred", label: "Starred" }]} />
+						<SegmentedControl label="Theme" size="sm" value={segment} onChange={setSegment} options={[{ value: "all", label: "Light" }, { value: "unread", label: "Dark" }, { value: "starred", label: "System" }]} />
+						<SegmentedControl label="Fill" fill value={segment} onChange={setSegment} options={[{ value: "all", label: "All" }, { value: "unread", label: "Unread" }]} className="w-64" />
 					</Demo>
 					<Demo title="Headings"><PageHeader title="Page header" description="Description" /><SectionHeading title="Level 2" description="Description" /><SectionHeading level={3} title="Level 3" description="Description" /></Demo>
 					<Demo title="SectionGroup and Section"><div className="w-full"><SectionGroup title="Group title" description="Related settings, one tile each."><Section title="First section" description="One setting.">Content</Section><Section title="Second section">Content</Section></SectionGroup></div></Demo>

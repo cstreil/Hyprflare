@@ -2,9 +2,33 @@ import type * as Menu from "@radix-ui/react-dropdown-menu";
 import type { ButtonHTMLAttributes, ComponentPropsWithoutRef, HTMLAttributes, InputHTMLAttributes, ReactNode } from "react";
 
 export type PanelProps = HTMLAttributes<HTMLElement> & {
-	radius?: "2xl" | "3xl";
+	/** `panel` is the mock-up's 12 px radius; 2xl and 3xl stay for older callers. */
+	radius?: "panel" | "2xl" | "3xl";
 	padding?: "none" | "md" | "lg";
 	asChild?: boolean;
+};
+
+export type SegmentedControlOption<Value extends string = string> = {
+	value: Value;
+	/** Visible text; leave out for an icon-only option and provide `ariaLabel`. */
+	label?: ReactNode;
+	icon?: ReactNode;
+	/** Accessible name for icon-only options and a better one for tight labels. */
+	ariaLabel?: string;
+	disabled?: boolean;
+};
+
+export type SegmentedControlProps<Value extends string = string> = {
+	/** Accessible name of the group. */
+	label: string;
+	value: Value;
+	onChange: (value: Value) => void;
+	options: SegmentedControlOption<Value>[];
+	/** Fills the width with equal segments (the mail filter). */
+	fill?: boolean;
+	/** Smaller text and padding (the theme switch in the account menu). */
+	size?: "sm" | "md";
+	className?: string;
 };
 
 export type PageHeaderProps = {

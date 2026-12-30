@@ -4,25 +4,25 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const buttonVariants = cva(
-	"inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50",
+	"inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-control text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50",
 	{
 		variants: {
 			variant: {
-				default: "bg-blue-600 text-white hover:bg-blue-700",
-				outline: "border border-neutral-200 bg-white hover:bg-neutral-100",
-				ghost: "hover:bg-neutral-100",
+				default: "bg-primary text-white hover:bg-primary-hover",
+				outline: "border border-line bg-surface hover:bg-surface-muted",
+				ghost: "hover:bg-surface-muted",
 				// Icon button whose hover background grows from the centre.
 				round: "relative isolate rounded-full before:absolute before:inset-0 before:-z-10 before:rounded-full before:bg-fg/5 before:scale-0 before:opacity-0 before:transition-[scale,opacity] before:duration-150 before:ease-out hover:before:scale-100 hover:before:opacity-100 focus-visible:before:scale-100 focus-visible:before:opacity-100 data-[state=open]:before:scale-100 data-[state=open]:before:opacity-100 motion-reduce:before:transition-none",
 				destructive: "bg-red-600 text-white hover:bg-red-700",
-				secondary: "bg-neutral-100"
+				secondary: "bg-surface-muted text-fg hover:bg-surface-strong"
 			},
 			size: {
-				default: "h-10 px-6 py-2 rounded-xl",
-				sm: "h-8 rounded-lg px-2 text-xs",
-				lg: "h-11 rounded-xl px-8",
+				default: "h-9 rounded-lg px-4 py-2",
+				sm: "h-8 rounded-lg px-3 text-xs",
+				lg: "h-11 rounded-field px-6",
 				roundedSM: "rounded-full p-2 text-xs",
 				icon: "",
-				round: "h-8 w-8 shrink-0 rounded-full p-0 text-xs",
+				round: "h-9 w-9 shrink-0 rounded-full p-0 text-xs",
 			},
 		},
 		defaultVariants: {

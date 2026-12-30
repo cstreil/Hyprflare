@@ -81,16 +81,16 @@ export function DialogContent({
 	}
 	return (
 		<DialogPrimitive.Portal>
-			<DialogPrimitive.Overlay className={cn("dialog-overlay fixed inset-0 z-50 bg-black/35", overlayClassName)} />
+			<DialogPrimitive.Overlay className={cn("dialog-overlay fixed inset-0 z-[180] bg-scrim", overlayClassName)} />
 			<DialogPrimitive.Content
 				className={cn(
-					"dialog-content fixed left-1/2 top-1/2 z-50 max-h-[calc(100dvh-2rem)] w-[min(520px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl bg-surface p-6 shadow-xl",
+					"dialog-content fixed left-1/2 top-1/2 z-[190] max-h-[calc(100dvh-2rem)] w-[min(520px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-panel bg-surface p-6 text-fg shadow-flyout",
 					className,
 				)}
 				{...props}
 			>
 				{children}
-				{showCloseButton && <DialogPrimitive.Close className={cn("absolute right-4 top-4 rounded-full p-1 text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900", closeClassName)}>
+				{showCloseButton && <DialogPrimitive.Close className={cn("absolute right-4 top-4 rounded-control p-1.5 text-fg-muted hover:bg-surface-muted hover:text-fg", closeClassName)}>
 					<X className="h-4 w-4" />
 					<span className="sr-only">{closeLabel ?? t("navigation.close")}</span>
 				</DialogPrimitive.Close>}
@@ -119,7 +119,7 @@ export function DialogTitle({
 	className,
 	...props
 }: React.ComponentPropsWithoutRef<typeof DialogPrimitive.Title>) {
-	return <DialogPrimitive.Title className={cn("text-lg font-semibold text-neutral-900", className)} {...props} />;
+	return <DialogPrimitive.Title className={cn("text-lg font-semibold text-fg", className)} {...props} />;
 }
 
 /**
@@ -132,5 +132,5 @@ export function DialogDescription({
 	className,
 	...props
 }: React.ComponentPropsWithoutRef<typeof DialogPrimitive.Description>) {
-	return <DialogPrimitive.Description className={cn("text-sm text-neutral-500", className)} {...props} />;
+	return <DialogPrimitive.Description className={cn("text-sm text-fg-muted", className)} {...props} />;
 }

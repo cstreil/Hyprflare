@@ -8,7 +8,7 @@ import type { SelectProps } from "./select-types";
 import { StickyContext } from "./sticky-context";
 
 /** `variant="pill"`. */
-const pillContainer = "rounded-xl border-0 bg-surface px-0 transition-colors hover:bg-surface-muted has-data-[state=open]:bg-accent-tint has-data-[state=open]:text-accent-strong has-[:active]:bg-accent-tint";
+const pillContainer = "rounded-field border-0 bg-surface px-0 shadow-field transition-colors hover:bg-surface-muted has-data-[state=open]:bg-accent-tint has-data-[state=open]:text-accent-strong has-[:active]:bg-accent-tint";
 
 // Radix does not allow an empty-string item value (it means "no selection"), but <option value="">
 // is common for "None" / "Choose…" rows, so those rows use this stand-in internally.
@@ -104,7 +104,7 @@ export const Select = React.forwardRef<HTMLButtonElement, SelectProps>(
     }
 
     return (
-      <span className={cn("relative inline-flex", plain ? "max-w-full" : "rounded-lg border border-neutral-200 px-2", density === "compact" && "rounded-md border-line", pill && pillContainer, containerClassName)}>
+      <span className={cn("relative inline-flex", plain ? "max-w-full" : "rounded-field border border-line bg-surface px-2 shadow-field", density === "compact" && "rounded-lg border-line shadow-none", pill && pillContainer, containerClassName)}>
         <SelectPrimitive.Root
           value={toInternal(current)}
           onValueChange={handleValueChange}
@@ -118,7 +118,7 @@ export const Select = React.forwardRef<HTMLButtonElement, SelectProps>(
             aria-labelledby={ariaLabelledBy}
             aria-describedby={ariaDescribedBy}
             className={cn(
-              "flex w-full min-w-0 items-center gap-2 rounded-md bg-transparent outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-600 disabled:cursor-not-allowed disabled:opacity-50 data-[placeholder]:text-neutral-500",
+              "flex w-full min-w-0 items-center gap-2 rounded-field bg-transparent text-sm text-fg outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-50 data-[placeholder]:text-fg-muted",
               plain ? "justify-end gap-1 text-right" : "justify-between text-left",
               density === "compact" && "min-h-7 text-sm focus-visible:outline-focus data-[placeholder]:text-fg-muted",
               pill && cn("cursor-pointer px-3 py-2 text-sm", stuck && "md:py-1"),
@@ -130,7 +130,7 @@ export const Select = React.forwardRef<HTMLButtonElement, SelectProps>(
               <SelectPrimitive.Value placeholder={placeholder} />
             </span>
             <SelectPrimitive.Icon asChild>
-              <ChevronDown aria-hidden="true" size={16} weight={chevronFill || pill ? "fill" : chevronBold ? "bold" : undefined} className={cn("shrink-0 text-neutral-500", density === "compact" && "size-3 text-fg-muted", pill && "size-3", chevronClassName)} />
+              <ChevronDown aria-hidden="true" size={16} weight={chevronFill || pill ? "fill" : chevronBold ? "bold" : undefined} className={cn("shrink-0 text-fg-muted", density === "compact" && "size-3 text-fg-muted", pill && "size-3", chevronClassName)} />
             </SelectPrimitive.Icon>
           </SelectPrimitive.Trigger>
           <SelectPrimitive.Portal>
@@ -139,7 +139,7 @@ export const Select = React.forwardRef<HTMLButtonElement, SelectProps>(
               align="end"
               sideOffset={4}
               collisionPadding={8}
-              className={cn("z-[300] max-h-(--radix-select-content-available-height) min-w-(--radix-select-trigger-width) overflow-hidden rounded-lg border border-neutral-200 bg-white text-sm text-neutral-900 shadow-lg", density === "compact" && "border-line bg-surface text-fg-body")}
+              className={cn("z-[300] max-h-(--radix-select-content-available-height) min-w-(--radix-select-trigger-width) overflow-hidden rounded-panel border border-line bg-surface text-sm text-fg shadow-flyout", density === "compact" && "border-line bg-surface text-fg-body")}
             >
               <SelectPrimitive.Viewport className="max-h-[inherit] overflow-y-auto p-1">
                 {options.map((option) => (
@@ -148,7 +148,7 @@ export const Select = React.forwardRef<HTMLButtonElement, SelectProps>(
                     value={toInternal(option.value)}
                     disabled={option.disabled}
                     lang={option.lang}
-                    className={cn("relative flex cursor-pointer select-none items-center rounded-md py-1.5 pr-8 pl-3 outline-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50 data-[highlighted]:bg-neutral-100", density === "compact" && "pl-2 data-[highlighted]:bg-accent-tint data-[state=checked]:text-accent-strong")}
+                    className={cn("relative flex min-h-9 cursor-pointer select-none items-center rounded-control py-1.5 pr-8 pl-2.5 text-[13.5px] outline-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50 data-[highlighted]:bg-surface-muted", density === "compact" && "min-h-8 pl-2 data-[highlighted]:bg-accent-tint data-[state=checked]:text-accent-strong")}
                   >
                     <SelectPrimitive.ItemText>{option.label}</SelectPrimitive.ItemText>
                     <SelectPrimitive.ItemIndicator className="absolute right-2 inline-flex">

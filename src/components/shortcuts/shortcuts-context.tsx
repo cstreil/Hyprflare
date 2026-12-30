@@ -48,6 +48,11 @@ export function useShortcuts() {
   return ctx;
 }
 
+/** The shortcuts context when the shell has a ShortcutsProvider, else null (Calls, Launcher). */
+export function useOptionalShortcuts() {
+  return useContext(ShortcutsContext);
+}
+
 export function ShortcutsProvider({
   children,
   extraShortcuts = [],

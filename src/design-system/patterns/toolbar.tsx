@@ -16,7 +16,7 @@ import type { ToolbarAction, ToolbarButtonProps, ToolbarOverflowProps, ToolbarPr
  * <Toolbar aria-label="Message actions"><ToolbarButton label="Archive" icon={<Archive className="h-4 w-4" />} onClick={archive} /></Toolbar>
  */
 export function Toolbar({ className, ...props }: ToolbarProps) {
-	return <div role="group" className={cn("flex min-w-0 items-center gap-2 text-fg-secondary", className)} {...props} />;
+	return <div role="group" className={cn("flex min-w-0 items-center gap-1 text-fg-secondary", className)} {...props} />;
 }
 
 /**
@@ -34,7 +34,7 @@ export const ToolbarButton = forwardRef<HTMLButtonElement, ToolbarButtonProps>(
 				variant="round"
 				size="round"
 				aria-label={label}
-				className={cn(destructive && "text-danger hover:text-danger-strong", className)}
+				className={cn("size-9 rounded-control", destructive && "text-danger hover:text-danger-strong", className)}
 				{...props}
 			>
 				<span className="relative inline-flex">
@@ -58,7 +58,7 @@ ToolbarButton.displayName = "ToolbarButton";
  * <ToolbarDivider />
  */
 export function ToolbarDivider({ className }: { className?: string }) {
-	return <span aria-hidden="true" className={cn("mx-2 h-5 w-px shrink-0 bg-line", className)} />;
+	return <span aria-hidden="true" className={cn("mx-1.5 h-5 w-px shrink-0 bg-line", className)} />;
 }
 
 /**
@@ -112,7 +112,7 @@ export function ToolbarOverflow({ actions, moreLabel, children, footer, disabled
 	};
 
 	return (
-		<div ref={ref} className={cn("flex min-w-0 flex-1 items-center gap-3 overflow-hidden", className)}>
+		<div ref={ref} className={cn("flex min-w-0 flex-1 items-center gap-1 overflow-hidden", className)}>
 			{actions.slice(0, visibleCount).map(({ id, group, onSelect, menu, submenu, disabled: actionDisabled, ...action }, index) => (
 				<Fragment key={id}>
 					{index > 0 && group !== actions[index - 1].group && <ToolbarDivider />}

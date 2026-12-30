@@ -40,7 +40,7 @@ export function ToolbarGroups({ groups, moreLabel, moreButtonClassName, menuItem
 			<div ref={moreRef} className="flex shrink-0 pl-1">
 			<DropdownMenu>
 				<DropdownMenuTrigger asChild>
-					<ToolbarButton label={moreLabel} icon={<MoreVerticalOutline className="size-4" />} className={cn("size-7 rounded-md data-[state=open]:bg-accent-tint", moreButtonClassName)} disabled={!overflow.length && !children} />
+					<ToolbarButton label={moreLabel} icon={<MoreVerticalOutline className="size-4" />} className={cn("size-8 rounded-control data-[state=open]:bg-accent-tint", moreButtonClassName)} disabled={!overflow.length && !children} />
 				</DropdownMenuTrigger>
 				<DropdownMenuContent density="compact" align="end" itemLayout={menuItemLayout} highlight={menuHighlight}>
 					{overflow.map(({ id, menuItems }, index) => (

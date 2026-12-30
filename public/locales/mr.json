@@ -2654,6 +2654,7 @@
 	"undo.label.spam": "स्पॅममध्ये हलवले",
 	"undo.label.inbox": "इनबॉक्समध्ये हलवले",
 	"undo.label.folder": "फोल्डरमध्ये हलवले",
+	"undo.label.label": "लेबल केले",
 	"undo.label.read": "वाचले असे चिन्हांकित",
 	"undo.label.unread": "न वाचले असे चिन्हांकित",
 	"undo.label.star": "स्टार केले",

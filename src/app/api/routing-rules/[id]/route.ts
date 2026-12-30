@@ -53,6 +53,7 @@ export async function PATCH(request: Request, { params }: RoutingRuleRouteParams
 			matchValue: parsed.data.matchValue.trim(),
 			action: target.action,
 			folderId: target.folderId,
+			labelId: target.labelId,
 			forwardTo: target.forwardTo,
 			keepCopy: target.keepCopy,
 			priority: parsed.data.priority,

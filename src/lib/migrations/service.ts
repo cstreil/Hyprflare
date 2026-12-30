@@ -2,6 +2,8 @@ import { isExternalDatabase } from "@/db/external";
 import type { DatabaseDialect } from "@/db/dialect";
 import sqliteBundle from "./bundle.json";
 import { applyPluginMigrations, getPendingPluginMigrations } from "@/lib/plugins/migrations";
+import { listTableNames, quoteIdentifier } from "@/db/introspect";
+import { isMissingTableError } from "@/lib/database-errors";
 import mysqlBundle from "./bundle-mysql.json";
 import postgresBundle from "./bundle-postgres.json";
 import type { BundledMigration, MigrationNameRow, MigrationResult, MigrationStatus } from "./types";
@@ -97,5 +99,39 @@ export async function applyPendingMigrations(db: D1Database): Promise<MigrationR
 
 	// After core: plugin tables may reference core tables.
 	applied.push(...(await applyPluginMigrations(db, dialect)));
+	if (initial.pending.some((name) => /_folders_labels\.sql$/.test(name))) await restoreExternalClientFolders(db, dialect);
 	return { ...(await getMigrationStatus(db)), applied };
+}
+
+/**
+ * SQLite core migrations run before the external-accounts plugin exists, so the new label
+ * migration cannot see `email_client_folders` there. Once plugin tables exist, folders those
+ * tables still point at are restored from their label twin (same id, name and colour).
+ */
+async function restoreExternalClientFolders(db: D1Database, dialect: DatabaseDialect): Promise<void> {
+	const tables = await listTableNames(db);
+	const refTables = ["email_client_folders", "email_client_messages"].filter((table) => tables.has(table));
+	if (refTables.length === 0) return;
+	const refs = new Set<string>();
+	for (const table of refTables) {
+		try {
+			const rows = await db.prepare(`SELECT DISTINCT folder_id FROM ${quoteIdentifier(dialect, table)} WHERE folder_id IS NOT NULL`).all<{ folder_id: string }>();
+			for (const row of rows.results) if (row.folder_id) refs.add(String(row.folder_id));
+		} catch (error) {
+			if (!isMissingTableError(error)) throw error;
+		}
+	}
+	if (refs.size === 0) return;
+	const existing = new Set((await db.prepare("SELECT id FROM folders").all<{ id: string }>()).results.map((row) => String(row.id)));
+	const missing = [...refs].filter((id) => !existing.has(id));
+	if (missing.length === 0) return;
+	for (let offset = 0; offset < missing.length; offset += 90) {
+		const chunk = missing.slice(offset, offset + 90);
+		const placeholders = chunk.map(() => "?").join(",");
+		const labels = await db.prepare(`SELECT id, user_id, mailbox_id, name, color, created_at FROM labels WHERE id IN (${placeholders})`).bind(...chunk).all<{ id: string; user_id: string; mailbox_id: string; name: string; color: string; created_at: number }>();
+		for (const label of labels.results) {
+			await db.prepare("INSERT INTO folders (id, user_id, mailbox_id, name, color, parent_id, sort_order, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+				.bind(label.id, label.user_id, label.mailbox_id, label.name, label.color, null, 0, label.created_at).run();
+		}
+	}
 }

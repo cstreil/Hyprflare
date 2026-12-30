@@ -1,6 +1,6 @@
 import { eq, and, asc, desc } from "drizzle-orm";
 import type { AppDatabase } from "@/db";
-import { domains, folders, mailboxAliases, mailboxes, routingRules, users } from "@/db/schema";
+import { domains, folders, labels, mailboxAliases, mailboxes, routingRules, users } from "@/db/schema";
 import { getEmailAddress } from "@/lib/email/address";
 import { getMailboxDomainAddresses } from "@/lib/mailboxes/domain-addresses";
 import { isBulkMail, type MailHeaders } from "@/lib/email/bulk-mail";
@@ -32,6 +32,8 @@ export type RoutingDecision = {
 export type InboxRuleDestination = {
 	status: "received" | "spam" | "trash";
 	folderId: string | null;
+	/** A label the rule adds to the delivered message. */
+	labelId?: string | null;
 };
 
 type RuleRow = typeof routingRules.$inferSelect;
@@ -361,10 +363,10 @@ export async function resolveInboxRuleDestination(
 			return { status: rule.action, folderId: null };
 		}
 
-		if (!rule.folderId) continue;
-		const folderId = await getRuleFolderId(db, rule.folderId, input.mailboxId);
-		if (!folderId) continue;
-		return { status: "received", folderId };
+		const folderId = rule.folderId ? await getRuleFolderId(db, rule.folderId, input.mailboxId) : null;
+		const labelId = rule.labelId ? await getRuleLabelId(db, rule.labelId, input.mailboxId) : null;
+		if (!folderId && !labelId) continue;
+		return { status: "received", folderId, ...(labelId ? { labelId } : {}) };
 	}
 
 	return { status: "received", folderId: null };
@@ -460,4 +462,17 @@ async function getRuleFolderId(
 		.where(and(eq(folders.id, folderId), eq(folders.mailboxId, mailboxId)))
 		.limit(1);
 	return folder?.id ?? null;
+}
+
+async function getRuleLabelId(
+	db: AppDatabase,
+	labelId: string,
+	mailboxId: string,
+): Promise<string | null> {
+	const [label] = await db
+		.select({ id: labels.id })
+		.from(labels)
+		.where(and(eq(labels.id, labelId), eq(labels.mailboxId, mailboxId)))
+		.limit(1);
+	return label?.id ?? null;
 }

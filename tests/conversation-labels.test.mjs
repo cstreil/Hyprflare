@@ -12,7 +12,7 @@ after(() => rmSync(outDir, { recursive: true, force: true }));
 await build({
 	stdin: {
 		contents: `
-			export { applyFolderLabel, labelsForRows, listConversationLabels, setConversationLabel } from "./src/lib/labels/service";
+			export { applyFolderLabel, labelsForMessages, labelsForRows, listConversationLabels, setConversationLabel, setMessageLabels } from "./src/lib/labels/service";
 			export { conversationForUser } from "./src/lib/notes/service";
 			export { getDb } from "./src/db";
 		`,
@@ -62,8 +62,9 @@ async function createFixture(t) {
 	run("INSERT INTO domains (id, user_id, hostname, zone_id, created_at) VALUES ('d1', 'owner', 'example.com', 'zone', ?)", now);
 	run("INSERT INTO mailboxes (id, user_id, domain_id, local_part, type, created_at) VALUES ('support', 'owner', 'd1', 'support', 'shared', ?)", now);
 	run("INSERT INTO mailboxes (id, user_id, domain_id, local_part, type, created_at) VALUES ('other', 'owner', 'd1', 'other', 'shared', ?)", now);
-	run("INSERT INTO folders (id, user_id, mailbox_id, name, color, created_at) VALUES ('orders', 'owner', 'support', 'Orders', '#2563eb', ?)", now);
-	run("INSERT INTO folders (id, user_id, mailbox_id, name, color, created_at) VALUES ('billing', 'owner', 'other', 'Billing', '#dc2626', ?)", now);
+	run("INSERT INTO folders (id, user_id, mailbox_id, name, color, created_at) VALUES ('archive-orders', 'owner', 'support', 'Orders', '#2563eb', ?)", now);
+	run("INSERT INTO labels (id, user_id, mailbox_id, name, color, keyword, sort_order, created_at) VALUES ('orders', 'owner', 'support', 'Orders', '#2563eb', 'orders', 0, ?)", now);
+	run("INSERT INTO labels (id, user_id, mailbox_id, name, color, keyword, sort_order, created_at) VALUES ('billing', 'owner', 'other', 'Billing', '#dc2626', 'billing', 0, ?)", now);
 	const addMessage = (id, threadId = "thread-1", mailboxId = "support") => run(
 		"INSERT INTO messages (id, mailbox_id, user_id, direction, from_addr, to_addr, subject, status, thread_id, created_at) VALUES (?, ?, 'owner', 'inbound', 'maya@acme.test', ?, 'Help', 'received', ?, ?)",
 		id, mailboxId, `${mailboxId}@example.com`, threadId, now,
@@ -78,34 +79,38 @@ async function createFixture(t) {
 	return { db, run, addMessage, conversation, messageRow };
 }
 
-test("a label marks the whole conversation and leaves the mail in the inbox", async (t) => {
+test("a label marks every message of a conversation and leaves the mail in the inbox", async (t) => {
 	const { db, addMessage, conversation, messageRow } = await createFixture(t);
 	addMessage("m1");
 	addMessage("m2");
 	assert.equal(await labels.setConversationLabel(db, await conversation("m1"), "orders", true), true);
 	assert.equal(await labels.setConversationLabel(db, await conversation("m1"), "orders", true), true);
-	const fromOther = await labels.listConversationLabels(db, await conversation("m2"));
-	assert.deepEqual(fromOther, [{ id: "orders", name: "Orders", color: "#2563eb" }]);
+	assert.deepEqual(await labels.listConversationLabels(db, await conversation("m2")), [{ id: "orders", name: "Orders", color: "#2563eb" }]);
 	assert.deepEqual(messageRow("m1"), { status: "received", folder_id: null });
 	assert.equal(await labels.setConversationLabel(db, await conversation("m2"), "billing", false), false);
 	assert.equal(await labels.setConversationLabel(db, await conversation("m2"), "orders", false), true);
 	assert.deepEqual(await labels.listConversationLabels(db, await conversation("m1")), []);
 });
 
-test("a routing label is stored on the conversation without a folder id", async (t) => {
-	const { db, addMessage, conversation } = await createFixture(t);
+test("the old folder-label helper files the mail into the folder", async (t) => {
+	const { db, addMessage, messageRow } = await createFixture(t);
 	addMessage("m1");
-	await labels.applyFolderLabel(db, "support", "thread-1", "orders");
-	await labels.applyFolderLabel(db, "support", "thread-1", "orders");
-	assert.deepEqual(await labels.listConversationLabels(db, await conversation("m1")), [{ id: "orders", name: "Orders", color: "#2563eb" }]);
+	addMessage("m2");
+	await labels.applyFolderLabel(db, "support", "thread-1", "archive-orders");
+	assert.deepEqual(messageRow("m1"), { status: "received", folder_id: "archive-orders" });
+	assert.deepEqual(messageRow("m2"), { status: "received", folder_id: "archive-orders" });
 });
 
-test("list rows pick up a label keyed by the thread or the message id", async (t) => {
+test("labels are per message and rows collect the labels of every message they stand for", async (t) => {
 	const { db, addMessage } = await createFixture(t);
 	addMessage("m1", null);
-	await labels.applyFolderLabel(db, "support", "m1", "orders");
+	addMessage("m2", null);
+	await labels.setMessageLabels(db, ["m1", "m2"], { add: ["orders"], remove: [] });
+	assert.deepEqual((await labels.labelsForMessages(db, ["m1"])).get("m1"), [{ id: "orders", name: "Orders", color: "#2563eb" }]);
 	const listed = await labels.labelsForRows(db, [{ id: "m1", mailboxId: "support", threadId: null }]);
 	assert.deepEqual(listed.get("m1"), [{ id: "orders", name: "Orders", color: "#2563eb" }]);
+	const grouped = await labels.labelsForRows(db, [{ id: "m1", mailboxId: "support", threadId: "t", threadMessageIds: ["m1", "m2"] }]);
+	assert.deepEqual(grouped.get("m1"), [{ id: "orders", name: "Orders", color: "#2563eb" }]);
 	const other = await labels.labelsForRows(db, [{ id: "m1", mailboxId: "other", threadId: null }]);
 	assert.equal(other.has("m1"), false);
 });

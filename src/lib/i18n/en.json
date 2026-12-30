@@ -3134,6 +3134,7 @@
 	"undo.label.spam": "Moved to Spam",
 	"undo.label.inbox": "Moved to Inbox",
 	"undo.label.folder": "Moved to folder",
+	"undo.label.label": "Labelled",
 	"undo.label.read": "Marked as read",
 	"undo.label.unread": "Marked as unread",
 	"undo.label.star": "Starred",

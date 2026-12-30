@@ -2655,6 +2655,7 @@
 	"undo.label.spam": "Naar spam verplaatst",
 	"undo.label.inbox": "Naar postvak in verplaatst",
 	"undo.label.folder": "Naar map verplaatst",
+	"undo.label.label": "Gelabeld",
 	"undo.label.read": "Als gelezen gemarkeerd",
 	"undo.label.unread": "Als ongelezen gemarkeerd",
 	"undo.label.star": "Gemarkeerd met ster",

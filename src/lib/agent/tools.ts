@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull, lt, or } from "drizzle-orm";
+import { and, desc, eq, lt, or } from "drizzle-orm";
 import { draftsVisibleTo, isOthersDraft } from "@/lib/email/draft-access";
 import { z } from "zod";
 import { scheduledMessageCondition } from "@/lib/email/scheduled";
@@ -8,6 +8,7 @@ import { buildSnippet } from "@/lib/email/parse";
 import { getAuthorizedSenderAddress } from "@/lib/email/sender";
 import { buildReplyReferences, formatMessageIdHeader, parseMessageIdList } from "@/lib/email/threading";
 import { getMailboxAccessLevel } from "@/lib/mailboxes/access";
+import { inSystemFolder } from "@/lib/messages/place";
 import { buildSearchConditions } from "@/lib/search/conditions";
 import { newId } from "@/lib/ids";
 import { deleteMessageWithObjects } from "@/lib/email/message-cleanup";
@@ -134,7 +135,7 @@ export async function runEmailTool(context: AgentToolContext, name: EmailToolNam
 		if (folder === "draft") conditions.push(eq(messages.status, "draft"), eq(messages.userId, context.user.id));
 		else if (folder === "sent") conditions.push(eq(messages.status, "sent"));
 		else if (folder === "scheduled") conditions.push(scheduledMessageCondition(db));
-		else if (folder === "inbox") conditions.push(eq(messages.status, "received"), isNull(messages.folderId));
+		else if (folder === "inbox") conditions.push(inSystemFolder("inbox"));
 		else if (folder === "archived" || folder === "trash" || folder === "spam") conditions.push(eq(messages.status, folder));
 		else conditions.push(or(eq(messages.userId, context.user.id), eq(messages.direction, "inbound"))!);
 		if (name === "search_emails") conditions.push(...buildSearchConditions(input.query as string, context.timeZone));

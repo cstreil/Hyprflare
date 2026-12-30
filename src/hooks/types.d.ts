@@ -138,6 +138,8 @@ export type MailboxCount = {
 export type MessageCounts = {
 	folders: Record<MessageFolder, FolderCount>;
 	customFolders: Record<string, FolderCount>;
+	/** Unread and total mail carrying each label. */
+	labels?: Record<string, FolderCount>;
 	mailboxes: MailboxCount[];
 	/** Mailboxes in scope with Promotions on (`show` or `separate`); off mailboxes are absent. Missing from older responses. */
 	promotionModes?: Record<string, "show" | "separate">;

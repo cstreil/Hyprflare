@@ -2654,6 +2654,7 @@
 	"undo.label.spam": "به هرزنامه منتقل شد",
 	"undo.label.inbox": "به صندوق ورودی منتقل شد",
 	"undo.label.folder": "به پوشه منتقل شد",
+	"undo.label.label": "برچسب‌گذاری شد",
 	"undo.label.read": "خوانده‌شده علامت خورد",
 	"undo.label.unread": "خوانده‌نشده علامت خورد",
 	"undo.label.star": "ستاره‌دار شد",

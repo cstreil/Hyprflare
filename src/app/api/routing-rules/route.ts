@@ -76,6 +76,7 @@ export async function POST(request: Request) {
 		action: target.action,
 		mailboxId: mailbox.id,
 		folderId: target.folderId,
+		labelId: target.labelId,
 		forwardTo: target.forwardTo,
 		keepCopy: target.keepCopy,
 		priority: parsed.data.priority,

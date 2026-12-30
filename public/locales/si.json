@@ -2654,6 +2654,7 @@
 	"undo.label.spam": "ස්පෑම් වෙත ගෙන යන ලදී",
 	"undo.label.inbox": "එන ලිපි වෙත ගෙන යන ලදී",
 	"undo.label.folder": "ෆෝල්ඩරයට ගෙන යන ලදී",
+	"undo.label.label": "ලේබල් කර ඇත",
 	"undo.label.read": "කියවා ඇති ලෙස සලකුණු කරන ලදී",
 	"undo.label.unread": "නොකියවූ ලෙස සලකුණු කරන ලදී",
 	"undo.label.star": "තරු ලකුණු කරන ලදී",

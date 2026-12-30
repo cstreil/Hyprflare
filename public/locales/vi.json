@@ -2635,6 +2635,7 @@
 	"undo.label.spam": "Đã chuyển vào Spam",
 	"undo.label.inbox": "Đã chuyển vào Hộp thư đến",
 	"undo.label.folder": "Đã chuyển vào thư mục",
+	"undo.label.label": "Đã gắn nhãn",
 	"undo.label.read": "Đã đánh dấu là đã đọc",
 	"undo.label.unread": "Đã đánh dấu là chưa đọc",
 	"undo.label.star": "Đã gắn dấu sao",

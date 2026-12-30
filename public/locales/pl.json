@@ -2689,6 +2689,7 @@
 	"undo.label.spam": "Przeniesiono do spamu",
 	"undo.label.inbox": "Przeniesiono do skrzynki odbiorczej",
 	"undo.label.folder": "Przeniesiono do folderu",
+	"undo.label.label": "Oznaczono etykietą",
 	"undo.label.read": "Oznaczono jako przeczytane",
 	"undo.label.unread": "Oznaczono jako nieprzeczytane",
 	"undo.label.star": "Oznaczono gwiazdką",

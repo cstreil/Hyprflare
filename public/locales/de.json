@@ -2655,6 +2655,7 @@
 	"undo.label.spam": "In Spam verschoben",
 	"undo.label.inbox": "In den Posteingang verschoben",
 	"undo.label.folder": "In Ordner verschoben",
+	"undo.label.label": "Mit Label versehen",
 	"undo.label.read": "Als gelesen markiert",
 	"undo.label.unread": "Als ungelesen markiert",
 	"undo.label.star": "Markiert",

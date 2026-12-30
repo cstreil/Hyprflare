@@ -1,5 +1,6 @@
 import type { MessageFolder } from "@/hooks/types";
 import type { MessageStateSnapshot } from "./actions/types";
+import { placeOf } from "./place";
 
 /** The Alle / Ungelesen / Markiert filter that combines with every folder list. */
 export type MessageListFilter = "unread" | "starred";
@@ -37,36 +38,39 @@ export function messageMatchesFolder(
 	filter?: MessageListFilter | "all",
 ): boolean {
 	if (!matchesListFilter(state, filter)) return false;
+	const place = placeOf(state);
 	if (folderId) {
-		// A custom folder query keeps status=received but skips the inbox
-		// folder/snooze branch, so snoozed messages stay in the folder.
-		return state.status === "received" && state.folderId === folderId;
+		// A real folder keeps snoozed mail; moving there keeps its snooze.
+		return place.kind === "folder" && place.folderId === folderId;
 	}
 	if (folder === "label") return state.status !== "trash" && state.status !== "spam" && state.status !== "draft";
 	if (folder === "starred") return state.starred && state.status !== "trash" && state.status !== "spam";
 	if (folder === "inbox") {
-		return state.status === "received"
-			&& state.folderId == null
+		return place.kind === "system"
+			&& place.folder === "inbox"
 			&& !snoozedAt(state.snoozedUntil, now);
 	}
 	// Inbox membership above ignores the category on purpose: the mailbox's promotions mode is not known
 	// here, so a promotion restored to Inbox in a "separate" mailbox may show in a cached Inbox list until
 	// the next refetch.
 	if (folder === "promotions") {
-		return state.status === "received"
-			&& state.folderId == null
+		return place.kind === "system"
+			&& place.folder === "inbox"
 			&& !snoozedAt(state.snoozedUntil, now)
 			&& state.category === "promotions";
 	}
 	if (folder === "snoozed") {
-		return state.status === "received"
-			&& state.folderId == null
+		return place.kind === "system"
+			&& place.folder === "inbox"
 			&& snoozedAt(state.snoozedUntil, now);
 	}
-	if (folder === "sent") return state.status === "sent";
-	if (folder === "scheduled") return state.status === "queued";
-	if (folder === "drafts") return state.status === "draft";
-	return state.status === folder;
+	if (folder === "sent") return place.kind === "system" && place.folder === "sent" && state.status === "sent";
+	if (folder === "scheduled") return place.kind === "system" && state.status === "queued";
+	if (folder === "drafts") return place.kind === "system" && place.folder === "drafts";
+	if (folder === "archived") return place.kind === "system" && place.folder === "archive";
+	if (folder === "trash") return place.kind === "system" && place.folder === "trash";
+	if (folder === "spam") return place.kind === "system" && place.folder === "spam";
+	return false;
 }
 
 /** An unknown read/star value keeps the row: only a known mismatch hides it. */

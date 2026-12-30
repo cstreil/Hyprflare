@@ -65,7 +65,7 @@ JMAP change log: triggers for `message_labels`, and for `messages.folder_id` whe
 
 ### Hyprpost
 
-Nested folders need no change: it reads `parentId` and shows full paths. Labels disappear as folders and need work there: read the capability, show and set the keywords. Its change is made on a branch of its own.
+Its repository is not touched from here. Its own agent adds Hyprflare as a provider, from a report on how Hyprflare behaves over JMAP (step 6). It reads `parentId` and shows full paths already; labels arrive as keywords and through the capability above.
 
 ## Steps
 
@@ -76,7 +76,7 @@ Each step is a commit series with tests, green before the next begins. Steps 1 t
 3. **Web app**: tree, drag and drop, move and label menus, folder page, rule form, phone.
 4. **JMAP**: mailboxes, keywords, changes, own label capability; tests against the RFC cases and the client code of Hyprpost.
 5. **Review and trial**: independent review for lost mail, permissions on shared mailboxes and speed on 50 000 messages; test instance for the owner; backup of the database; then live, with one database update.
-6. **Hyprpost**: labels as keywords.
+6. **Report for Hyprpost**: `docs/jmap-clients.md`, what a client sees and must do: session and limits, folders, labels, moves, push and its delay, submission, errors, differences from Fastmail and Stalwart, each statement checked against the running server, with example requests and answers.
 
 ## Risks
 

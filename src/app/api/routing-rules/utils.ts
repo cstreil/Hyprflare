@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import type { AppDatabase } from "@/db";
-import { folders } from "@/db/schema";
+import { folders, labels } from "@/db/schema";
 import type { routingRuleSchema } from "@/lib/validators";
 import type { z } from "zod";
 import type { RuleTarget } from "./types";
@@ -26,24 +26,36 @@ export async function resolveRuleTarget(
 		return {
 			action: "forward",
 			folderId: null,
+			labelId: null,
 			forwardTo: input.forwardTo,
 			keepCopy: input.keepCopy ?? false,
 		};
 	}
 
 	if (destination === "spam" || destination === "trash") {
-		return { action: destination, folderId: null, forwardTo: null, keepCopy: false };
+		return { action: destination, folderId: null, labelId: null, forwardTo: null, keepCopy: false };
 	}
 
 	const folderId = destination.startsWith("folder:") ? destination.slice("folder:".length) : null;
-	if (!folderId) return { error: "Destination is required", status: 400 };
+	if (!folderId && !input.labelId) return { error: "Destination is required", status: 400 };
+	if (folderId) {
+		const [folder] = await db
+			.select({ id: folders.id })
+			.from(folders)
+			.where(and(eq(folders.id, folderId), eq(folders.mailboxId, mailboxId)))
+			.limit(1);
+		if (!folder) return { error: "Folder not found", status: 404 };
+	}
+	let labelId: string | null = null;
+	if (input.labelId) {
+		const [label] = await db
+			.select({ id: labels.id })
+			.from(labels)
+			.where(and(eq(labels.id, input.labelId), eq(labels.mailboxId, mailboxId)))
+			.limit(1);
+		if (!label) return { error: "Label not found", status: 404 };
+		labelId = label.id;
+	}
 
-	const [folder] = await db
-		.select({ id: folders.id })
-		.from(folders)
-		.where(and(eq(folders.id, folderId), eq(folders.mailboxId, mailboxId)))
-		.limit(1);
-	if (!folder) return { error: "Folder not found", status: 404 };
-
-	return { action: "store", folderId, forwardTo: null, keepCopy: false };
+	return { action: "store", folderId: folderId || null, labelId, forwardTo: null, keepCopy: false };
 }

@@ -49,5 +49,29 @@ export async function applyMigrations(database: SqliteDatabase, migrationsDir: s
 		}
 		ran.push(name);
 	}
+	if (ran.some((name) => /_folders_labels\.sql$/.test(name))) restoreExternalClientFolders(db);
 	return ran;
+}
+
+/** SQLite core migrations run before plugin tables; see src/lib/migrations/service.ts. */
+function restoreExternalClientFolders(db: import("better-sqlite3").Database): void {
+	const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((row) => (row as { name: string }).name);
+	const refTables = ["email_client_folders", "email_client_messages"].filter((name) => tables.includes(name));
+	if (refTables.length === 0) return;
+	const refs = new Set<string>();
+	for (const table of refTables) {
+		for (const row of db.prepare(`SELECT DISTINCT folder_id FROM "${table}" WHERE folder_id IS NOT NULL`).all() as Array<{ folder_id: string }>) {
+			if (row.folder_id) refs.add(String(row.folder_id));
+		}
+	}
+	if (refs.size === 0) return;
+	const existing = new Set((db.prepare("SELECT id FROM folders").all() as Array<{ id: string }>).map((row) => String(row.id)));
+	const placeholders = db.prepare("SELECT id, user_id, mailbox_id, name, color, created_at FROM labels WHERE id = ?");
+	const insert = db.prepare("INSERT INTO folders (id, user_id, mailbox_id, name, color, parent_id, sort_order, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+	for (const id of refs) {
+		if (existing.has(id)) continue;
+		const label = placeholders.get(id) as { id: string; user_id: string; mailbox_id: string; name: string; color: string; created_at: number } | undefined;
+		if (!label) continue;
+		insert.run(label.id, label.user_id, label.mailbox_id, label.name, label.color, null, 0, label.created_at);
+	}
 }

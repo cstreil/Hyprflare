@@ -820,6 +820,13 @@
       "when": 1796004403184,
       "tag": "0125_delivery_daily_stats",
       "breakpoints": true
+    },
+    {
+      "idx": 118,
+      "version": "6",
+      "when": 1796004404184,
+      "tag": "0126_folders_labels",
+      "breakpoints": true
     }
   ]
 }

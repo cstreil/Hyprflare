@@ -2635,6 +2635,7 @@
 	"undo.label.spam": "Dipindahkan ke Spam",
 	"undo.label.inbox": "Dipindahkan ke Kotak Masuk",
 	"undo.label.folder": "Dipindahkan ke folder",
+	"undo.label.label": "Diberi label",
 	"undo.label.read": "Ditandai sudah dibaca",
 	"undo.label.unread": "Ditandai belum dibaca",
 	"undo.label.star": "Ditandai bintang",

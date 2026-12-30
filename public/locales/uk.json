@@ -2689,6 +2689,7 @@
 	"undo.label.spam": "Переміщено до спаму",
 	"undo.label.inbox": "Переміщено до вхідних",
 	"undo.label.folder": "Переміщено до папки",
+	"undo.label.label": "Позначено",
 	"undo.label.read": "Позначено як прочитане",
 	"undo.label.unread": "Позначено як непрочитане",
 	"undo.label.star": "Додано до обраного",

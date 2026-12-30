@@ -15,10 +15,12 @@ function bytesToBase64Url(bytes: Uint8Array): string {
 }
 
 function base64UrlToBytes(value: string): Uint8Array | null {
+	if (typeof value !== "string" || !/^[A-Za-z0-9_-]+$/.test(value)) return null;
 	try {
 		const padded = value.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - value.length % 4) % 4);
-		const binary = atob(padded);
-		return Uint8Array.from(binary, (character) => character.charCodeAt(0));
+		const bytes = Uint8Array.from(atob(padded), (character) => character.charCodeAt(0));
+		// Reject non-canonical encodings whose unused trailing bits differ: a changed token must never verify.
+		return bytesToBase64Url(bytes) === value ? bytes : null;
 	} catch {
 		return null;
 	}

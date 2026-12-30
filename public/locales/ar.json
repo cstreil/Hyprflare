@@ -2723,6 +2723,7 @@
 	"undo.label.spam": "نُقل إلى البريد العشوائي",
 	"undo.label.inbox": "نُقل إلى البريد الوارد",
 	"undo.label.folder": "نُقل إلى مجلد",
+	"undo.label.label": "تم وسمه",
 	"undo.label.read": "تم وضع علامة كمقروء",
 	"undo.label.unread": "تم وضع علامة كغير مقروء",
 	"undo.label.star": "تم التمييز",

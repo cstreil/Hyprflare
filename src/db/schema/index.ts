@@ -4,7 +4,7 @@ import { kit } from "./kits";
 
 // Written once against the dialect kit (see kits.ts): SQLite by default, PostgreSQL or MySQL when
 // DATABASE_URL selects one. Everything below is typed as SQLite, which is the shape the app queries.
-const { table: sqliteTable, text, integer, bool, timestamp, autoId, index, uniqueIndex, desc, nowSeconds } = kit;
+const { table: sqliteTable, text, integer, bool, timestamp, autoId, index, uniqueIndex, primaryKey, desc, nowSeconds } = kit;
 
 export const users = sqliteTable("users", {
 	id: text("id").primaryKey(),
@@ -297,6 +297,11 @@ export const contactDetails = sqliteTable("contact_details", {
 		.$defaultFn(() => new Date()),
 });
 
+/**
+ * A real folder of a mailbox. Folders nest through `parent_id`; sibling names
+ * are unique ignoring case, checked by the folder service because SQL treats
+ * null parents as different rows. `sort_order` keeps the person's order.
+ */
 export const folders = sqliteTable(
 	"folders",
 	{
@@ -309,21 +314,52 @@ export const folders = sqliteTable(
 			.references(() => mailboxes.id, { onDelete: "cascade" }),
 		name: text("name").notNull(),
 		color: text("color").notNull().default("#2563eb"),
+		parentId: text("parent_id").references((): AnySQLiteColumn => folders.id, { onDelete: "cascade" }),
+		sortOrder: integer("sort_order").notNull().default(0),
 		createdAt: timestamp("created_at")
 			.notNull()
 			.$defaultFn(() => new Date()),
 	},
 	(t) => [
-		uniqueIndex("folders_mailbox_name_idx").on(t.mailboxId, t.name),
+		index("folders_parent_idx").on(t.parentId),
 		index("folders_user_idx").on(t.userId),
 		index("folders_mailbox_idx").on(t.mailboxId),
 	],
 );
 
 /**
- * A folder row is a label: a named colour on a mailbox. Membership is the
- * conversation, keyed like conversation notes, and applying one does not set
- * `messages.folder_id` or take the mail out of the inbox.
+ * A label is a coloured name on a message, belonging to one mailbox. Its
+ * `keyword` is what JMAP exposes; it is made from the name once and keeps
+ * pointing at the same label after a rename.
+ */
+export const labels = sqliteTable(
+	"labels",
+	{
+		id: text("id").primaryKey(),
+		userId: text("user_id")
+			.notNull()
+			.references(() => users.id, { onDelete: "cascade" }),
+		mailboxId: text("mailbox_id")
+			.notNull()
+			.references(() => mailboxes.id, { onDelete: "cascade" }),
+		name: text("name").notNull(),
+		color: text("color").notNull().default("#2563eb"),
+		keyword: text("keyword").notNull(),
+		sortOrder: integer("sort_order").notNull().default(0),
+		createdAt: timestamp("created_at")
+			.notNull()
+			.$defaultFn(() => new Date()),
+	},
+	(t) => [
+		uniqueIndex("labels_mailbox_keyword_idx").on(t.mailboxId, t.keyword),
+		index("labels_user_idx").on(t.userId),
+		index("labels_mailbox_idx").on(t.mailboxId),
+	],
+);
+
+/**
+ * The old conversation-level label membership. Nothing reads or writes it any
+ * more; the table stays so older backups still restore.
  */
 export const conversationLabels = sqliteTable(
 	"conversation_labels",
@@ -343,6 +379,30 @@ export const conversationLabels = sqliteTable(
 	(t) => [
 		uniqueIndex("conversation_labels_folder_thread_idx").on(t.folderId, t.threadKey),
 		index("conversation_labels_mailbox_thread_idx").on(t.mailboxId, t.threadKey),
+	],
+);
+
+/** One label on one message. A message may carry any number of labels; labels never move mail. */
+export const messageLabels = sqliteTable(
+	"message_labels",
+	{
+		labelId: text("label_id")
+			.notNull()
+			.references(() => labels.id, { onDelete: "cascade" }),
+		messageId: text("message_id")
+			.notNull()
+			.references(() => messages.id, { onDelete: "cascade" }),
+		mailboxId: text("mailbox_id")
+			.notNull()
+			.references(() => mailboxes.id, { onDelete: "cascade" }),
+		createdAt: timestamp("created_at")
+			.notNull()
+			.$defaultFn(() => new Date()),
+	},
+	(t) => [
+		primaryKey("message_labels_pk", [t.labelId, t.messageId]),
+		index("message_labels_message_idx").on(t.messageId),
+		index("message_labels_mailbox_idx").on(t.mailboxId),
 	],
 );
 
@@ -1450,6 +1510,7 @@ export const routingRules = sqliteTable(
 		matchValue: text("match_value").notNull().default(""),
 		mailboxId: text("mailbox_id").references(() => mailboxes.id, { onDelete: "set null" }),
 		folderId: text("folder_id").references(() => folders.id, { onDelete: "set null" }),
+		labelId: text("label_id").references(() => labels.id, { onDelete: "set null" }),
 		action: text("action", { enum: ["store", "forward", "reject", "spam", "trash"] }).notNull().default("store"),
 		forwardTo: text("forward_to"),
 		// Forward actions drop the message by default; keepCopy also delivers it to the mailbox.
@@ -1468,6 +1529,7 @@ export const routingRules = sqliteTable(
 		index("routing_rules_priority_idx").on(t.priority),
 		index("routing_rules_user_idx").on(t.userId),
 		index("routing_rules_folder_idx").on(t.folderId),
+		index("routing_rules_label_idx").on(t.labelId),
 	],
 );
 
@@ -2182,7 +2244,9 @@ export const schema = {
 	contacts,
 	contactDetails,
 	folders,
+	labels,
 	conversationLabels,
+	messageLabels,
 	apiKeys,
 	messages,
 	spamTokenStats,

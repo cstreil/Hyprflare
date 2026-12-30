@@ -385,6 +385,27 @@ export async function restoreSafetyBackupRecords(db: D1Database, bucket: R2Bucke
 	await applyDatabaseBackup(db, await object.arrayBuffer(), { bucket, maxQueries }, safetyBackupKey);
 }
 
+/** Parents before children, so the folders table's self foreign key holds on every database. */
+function orderFoldersForRestore(rows: DatabaseRecord[]): DatabaseRecord[] {
+	const byId = new Map(rows.map((row) => [String(row.id), row]));
+	const placed = new Set<string>();
+	const ordered: DatabaseRecord[] = [];
+	const place = (row: DatabaseRecord, path = new Set<string>()) => {
+		const id = String(row.id);
+		if (placed.has(id) || path.has(id)) return;
+		path.add(id);
+		const parentId = row.parent_id === null || row.parent_id === undefined ? null : String(row.parent_id);
+		if (parentId && parentId !== id) {
+			const parent = byId.get(parentId);
+			if (parent) place(parent, path);
+		}
+		placed.add(id);
+		ordered.push(row);
+	};
+	for (const row of rows) place(row);
+	return ordered;
+}
+
 async function applyDatabaseBackup(db: D1Database, content: ArrayBuffer, options: RestoreOptions, recoveringKey?: string): Promise<RestoreResult> {
 	const document = parseDatabaseBackup(content);
 	if (document.scope?.app && !options.onlyTables) throw new Error(`This backup holds only the data of one app (${document.scope.app}). Restore it as that app's section.`);
@@ -502,7 +523,7 @@ async function applyDatabaseBackup(db: D1Database, content: ArrayBuffer, options
 		// client resync. Explicit because MySQL does not fire triggers for FK cascades, so the teardown above leaves stale rows there.
 		for (const table of ["dav_changes", "dav_sync_state"]) if (existing.has(table)) await db.prepare(`DELETE FROM ${table}`).run();
 		for (const table of restoreTables) {
-			const rows = document.tables[table] ?? [];
+			const rows = table === "folders" ? orderFoldersForRestore(document.tables[table] ?? []) : document.tables[table] ?? [];
 			const columns = columnsFor(table);
 			for (const chunk of insertBatches(rows)) {
 				const statements = chunk.map((row) => createInsertStatement(db, dialect, table, row, columns));

@@ -491,6 +491,7 @@ export const routingRuleSchema = z.object({
 	action: z.enum(["store", "forward", "reject", "spam", "trash"]).optional(),
 	mailboxId: z.string().min(1),
 	folderId: z.string().optional(),
+	labelId: z.string().optional(),
 	destination: z.string().min(1).optional(),
 	forwardTo: z.string().trim().email().optional(),
 	keepCopy: z.boolean().optional(),

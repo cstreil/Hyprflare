@@ -2654,6 +2654,7 @@
 	"undo.label.spam": "സ്പാമിലേക്ക് മാറ്റി",
 	"undo.label.inbox": "ഇൻബോക്സിലേക്ക് മാറ്റി",
 	"undo.label.folder": "ഫോൾഡറിലേക്ക് മാറ്റി",
+	"undo.label.label": "ലേബൽ ചെയ്തു",
 	"undo.label.read": "വായിച്ചതായി അടയാളപ്പെടുത്തി",
 	"undo.label.unread": "വായിക്കാത്തതായി അടയാളപ്പെടുത്തി",
 	"undo.label.star": "സ്റ്റാർ ചെയ്തു",

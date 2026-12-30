@@ -351,6 +351,13 @@
       "when": 1796004403184,
       "tag": "0049_delivery_daily_stats",
       "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1796004404184,
+      "tag": "0050_folders_labels",
+      "breakpoints": true
     }
   ]
 }

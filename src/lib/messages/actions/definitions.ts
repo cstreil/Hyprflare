@@ -13,6 +13,7 @@ const reversibleActions = new Set<ReversibleMessageAction>([
 	"spam",
 	"inbox",
 	"folder",
+	"label",
 	"read",
 	"unread",
 	"star",
@@ -40,6 +41,7 @@ export type MessageActionTarget = {
 	starred: boolean;
 	folderId: string | null;
 	snoozedUntil: Date | string | null;
+	labels?: string[];
 };
 
 export function toIsoOrNull(value: Date | string | null | undefined): string | null {
@@ -50,6 +52,9 @@ export function toIsoOrNull(value: Date | string | null | undefined): string | n
 	return new Date(Math.floor(date.getTime() / 1000) * 1000).toISOString();
 }
 
+const sortedLabels = (labels: string[] | undefined) => labels ? [...new Set(labels)].sort() : undefined;
+const labelsKey = (labels: string[] | undefined) => JSON.stringify(sortedLabels(labels) ?? null);
+
 export function snapshotMessageState(message: MessageActionTarget): MessageStateSnapshot {
 	return {
 		status: message.status,
@@ -57,6 +62,7 @@ export function snapshotMessageState(message: MessageActionTarget): MessageState
 		starred: message.starred,
 		folderId: message.folderId,
 		snoozedUntil: toIsoOrNull(message.snoozedUntil),
+		...(message.labels !== undefined ? { labels: sortedLabels(message.labels) } : {}),
 	};
 }
 
@@ -67,6 +73,7 @@ export function getChangedStateFields(previous: MessageStateSnapshot, applied: M
 	if (previous.starred !== applied.starred) fields.push("starred");
 	if (previous.folderId !== applied.folderId) fields.push("folderId");
 	if (previous.snoozedUntil !== applied.snoozedUntil) fields.push("snoozedUntil");
+	if (labelsKey(previous.labels) !== labelsKey(applied.labels)) fields.push("labels");
 	return fields;
 }
 
@@ -81,7 +88,7 @@ export type MessageActionPatchResult =
 /** The reversible fields an action writes for one message; never ownership, bodies or attachments. */
 export function getMessageActionPatch(
 	action: ReversibleMessageAction,
-	input: { folderId?: string | null; snoozedUntil?: string | null },
+	input: { folderId?: string | null; snoozedUntil?: string | null; add?: string[]; remove?: string[] },
 	message: MessageActionTarget,
 ): MessageActionPatchResult {
 	switch (action) {
@@ -95,10 +102,25 @@ export function getMessageActionPatch(
 				: { reason: "not_applicable" };
 		case "inbox":
 			return { patch: { status: "received", folderId: null, snoozedUntil: null } };
-		case "folder":
-			return input.folderId
-				? { patch: { status: "received", folderId: input.folderId } }
-				: { reason: "invalid_target" };
+		case "folder": {
+			if (!input.folderId) return { reason: "invalid_target" };
+			// Drafts are not mail yet; archive, spam and trash can be filed again. The status
+			// follows the message's direction so sent mail does not land in the Inbox, and a
+			// snooze is kept, as the folder action always did.
+			if (message.status === "draft" || message.status === "template" || !["received", "sent", "archived", "spam", "trash"].includes(message.status)) {
+				return { reason: "not_applicable" };
+			}
+			return { patch: { status: message.direction === "outbound" ? "sent" : "received", folderId: input.folderId } };
+		}
+		case "label": {
+			const add = Array.isArray(input.add) ? input.add : [];
+			const remove = Array.isArray(input.remove) ? input.remove : [];
+			if (add.length === 0 && remove.length === 0) return { reason: "invalid_target" };
+			const labels = new Set(message.labels ?? []);
+			for (const id of remove) labels.delete(id);
+			for (const id of add) labels.add(id);
+			return { patch: { labels: [...labels].sort() } };
+		}
 		case "read":
 			return { patch: { read: true } };
 		case "unread":
@@ -137,7 +159,8 @@ function isStateSnapshot(value: unknown): value is MessageStateSnapshot {
 		&& typeof state.read === "boolean"
 		&& typeof state.starred === "boolean"
 		&& (typeof state.folderId === "string" || state.folderId === null)
-		&& (typeof state.snoozedUntil === "string" || state.snoozedUntil === null);
+		&& (typeof state.snoozedUntil === "string" || state.snoozedUntil === null)
+		&& (state.labels === undefined || (Array.isArray(state.labels) && state.labels.every((id) => typeof id === "string")));
 }
 
 function fieldsMatch(
@@ -145,10 +168,10 @@ function fieldsMatch(
 	right: MessageStateSnapshot,
 	fields: MessageStateField[],
 ): boolean {
-	return fields.every((field) => left[field] === right[field]);
+	return fields.every((field) => field === "labels" ? labelsKey(left.labels) === labelsKey(right.labels) : left[field] === right[field]);
 }
 
-export type UndoAccess = { canRead: boolean; canManage: boolean };
+export type UndoAccess = { canRead: boolean; canManage: boolean; /** May add and remove labels (send_on_behalf and above). */ canLabel?: boolean };
 
 export type UndoRecordPlan =
 	| { id: string; patch: Partial<MessageStateSnapshot>; fields: MessageStateField[] }
@@ -174,7 +197,8 @@ export function planUndoRecord(
 	if (fields.length === 0) return { id: record.id, reason: "not_applicable" };
 
 	const needsManage = fields.some((field) => field === "status" || field === "folderId" || field === "snoozedUntil");
-	if (!access.canRead || (needsManage && !access.canManage)) return { id: record.id, reason: "forbidden" };
+	const needsLabels = fields.includes("labels");
+	if (!access.canRead || (needsManage && !access.canManage) || (needsLabels && !(access.canManage || access.canLabel))) return { id: record.id, reason: "forbidden" };
 
 	if (fields.includes("status") && !isValidReversibleStatus(record.previous.status)) {
 		return { id: record.id, reason: "invalid_target" };
@@ -190,6 +214,9 @@ export function planUndoRecord(
 
 	const currentState = snapshotMessageState(current);
 	if (!fieldsMatch(currentState, record.applied, fields)) return { id: record.id, reason: "stale" };
+	if (fields.includes("labels") && (!Array.isArray(record.previous.labels) || !Array.isArray(record.applied.labels))) {
+		return { id: record.id, reason: "invalid_target" };
+	}
 
 	const patch: Partial<MessageStateSnapshot> = {};
 	for (const field of fields) {

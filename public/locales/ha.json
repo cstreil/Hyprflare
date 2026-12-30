@@ -2654,6 +2654,7 @@
 	"undo.label.spam": "An matsa zuwa Spam",
 	"undo.label.inbox": "An matsa zuwa Akwatin saƙo",
 	"undo.label.folder": "An matsa zuwa babban fayil",
+	"undo.label.label": "An yiwa lakabi",
 	"undo.label.read": "An yiwa alama a matsayin an karanta",
 	"undo.label.unread": "An yiwa alama a matsayin ba a karanta ba",
 	"undo.label.star": "An yiwa tauraro",

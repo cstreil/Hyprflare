@@ -2671,6 +2671,7 @@
 	"undo.label.spam": "Movido a spam",
 	"undo.label.inbox": "Movido a la bandeja de entrada",
 	"undo.label.folder": "Movido a la carpeta",
+	"undo.label.label": "Etiquetado",
 	"undo.label.read": "Marcado como leído",
 	"undo.label.unread": "Marcado como no leído",
 	"undo.label.star": "Marcado con estrella",

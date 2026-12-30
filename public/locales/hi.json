@@ -2654,6 +2654,7 @@
 	"undo.label.spam": "स्पैम में ले जाया गया",
 	"undo.label.inbox": "इनबॉक्स में ले जाया गया",
 	"undo.label.folder": "फ़ोल्डर में ले जाया गया",
+	"undo.label.label": "लेबल किया गया",
 	"undo.label.read": "पढ़ा गया के रूप में चिह्नित",
 	"undo.label.unread": "अपठित के रूप में चिह्नित",
 	"undo.label.star": "स्टार किया गया",

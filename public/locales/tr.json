@@ -2654,6 +2654,7 @@
 	"undo.label.spam": "Spam'e taşındı",
 	"undo.label.inbox": "Gelen kutusuna taşındı",
 	"undo.label.folder": "Klasöre taşındı",
+	"undo.label.label": "Etiketlendi",
 	"undo.label.read": "Okundu olarak işaretlendi",
 	"undo.label.unread": "Okunmadı olarak işaretlendi",
 	"undo.label.star": "Yıldızlandı",

@@ -2671,6 +2671,7 @@
 	"undo.label.spam": "Spostato nello spam",
 	"undo.label.inbox": "Spostato nella posta in arrivo",
 	"undo.label.folder": "Spostato nella cartella",
+	"undo.label.label": "Etichettato",
 	"undo.label.read": "Contrassegnato come letto",
 	"undo.label.unread": "Contrassegnato come non letto",
 	"undo.label.star": "Aggiunto ai preferiti",

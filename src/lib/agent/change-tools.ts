@@ -61,7 +61,7 @@ async function preview(context: AgentToolContext, name: AgentChangeToolName, inp
 		const { emailIds, folderId } = input as Input<"move_to_folder">;
 		await requireAccess(context, false, true);
 		const emails = await loadEmails(context, emailIds);
-		if (emails.some((email) => email.direction !== "inbound")) throw new Error("Only received emails can be moved to a folder");
+		if (emails.some((email) => email.status === "draft")) throw new Error("Drafts cannot be moved to a folder");
 		return { changes: { folder: await folderName(context, folderId) }, emails };
 	}
 	if (name === "set_follow_up") {
@@ -127,7 +127,7 @@ export async function applyChange(context: AgentToolContext, name: AgentChangeTo
 		await db.insert(routingRules).values({
 			id: ruleId, userId: context.user.id, domainId: mailbox.domainId, scope: "mailbox",
 			pattern: rule.matchValue.slice(0, 200), matchField: rule.matchField, matchOperator: rule.matchOperator, matchValue: rule.matchValue,
-			action: target.action, mailboxId: mailbox.id, folderId: target.folderId, forwardTo: null, keepCopy: false, priority: 0,
+			action: target.action, mailboxId: mailbox.id, folderId: target.folderId, labelId: target.labelId, forwardTo: null, keepCopy: false, priority: 0,
 		});
 		await recordActivity(context.env, { type: "routing_rule.created", actorUserId: context.user.id, mailboxId: mailbox.id, metadata: { ruleId } });
 		return;

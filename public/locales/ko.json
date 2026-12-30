@@ -2650,6 +2650,7 @@
 	"undo.label.spam": "스팸으로 이동됨",
 	"undo.label.inbox": "받은편지함으로 이동됨",
 	"undo.label.folder": "폴더로 이동됨",
+	"undo.label.label": "라벨 지정됨",
 	"undo.label.read": "읽음으로 표시됨",
 	"undo.label.unread": "읽지 않음으로 표시됨",
 	"undo.label.star": "별표 표시됨",

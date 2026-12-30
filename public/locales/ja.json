@@ -2635,6 +2635,7 @@
 	"undo.label.spam": "スパムに移動しました",
 	"undo.label.inbox": "受信トレイに移動しました",
 	"undo.label.folder": "フォルダーに移動しました",
+	"undo.label.label": "ラベル付け済み",
 	"undo.label.read": "既読にしました",
 	"undo.label.unread": "未読にしました",
 	"undo.label.star": "スターを付けました",

@@ -5,6 +5,7 @@ export type ReversibleMessageAction =
 	| "spam"
 	| "inbox"
 	| "folder"
+	| "label"
 	| "read"
 	| "unread"
 	| "star"
@@ -19,6 +20,8 @@ export type MessageStateSnapshot = {
 	starred: boolean;
 	folderId: string | null;
 	snoozedUntil: string | null;
+	/** Present on label action records: the message's label ids, sorted. */
+	labels?: string[];
 };
 
 export type MessageStateField = keyof MessageStateSnapshot;
@@ -49,6 +52,9 @@ export type MessageActionInput = {
 	messageIds: string[];
 	folderId?: string | null;
 	snoozedUntil?: string | null;
+	/** Label action: labels to put on, and take off. */
+	add?: string[];
+	remove?: string[];
 };
 
 export type MessageActionResponse = {

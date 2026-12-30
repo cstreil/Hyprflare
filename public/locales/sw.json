@@ -2654,6 +2654,7 @@
 	"undo.label.spam": "Imehamishwa hadi Spam",
 	"undo.label.inbox": "Imehamishwa hadi Kikasha",
 	"undo.label.folder": "Imehamishwa hadi folda",
+	"undo.label.label": "Imewekwa lebo",
 	"undo.label.read": "Imetiwa alama kuwa imesomwa",
 	"undo.label.unread": "Imetiwa alama kuwa haijasomwa",
 	"undo.label.star": "Imetiwa nyota",

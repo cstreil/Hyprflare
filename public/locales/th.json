@@ -2650,6 +2650,7 @@
 	"undo.label.spam": "ย้ายไปสแปมแล้ว",
 	"undo.label.inbox": "ย้ายไปกล่องจดหมายแล้ว",
 	"undo.label.folder": "ย้ายไปโฟลเดอร์แล้ว",
+	"undo.label.label": "ติดป้ายกำกับแล้ว",
 	"undo.label.read": "ทำเครื่องหมายว่าอ่านแล้ว",
 	"undo.label.unread": "ทำเครื่องหมายว่ายังไม่อ่าน",
 	"undo.label.star": "ติดดาวแล้ว",

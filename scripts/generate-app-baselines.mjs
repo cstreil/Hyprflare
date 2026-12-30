@@ -118,7 +118,10 @@ function describeStatement(statement, state) {
 	if ((match = /^DROP FUNCTION (?:IF EXISTS )?([A-Za-z0-9_]+)/i.exec(text))) return { kind: "function", name: match[1] };
 	// Seed rows only; an INSERT ... SELECT copies existing data, which a baseline on empty tables has none of.
 	if ((match = new RegExp(`^INSERT (?:IGNORE )?INTO ${ident}`, "i").exec(text))) return /\bSELECT\b/i.test(text) ? { kind: "data" } : { kind: "insert", table: pick(match) };
-	if (/^UPDATE /i.test(text)) return { kind: "data" };
+	// Data migrations do not belong in a baseline (the tables start empty).
+	if (/^(UPDATE|DELETE FROM) /i.test(text)) return { kind: "data" };
+	if (/^DO \$\$/i.test(text) && !/CREATE (?:UNIQUE )?INDEX/i.test(text)) return { kind: "data" };
+	if (/^(CREATE|DROP) PROCEDURE /i.test(text) || /^CALL /i.test(text)) return { kind: "data" };
 	// A DO block that only creates indexes (the trigram indexes of PostgreSQL) belongs to the one table they are on.
 	if (/^DO \$\$/i.test(text)) {
 		const tables = new Set([...text.matchAll(new RegExp(`CREATE (?:UNIQUE )?INDEX \\w+ ON ${ident}`, "gi"))].map((found) => pick(found)));

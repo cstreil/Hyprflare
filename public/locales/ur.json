@@ -2654,6 +2654,7 @@
 	"undo.label.spam": "اسپام میں منتقل کیا گیا",
 	"undo.label.inbox": "ان باکس میں منتقل کیا گیا",
 	"undo.label.folder": "فولڈر میں منتقل کیا گیا",
+	"undo.label.label": "لیبل لگایا گیا",
 	"undo.label.read": "پڑھا گیا نشان زد",
 	"undo.label.unread": "نہ پڑھا گیا نشان زد",
 	"undo.label.star": "ستارہ لگایا گیا",

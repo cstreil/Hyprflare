@@ -2,13 +2,14 @@ import { and, eq, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import type { AppDatabase } from "@/db";
 import { getDb } from "@/db";
 import { schemaDialect } from "@/db/dialect";
-import { folders, messages } from "@/db/schema";
+import { folders, labels, messages } from "@/db/schema";
 import type { SessionUser } from "@/lib/auth/types";
 import { isOthersDraft } from "@/lib/email/draft-access";
 import { createAuditLogs } from "@/lib/mailboxes/audit";
 import { getMailboxAccessLevel } from "@/lib/mailboxes/access";
 import type { MailboxAccessLevel } from "@/lib/mailboxes/types";
 import { applySpamFeedback } from "@/lib/spam/service";
+import { labelsForMessages, setMessageLabels } from "@/lib/labels/service";
 import { claimMessageActionUndoToken, releaseMessageActionUndoClaim } from "./claims";
 import {
 	actionNeedsManage,
@@ -251,6 +252,94 @@ async function runPlannedUpdates(
 	return { applied, skipped };
 }
 
+function normalizeLabelIds(value: unknown): string[] {
+	if (value === undefined || value === null) return [];
+	if (!Array.isArray(value)) throw new MessageActionError("Labels are required");
+	return [...new Set(value.filter((id): id is string => typeof id === "string" && id.length > 0))];
+}
+
+async function loadLabelMailboxes(db: AppDatabase, labelIds: string[]): Promise<Map<string, string>> {
+	const result = new Map<string, string>();
+	for (let index = 0; index < labelIds.length; index += MESSAGE_ID_CHUNK) {
+		const chunk = labelIds.slice(index, index + MESSAGE_ID_CHUNK);
+		const found = await db.select({ id: labels.id, mailboxId: labels.mailboxId }).from(labels).where(inArray(labels.id, chunk));
+		for (const row of found) result.set(row.id, row.mailboxId);
+	}
+	return result;
+}
+
+async function applyLabelMessageAction(
+	env: CloudflareEnv,
+	user: SessionUser,
+	input: MessageActionInput,
+): Promise<MessageActionResponse> {
+	const add = normalizeLabelIds(input.add);
+	const remove = normalizeLabelIds(input.remove);
+	if (add.length === 0 && remove.length === 0) throw new MessageActionError("Label is required");
+	const ids = normalizeMessageIds(input);
+	const db = getDb(env);
+	const labelIds = [...new Set([...add, ...remove])];
+	const labelMailboxes = await loadLabelMailboxes(db, labelIds);
+	if (labelIds.some((id) => !labelMailboxes.has(id))) throw new MessageActionError("Label not found", 404);
+	const rows = await loadTargets(db, ids);
+	if (rows.length === 0) throw new MessageActionError("No accessible messages", 404);
+	const accessByMailbox = await loadAccessMap(db, user, rows);
+	const previousLabels = await labelsForMessages(db, rows.map((row) => row.id));
+	const seen = new Set<string>();
+	const skipped: MessageActionSkipped[] = [];
+	const records: MessageActionRecord[] = [];
+
+	for (const row of rows) {
+		seen.add(row.id);
+		if (!row.mailboxId || isOthersDraft(row, user.id)) {
+			skipped.push({ id: row.id, reason: "not_found" });
+			continue;
+		}
+		const access = accessByMailbox.get(row.mailboxId);
+		if (!access?.canSendOnBehalf) {
+			skipped.push({ id: row.id, reason: "forbidden" });
+			continue;
+		}
+		if (labelIds.some((id) => labelMailboxes.get(id) !== row.mailboxId)) {
+			skipped.push({ id: row.id, reason: "not_applicable" });
+			continue;
+		}
+		const previous = snapshotMessageState({ ...row, labels: (previousLabels.get(row.id) ?? []).map((label) => label.id) });
+		const current = new Set(previous.labels ?? []);
+		for (const id of remove) current.delete(id);
+		for (const id of add) current.add(id);
+		const applied = { ...previous, labels: [...current].sort() };
+		if (getChangedStateFields(previous, applied).length === 0) continue;
+		records.push({ id: row.id, mailboxId: row.mailboxId, previous, applied });
+	}
+	for (const missing of ids.filter((id) => !seen.has(id))) skipped.push({ id: missing, reason: "not_found" });
+	if (records.length === 0 && skipped.some((item) => item.reason === "failed")) throw new MessageActionError("Could not update messages", 500);
+	if (records.length > 0) {
+		try {
+			await setMessageLabels(db, records.map((record) => record.id), { add, remove });
+		} catch {
+			throw new MessageActionError("Could not update messages", 500);
+		}
+		await createAuditLogs(env, records.map((record) => ({
+			actorUserId: user.id,
+			messageId: record.id,
+			action: "email.delete",
+			metadata: { messageAction: "label" },
+		})));
+	}
+	const undoToken = records.length > 0
+		? await signUndoTokenForEnv(env, {
+			v: 2,
+			issuedAt: Date.now(),
+			action: "label",
+			userId: user.id,
+			nonce: crypto.randomUUID(),
+			records,
+		})
+		: undefined;
+	return { ok: true, action: "label", applied: records, skipped, undoToken };
+}
+
 async function loadActionFolder(
 	db: AppDatabase,
 	user: SessionUser,
@@ -272,6 +361,7 @@ export async function applyMessageActionForUser(
 ): Promise<MessageActionResponse> {
 	if (!isReversibleMessageAction(input.action)) throw new MessageActionError("Invalid message action");
 	const action = input.action;
+	if (action === "label") return applyLabelMessageAction(env, user, input);
 	const ids = normalizeMessageIds(input);
 	const snoozedUntil = action === "snooze" ? validateSnoozeTime(input.snoozedUntil) : undefined;
 	const db = getDb(env);
@@ -458,9 +548,16 @@ async function performUndoMessageAction(
 		const folderRows = await db.select({ id: folders.id, mailboxId: folders.mailboxId }).from(folders).where(inArray(folders.id, chunk));
 		for (const folder of folderRows) folderMailboxes.set(folder.id, folder.mailboxId);
 	}
+	const labelRecords = records.filter((record) => getChangedStateFields(record.previous, record.applied).includes("labels"));
+	const currentLabels = labelRecords.length > 0
+		? await labelsForMessages(db, labelRecords.map((record) => record.id))
+		: new Map<string, Array<{ id: string; name: string; color: string }>>();
+	const neededLabelIds = [...new Set(labelRecords.flatMap((record) => (record.previous.labels ?? []).filter((id) => !(record.applied.labels ?? []).includes(id))))];
+	const labelMailboxes = await loadLabelMailboxes(db, neededLabelIds);
 
 	const skipped: MessageActionSkipped[] = [];
 	const plans: Array<{ plan: PlannedUpdate; record: MessageActionRecord }> = [];
+	const labelPlans: Array<{ record: MessageActionRecord; add: string[]; remove: string[] }> = [];
 
 	for (const record of records) {
 		const current = byId.get(record.id);
@@ -469,27 +566,63 @@ async function performUndoMessageAction(
 			continue;
 		}
 		const access = current.mailboxId ? accessByMailbox.get(current.mailboxId) : null;
+		const currentWithLabels = getChangedStateFields(record.previous, record.applied).includes("labels")
+			? { ...current, labels: (currentLabels.get(record.id) ?? []).map((label) => label.id) }
+			: current;
 		const plan = planUndoRecord(
 			record,
-			current,
-			{ canRead: !!access?.canRead, canManage: !!access?.canManage },
+			currentWithLabels,
+			{ canRead: !!access?.canRead, canManage: !!access?.canManage, canLabel: !!access?.canSendOnBehalf },
 			record.previous.folderId ? folderMailboxes.get(record.previous.folderId) : null,
 		);
 		if (!("patch" in plan)) {
 			skipped.push({ id: plan.id, reason: plan.reason });
 			continue;
 		}
-		plans.push({
-			plan: { id: record.id, fields: plan.fields, condition: record.applied, values: plan.patch },
-			record,
-		});
+		if (plan.fields.includes("labels")) {
+			const previous = record.previous.labels ?? [];
+			const applied = record.applied.labels ?? [];
+			const add = previous.filter((id) => !applied.includes(id));
+			const toRemove = applied.filter((id) => !previous.includes(id));
+			// A label deleted meanwhile cannot be put back: skip this row and tell the caller.
+			if (add.some((id) => !labelMailboxes.has(id) || labelMailboxes.get(id) !== current.mailboxId)) {
+				skipped.push({ id: record.id, reason: "invalid_target" });
+				continue;
+			}
+			if (add.length > 0 || toRemove.length > 0) {
+				labelPlans.push({ record, add, remove: toRemove });
+			}
+		}
+		const rowFields = plan.fields.filter((field) => field !== "labels");
+		if (rowFields.length > 0) {
+			const rowPatch = { ...plan.patch };
+			delete rowPatch.labels;
+			plans.push({
+				plan: { id: record.id, fields: rowFields, condition: record.applied, values: rowPatch },
+				record,
+			});
+		} else if (!plan.fields.includes("labels")) {
+			skipped.push({ id: record.id, reason: "not_applicable" });
+		}
 	}
 
 	const updates = await runPlannedUpdates(db, plans.map((entry) => entry.plan));
 	skipped.push(...updates.skipped);
-	const restored = plans
+	const restoredIds = new Set<string>(plans
 		.filter((entry) => updates.applied.has(entry.plan.id))
-		.map((entry) => entry.record.id);
+		.map((entry) => entry.record.id));
+	let labelFailed = false;
+	for (const entry of labelPlans) {
+		try {
+			await setMessageLabels(db, [entry.record.id], { add: entry.add, remove: entry.remove });
+			restoredIds.add(entry.record.id);
+		} catch {
+			labelFailed = true;
+			skipped.push({ id: entry.record.id, reason: "failed" });
+		}
+	}
+	if (labelFailed && restoredIds.size === 0) throw new MessageActionError("Could not restore messages", 500);
+	const restored = records.map((record) => record.id).filter((id) => restoredIds.has(id));
 	progress.restored += restored.length;
 
 	if (restored.length === 0 && skipped.some((item) => item.reason === "failed")) {

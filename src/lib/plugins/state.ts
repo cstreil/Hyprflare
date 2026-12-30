@@ -56,6 +56,11 @@ export async function getPluginStates(env: CloudflareEnv): Promise<Map<string, P
 	return states;
 }
 
+/** Have the next read ask the database: another isolate may have saved a change this one has not seen. */
+export function forgetPluginStates(env: CloudflareEnv): void {
+	cache.delete(env.DB);
+}
+
 export async function savePluginState(env: CloudflareEnv, pluginId: string, patch: Partial<typeof pluginStates.$inferInsert>): Promise<void> {
 	const values = { enabled: true, ...patch, pluginId, updatedAt: new Date() };
 	await getDb(env).insert(pluginStates).values(values).onConflictDoUpdate({ target: pluginStates.pluginId, set: { ...patch, updatedAt: values.updatedAt } });

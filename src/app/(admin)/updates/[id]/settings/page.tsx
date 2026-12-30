@@ -6,7 +6,6 @@ import { useParams } from "next/navigation";
 import { useLanguage } from "@/components/language-provider";
 import { Alert, EmptyState, PageHeader, Panel, SkeletonRows, Switch } from "@/design-system";
 import { AppPage, hasAppScreen } from "@/plugins/app-pages";
-import { resetVisibleApps } from "@/plugins/use-visible-apps";
 import { changePlugin, fetchPlugins } from "../../plugins-api";
 
 /**
@@ -23,8 +22,7 @@ export default function AppSettingsPage() {
 		mutationFn: changePlugin,
 		onSuccess: (data) => {
 			queryClient.setQueryData(["admin-plugins"], data);
-			// The apps menu and the system page read their own answers.
-			resetVisibleApps();
+			// The system page reads its own answer.
 			void queryClient.invalidateQueries({ queryKey: ["admin-system"] });
 		},
 	});

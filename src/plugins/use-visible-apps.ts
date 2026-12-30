@@ -8,6 +8,7 @@ import { builtApps } from "./generated-apps";
 
 const CACHE_MS = 30_000;
 const APPS_RESET_EVENT = "mailflare:visible-apps-reset";
+const REMEMBERED_KEY = "mailflare:visible-apps";
 type Answer = { apps: MenuApp[]; on?: string[] };
 let cached: { at: number; answer: Promise<Answer> } | null = null;
 
@@ -19,10 +20,33 @@ function loadApps(): Promise<Answer> {
 	});
 	const entry = { at: Date.now(), answer };
 	cached = entry;
-	answer.catch(() => {
-		if (cached === entry) cached = null;
-	});
+	answer.then(
+		({ apps }) => {
+			// An answer for an account that has left in the meantime is not kept.
+			if (cached === entry) rememberApps(apps);
+		},
+		() => {
+			if (cached === entry) cached = null;
+		},
+	);
 	return answer;
+}
+
+function rememberApps(apps: MenuApp[]): void {
+	try {
+		localStorage.setItem(REMEMBERED_KEY, JSON.stringify(apps));
+	} catch {
+		// Storage can be full or blocked; the menu then waits for the answer.
+	}
+}
+
+function rememberedApps(): MenuApp[] | null {
+	try {
+		const apps: unknown = JSON.parse(localStorage.getItem(REMEMBERED_KEY) ?? "null");
+		return Array.isArray(apps) ? (apps as MenuApp[]) : null;
+	} catch {
+		return null;
+	}
 }
 
 /** Forget the answer, for example after the account changes or an app is switched, and have mounted screens ask again. */
@@ -31,14 +55,28 @@ export function resetVisibleApps(): void {
 	if (typeof window !== "undefined") window.dispatchEvent(new Event(APPS_RESET_EVENT));
 }
 
+/** Ask again when the answer is older than the cache allows, so a menu that never unmounts follows a switch made elsewhere. */
+export function refreshVisibleApps(): void {
+	if (cached && Date.now() - cached.at >= CACHE_MS) resetVisibleApps();
+}
+
 let lastAccount: string | null = null;
 
 // Signing in or out changes the answer.
-if (typeof window !== "undefined") window.addEventListener(AUTH_SESSION_CHANGED_EVENT, resetVisibleApps);
+if (typeof window !== "undefined") {
+	window.addEventListener(AUTH_SESSION_CHANGED_EVENT, () => {
+		try {
+			localStorage.removeItem(REMEMBERED_KEY);
+		} catch {
+			// Nothing was stored then.
+		}
+		resetVisibleApps();
+	});
+}
 
-/** What /api/apps says, or null until known (and when it cannot be read). */
-export function useAppsAnswer(accountKey?: string | null): Answer | null {
+function useAppsState(accountKey?: string | null): { answer: Answer | null; failed: boolean } {
 	const [answer, setAnswer] = useState<Answer | null>(null);
+	const [failed, setFailed] = useState(false);
 	const [reloadKey, setReloadKey] = useState(0);
 	useEffect(() => {
 		const reload = () => setReloadKey((key) => key + 1);
@@ -55,14 +93,33 @@ export function useAppsAnswer(accountKey?: string | null): Answer | null {
 		}
 		loadApps()
 			.then((next) => {
-				if (active) setAnswer(next);
+				if (!active) return;
+				setAnswer(next);
+				setFailed(false);
 			})
-			.catch(() => undefined);
+			.catch(() => {
+				if (active) setFailed(true);
+			});
 		return () => {
 			active = false;
 		};
 	}, [accountKey, reloadKey]);
-	return answer;
+	return { answer, failed };
+}
+
+/** What /api/apps says, or null until known (and when it cannot be read). */
+export function useAppsAnswer(accountKey?: string | null): Answer | null {
+	return useAppsState(accountKey).answer;
+}
+
+/**
+ * The apps for a menu that is always on screen. Until the answer arrives it shows what this browser saw last, so an app
+ * that is off does not flash up on every load; `fallback` is used only when the answer cannot be read.
+ */
+export function useMenuApps(fallback: MenuApp[], accountKey?: string | null): MenuApp[] {
+	const { answer, failed } = useAppsState(accountKey);
+	const [remembered] = useState(() => (typeof window === "undefined" ? null : rememberedApps()));
+	return (answer?.apps ?? remembered ?? (failed ? fallback : [])).filter((app) => app.menu);
 }
 
 /**

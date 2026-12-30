@@ -2,6 +2,7 @@ import { requestError } from "@/lib/http/client-error";
 import type { PluginAction } from "@/lib/plugins/admin";
 import type { ChangePlan } from "@/lib/plugins/changes-utils";
 import type { PluginOverview, PluginSaveStatus } from "@/lib/plugins/list-types";
+import { resetVisibleApps } from "@/plugins/use-visible-apps";
 
 async function parse(response: Response): Promise<PluginOverview> {
 	if (!response.ok) throw requestError((await response.json().catch(() => ({}))) as { error?: unknown }, `HTTP ${response.status}`);
@@ -13,7 +14,10 @@ export async function fetchPlugins(): Promise<PluginOverview> {
 }
 
 export async function changePlugin(input: { id: string; action: PluginAction; keepData?: boolean }): Promise<PluginOverview> {
-	return parse(await fetch("/api/admin/plugins", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }));
+	const overview = await parse(await fetch("/api/admin/plugins", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) }));
+	// The app rail and the apps menu read their own answer.
+	resetVisibleApps();
+	return overview;
 }
 
 /** "Remove data": drops the tables of an app that is switched off. Answers with the new plugin list. */

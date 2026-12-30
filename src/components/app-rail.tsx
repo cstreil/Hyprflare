@@ -16,7 +16,7 @@ import { cn } from "@/lib/utils";
 import type { MenuApp } from "@/lib/apps/availability-utils";
 import type { TranslationKey } from "@/lib/i18n/types";
 import { builtApps } from "@/plugins/generated-apps";
-import { useVisibleApps } from "@/plugins/use-visible-apps";
+import { refreshVisibleApps, useMenuApps } from "@/plugins/use-visible-apps";
 import { getPhoneBarApps } from "./app-rail-utils";
 
 type AppRailContextValue = {
@@ -158,15 +158,19 @@ function AppRail() {
 	const branding = useBranding();
 	const pathname = usePathname();
 	const user = useCurrentUser();
-	const visible = useVisibleApps(user?.id);
+	const entries = useMenuApps(FIRST_APPS, user?.id);
 	const viewportWidth = useViewportWidth();
 	const { registerSlot } = useAppRail();
 	const [moreOpen, setMoreOpen] = useState(false);
-	const apps = visible ?? FIRST_APPS.filter((app) => { const account = builtApps.find((built) => built.id === app.id)?.account; return !account || user?.[account] !== false; });
-	const entries = apps.filter((app) => app.menu);
+	// The rail stays mounted while people move between apps, so it asks again on the way.
+	useEffect(refreshVisibleApps, [pathname]);
+	useEffect(() => {
+		document.addEventListener("visibilitychange", refreshVisibleApps);
+		return () => document.removeEventListener("visibilitychange", refreshVisibleApps);
+	}, []);
 	const activeId = activeAppId(pathname);
-	// Without the Email app there is no mailbox to count; wait for the app answer before asking.
-	const hasEmailApp = visible !== null && entries.some((app) => app.id === "app-email");
+	// Without the Email app there is no mailbox to count.
+	const hasEmailApp = entries.some((app) => app.id === "app-email");
 	const { counts } = useMessageCounts(null, hasEmailApp);
 	const unread = counts.folders.inbox.unread;
 	const { primary, extra, more } = getPhoneBarApps(entries, viewportWidth);

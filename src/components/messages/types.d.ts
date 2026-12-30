@@ -1,7 +1,7 @@
 import type { TranslationKey } from "@/lib/i18n/types";
 import type { LucideIcon } from "@/components/icons";
 import type { Dispatch, ReactNode, SetStateAction } from "react";
-import type { Message, MessageFolder } from "@/hooks/types";
+import type { Message, MessageFolder, MessageListFilter } from "@/hooks/types";
 import type { BulkMessageAction } from "@/app/api/messages/bulk/types";
 
 export type MessageFolderConfig = {
@@ -43,6 +43,10 @@ export type MessageListRowProps = {
 	promotionMode?: "show" | "separate";
 	/** Offer "Move to Promotions / Inbox" on this row. */
 	canMovePromotions?: boolean;
+	/** Another row (or this one) is selected, so every row shows its checkbox in place of the avatar. */
+	selecting?: boolean;
+	/** The Alle / Ungelesen / Markiert filter of the list, kept in detail hrefs. */
+	filter?: MessageListFilter;
 };
 
 export type RowMessageAction = "archive" | "trash" | "read" | "unread" | "inbox" | "delete";

@@ -8,6 +8,7 @@ import { useLanguage } from "@/components/language-provider";
 import { headerButtonClass } from "@/components/page-header-utils";
 import { useAppRail } from "@/components/app-rail";
 import { useIsMobile } from "@/components/sidebar-mobile-utils";
+import { useSidebar } from "@/components/sidebar-state";
 import { ToolbarButton } from "@/design-system";
 import { cn } from "@/lib/utils";
 import { useDashboardState } from "@/app/(dashboard)/dashboard-state";
@@ -115,14 +116,20 @@ export function AssistantButton({ open, onToggle }: { open: boolean; onToggle: (
 }
 
 /** Header button and side panel of the AI assistant, for layouts to place. */
-export function useAssistantPanel(panelClassName?: string, context?: AgentPanelContext) {
+export function useAssistantPanel(panelClassName?: string, context?: AgentPanelContext, options?: { flush?: boolean; width?: number; listWidth?: number }) {
 	const { assistantOpen, setAssistantOpen, assistantFullSize, setAssistantFullSize } = useDashboardState();
 	const [draftPrompt, setDraftPrompt] = useState<AgentDraftPrompt>();
 	const enabled = useAssistantAvailability();
 	const mobile = useIsMobile();
+	const sidebar = useSidebar();
+	const viewportWidth = useViewportWidth();
 	const visible = enabled === true && assistantOpen;
 	const covering = visible && assistantFullSize;
-	const fit = getAssistantLayout({ viewportWidth: useViewportWidth() });
+	const navWidth = mobile ? 0 : sidebar.minimal ? sidebar.collapsedWidth : sidebar.width;
+	const fit = getAssistantLayout({ viewportWidth, navWidth, listWidth: options?.listWidth });
+	// Auto-collapse and release look at the expanded navigation, so collapsing does not immediately release itself.
+	const expandedFit = getAssistantLayout({ viewportWidth, navWidth: mobile ? 0 : sidebar.width, listWidth: options?.listWidth });
+	const collapseNav = expandedFit.collapseNav && !mobile;
 
 	useEffect(() => {
 		if (enabled === false && (assistantOpen || assistantFullSize)) {
@@ -145,19 +152,28 @@ export function useAssistantPanel(panelClassName?: string, context?: AgentPanelC
 
 	const exitFullSize = useCallback(() => setAssistantFullSize(false), [setAssistantFullSize]);
 	const button = enabled && <AssistantButton open={assistantOpen} onToggle={() => { setAssistantOpen((current) => !current); setAssistantFullSize(false); }} />;
+	const flush = options?.flush === true;
+	const panelWidth = options?.width ?? ASSISTANT_PANEL_WIDTH;
+	const overlay = flush && fit.overlay;
 
 	const panel = (
 		<aside
 			className={clsx(
-				"min-h-0 min-w-0 shrink-0 overflow-hidden transition-[width] duration-300 ease-in-out motion-reduce:transition-none",
+				"min-h-0 min-w-0 shrink-0 overflow-hidden",
 				visible
 					? mobile
 						? "fixed inset-0 z-[95] h-dvh w-full p-0"
-						: ["pr-2 pb-2", assistantFullSize ? "pl-0" : "pl-4"]
+						: flush
+							? assistantFullSize
+								? "absolute top-0 end-4 bottom-4 start-0 z-40 p-0"
+								: overlay
+									? "absolute top-0 end-4 bottom-4 z-30 p-0 shadow-flyout"
+									: "relative ms-2 p-0"
+							: ["pr-2 pb-2", assistantFullSize ? "pl-0" : "pl-4"]
 					: "p-0 opacity-0",
 				panelClassName,
 			)}
-			style={{ width: visible ? (mobile || assistantFullSize ? "100%" : `min(${ASSISTANT_PANEL_WIDTH}px, 100%)`) : "0px" }}
+			style={{ width: visible ? (mobile ? "100%" : flush && assistantFullSize ? "auto" : flush && overlay ? `min(${panelWidth}px, calc(100% - 16px))` : `min(${panelWidth}px, 100%)`) : "0px" }}
 			aria-hidden={!visible}
 			inert={!visible}
 		>
@@ -165,5 +181,5 @@ export function useAssistantPanel(panelClassName?: string, context?: AgentPanelC
 		</aside>
 	);
 
-	return { button, panel, enabled, visible, covering, openWithPrompt, exitFullSize, narrow: fit.overlay, collapseNav: fit.collapseNav, fit };
+	return { button, panel, enabled, visible, covering, openWithPrompt, exitFullSize, narrow: fit.overlay, collapseNav, fit };
 }

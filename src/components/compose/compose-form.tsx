@@ -863,8 +863,8 @@ export function ComposeForm({
 				key={linked ? undefined : item.id}
 				title={item.stored && !linked ? t("compose.carriedOver") : undefined}
 				className={cn(
-					"relative flex max-w-full shrink-0 items-center gap-2 overflow-hidden rounded-lg px-2 py-1 text-xs",
-					failed ? "bg-neutral-50 text-fg-muted ring-1 ring-inset ring-line" : "bg-neutral-100",
+					"relative flex h-7 max-w-full shrink-0 items-center gap-1.5 overflow-hidden rounded-[7px] ps-2 pe-0.5 text-[12px] text-fg-muted max-md:h-11 max-md:rounded-[10px] max-md:ps-3 max-md:pe-1",
+					failed ? "bg-danger-tint text-danger-strong ring-1 ring-inset ring-danger-line" : "bg-field",
 				)}
 			>
 				{uploading && !failed && (
@@ -875,15 +875,15 @@ export function ComposeForm({
 						<AlertCircle aria-label={uploadErrors[item.id]} className="h-4 w-4 text-danger" />
 					</Tooltip>
 				) : uploading ? (
-					<Loader2 aria-hidden className="relative h-4 w-4 shrink-0 animate-spin text-neutral-500" />
+					<Loader2 aria-hidden className="relative h-4 w-4 shrink-0 animate-spin text-fg-muted" />
 				) : linked ? (
-					<Link2 aria-hidden className="relative h-4 w-4 shrink-0 text-neutral-500" />
+					<Link2 aria-hidden className="relative h-4 w-4 shrink-0 text-fg-muted" />
 				) : (
-					<FileText className="relative h-4 w-4 shrink-0 text-neutral-500" />
+					<FileText className="relative h-4 w-4 shrink-0 text-fg-muted" />
 				)}
-				<span className={cn("relative max-w-48 truncate font-medium", failed && "text-fg-muted")}>{item.name}</span>
-				<span className="relative text-xs text-neutral-500">{linked && item.type ? `${item.type} - ${formatAttachmentSize(item.size)}` : formatAttachmentSize(item.size)}</span>
-				<button type="button" onClick={item.onRemove} className="relative rounded-full p-1 text-neutral-500 hover:bg-neutral-200 hover:text-neutral-700">
+				<span className={cn("relative max-w-48 truncate font-medium text-fg", failed && "text-fg-muted")}>{item.name}</span>
+				<span className="relative text-[11px] tabular-nums text-fg-muted">{linked && item.type ? `${item.type} - ${formatAttachmentSize(item.size)}` : formatAttachmentSize(item.size)}</span>
+				<button type="button" onClick={item.onRemove} className="relative grid size-7 shrink-0 place-items-center rounded-md text-fg-muted transition-colors hover:bg-field-hover hover:text-fg max-md:size-11">
 					<X className="h-3.5 w-3.5" />
 					<span className="sr-only">{t("compose.removeAttachment")}</span>
 				</button>
@@ -896,12 +896,12 @@ export function ComposeForm({
 	const linkedChips = chipItems.filter((item) => linkedAttachmentIds.has(item.id));
 	// Link files end up one under another at the end of the message, so they are drawn there, one per line.
 	const linkedContent = linkedChips.length > 0 && (
-		<div className="flex shrink-0 flex-col items-start gap-2 px-4 pb-3">{linkedChips.map((item) => renderAttachmentChip(item, true))}</div>
+		<div className="flex shrink-0 flex-col items-start gap-2 px-5 pb-3">{linkedChips.map((item) => renderAttachmentChip(item, true))}</div>
 	);
 	const attachmentContent = chipItems.length > 0 && (
-		<div>
-			{directChips.length > 0 && <div className="flex min-w-0 flex-nowrap gap-2 overflow-x-auto overflow-y-hidden px-3 py-2">{directChips.map((item) => renderAttachmentChip(item, false))}</div>}
-			<p className="px-3 pb-2 text-xs text-amber-700">{chipItems.some((item) => item.size > attachmentPolicy.mimeBudgetBytes) ? t("compose.cloudWarning.will") : t("compose.cloudWarning.may")}</p>
+		<div className="shrink-0">
+			{directChips.length > 0 && <div className="flex min-w-0 flex-nowrap gap-1.5 overflow-x-auto overflow-y-hidden px-4 pb-1.5 pt-2 max-md:px-3">{directChips.map((item) => renderAttachmentChip(item, false))}</div>}
+			<p className="px-4 pb-1.5 text-[11px] leading-4 text-warning max-md:px-3">{chipItems.some((item) => item.size > attachmentPolicy.mimeBudgetBytes) ? t("compose.cloudWarning.will") : t("compose.cloudWarning.may")}</p>
 		</div>
 	);
 
@@ -910,7 +910,7 @@ export function ComposeForm({
 	const frameClass =
 		mode === "popup"
 			? minimized
-				? cn("fixed bottom-0 end-4 z-40 flex h-[52px] w-[min(260px,calc(100vw-32px))] flex-col overflow-hidden rounded-t-compose bg-surface shadow-compose", sheetClass)
+				? cn("fixed bottom-4 end-4 z-40 flex h-[52px] w-[min(260px,calc(100vw-32px))] flex-col overflow-hidden rounded-compose bg-surface shadow-compose", sheetClass)
 				: modalMode
 				? cn("fixed left-1/2 top-1/2 z-50 flex h-[86vh] w-[min(860px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-compose bg-surface shadow-compose", sheetClass)
 				: cn("fixed bottom-4 end-4 z-40 flex h-[min(560px,calc(100dvh-96px))] w-[min(560px,calc(100vw-32px))] flex-col overflow-hidden rounded-compose bg-surface shadow-compose", sheetClass)
@@ -924,9 +924,9 @@ export function ComposeForm({
 				<div
 					role={toast.type === "error" ? "alert" : "status"}
 					className={cn(
-						"fixed z-[60] max-w-[calc(100vw-3rem)] rounded-panel border border-line bg-surface px-4 py-3 text-sm font-medium shadow-toast",
-						"inset-x-6 bottom-[max(5rem,calc(var(--app-bar-height,0px)+env(safe-area-inset-bottom,0px)+4.5rem))] md:bottom-6 md:[inset-inline-end:auto] md:[inset-inline-start:calc(var(--app-rail-width,0px)+1.5rem)]",
-						toast.type === "success" ? "text-success" : "text-danger-strong",
+						"fixed z-[120] max-w-[calc(100vw-24px)] rounded-xl bg-surface px-4 py-2.5 text-[13.5px] font-medium leading-5 tracking-[-0.003em] text-fg shadow-toast",
+						"inset-x-0 bottom-[calc(var(--app-bar-height,0px)+env(safe-area-inset-bottom,0px)+16px)] mx-auto w-max max-md:z-[500] md:bottom-6 md:mx-0 md:w-auto md:[inset-inline-end:auto] md:[inset-inline-start:calc(var(--app-rail-width,0px)+1.5rem)]",
+						toast.type === "success" ? "text-fg" : "text-danger-strong",
 					)}
 				>
 					{toast.message}
@@ -940,8 +940,8 @@ export function ComposeForm({
 				)}
 				{/* While minimized the whole bar restores; its buttons keep their own action, and the chevron serves the keyboard. */}
 				<div {...sheetDrag} onClick={minimized ? (event) => { if (!(event.target as HTMLElement).closest("button")) setMinimized(false); } : undefined} className={cn("flex h-[52px] shrink-0 items-center justify-between gap-2 bg-surface pe-2.5 ps-5 text-sm font-medium text-fg max-md:h-14 max-md:touch-none", minimized && "cursor-pointer")}>
-					<span className="group/title mr-3 flex min-w-0 flex-1 items-center gap-1">
-						<span className="min-w-0 truncate text-fg">
+					<span className="group/title me-3 flex min-w-0 flex-1 items-center gap-1">
+						<span className="min-w-0 truncate text-[14px] font-semibold tracking-[-0.006em] text-fg">
 							{loadingDraft
 								? t("compose.title.loading")
 								: titleKind
@@ -953,7 +953,7 @@ export function ComposeForm({
 						{titleKind && !editingSubject && !loadingDraft && !minimized && (
 							// Touch screens have no hover, so the button stays visible there.
 							<Tooltip label={t("compose.editTitle")} className="shrink-0">
-								<Button type="button" variant="ghost" size="icon" onClick={() => setEditingSubject(true)} aria-label={t("compose.editTitle")} className="size-7 rounded-control p-1 text-fg-muted hover:bg-surface-muted hover:text-fg focus-visible:opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/title:opacity-100">
+								<Button type="button" variant="ghost" size="icon" onClick={() => setEditingSubject(true)} aria-label={t("compose.editTitle")} className="size-7 rounded-lg p-1 text-fg-muted hover:bg-field hover:text-fg focus-visible:opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/title:opacity-100">
 									<Pencil className="h-3.5 w-3.5" />
 								</Button>
 							</Tooltip>
@@ -962,17 +962,17 @@ export function ComposeForm({
 					{mode === "popup" && (
 						<div className="flex shrink-0 items-center gap-0.5 text-fg-secondary">
 							<Tooltip label={minimized ? t("compose.restore") : t("compose.minimize")} className="max-md:hidden">
-								<Button type="button" variant="ghost" size="icon" onClick={() => { setMinimized((current) => !current); setDraggingFiles(false); }} aria-label={minimized ? t("compose.restore") : t("compose.minimize")} className="size-8 rounded-control p-1 hover:bg-surface-muted hover:text-fg max-md:hidden">
+								<Button type="button" variant="ghost" size="icon" onClick={() => { setMinimized((current) => !current); setDraggingFiles(false); }} aria-label={minimized ? t("compose.restore") : t("compose.minimize")} className="size-8 rounded-lg p-1 text-fg-muted hover:bg-field hover:text-fg max-md:hidden">
 									{minimized ? <ChevronUp className="h-4 w-4" /> : <Minus className="h-4 w-4" />}
 								</Button>
 							</Tooltip>
 							<Tooltip label={modalMode ? t("compose.restoreFloating") : t("compose.openModal")} className="max-md:hidden">
-								<Button type="button" variant="ghost" size="icon" onClick={() => { if (minimized) setMinimized(false); setModalMode((current) => !current); }} aria-label={modalMode ? t("compose.restoreFloating") : t("compose.openModal")} className="size-8 rounded-control p-1 hover:bg-surface-muted hover:text-fg max-md:hidden">
+								<Button type="button" variant="ghost" size="icon" onClick={() => { if (minimized) setMinimized(false); setModalMode((current) => !current); }} aria-label={modalMode ? t("compose.restoreFloating") : t("compose.openModal")} className="size-8 rounded-lg p-1 text-fg-muted hover:bg-field hover:text-fg max-md:hidden">
 									{modalMode ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
 								</Button>
 							</Tooltip>
 							<Tooltip label={t("compose.close")}>
-								<Button type="button" variant="ghost" size="icon" onClick={dismiss} aria-label={t("compose.close")} className="size-8 rounded-control p-1 hover:bg-surface-muted hover:text-fg max-md:-m-2 max-md:size-11 max-md:p-3">
+								<Button type="button" variant="ghost" size="icon" onClick={dismiss} aria-label={t("compose.close")} className="size-8 rounded-lg p-1 text-fg-muted hover:bg-field hover:text-fg max-md:size-11">
 									<X className="h-4 w-4" />
 								</Button>
 							</Tooltip>
@@ -980,24 +980,6 @@ export function ComposeForm({
 					)}
 				</div>
 				<div className={cn("flex min-h-0 flex-1 flex-col", minimized && "hidden")}>
-				<div className="flex flex-row items-center gap-3 border-b border-line-subtle px-5">
-					<Label htmlFor={`${mode}-from`} className="text-sm text-fg-secondary">{t("compose.from")}</Label>
-					<Select
-						id={`${mode}-from`}
-						value={selectedMailbox && selectedFrom ? `${selectedMailbox.id}|${selectedFrom}` : ""}
-						onChange={(event) => selectSender(event.target.value)}
-						// placeholder="Select a mailbox first"
-						required
-						disabled={loadingDraft || senderOptions.length === 0}
-						className="h-11 px-0 py-1 text-sm shadow-none focus-visible:outline-none"
-						containerClassName="flex-1 border-0 bg-transparent px-0 shadow-none"
-					>
-						{senderOptions.length === 0 && <option value="">{t("compose.selectMailboxFirst")}</option>}
-						{senderOptions.map(({ mailbox, address }) => (
-							<option key={`${mailbox.id}|${address}`} value={`${mailbox.id}|${address}`}>{address}</option>
-						))}
-					</Select>
-				</div>
 				<RecipientInput
 					id={`${mode}-to`}
 					label={t("compose.to")}
@@ -1011,12 +993,12 @@ export function ComposeForm({
 					trailing={
 						<>
 							{!showCc && (
-								<button type="button" className="rounded px-1 hover:text-neutral-800" onClick={() => setShowCc(true)}>
+								<button type="button" className="rounded-md px-1.5 py-0.5 text-xs text-fg-muted transition-colors hover:bg-field hover:text-fg" onClick={() => setShowCc(true)}>
 									{t("compose.cc")}
 								</button>
 							)}
 							{!showBcc && (
-								<button type="button" className="rounded px-1 hover:text-neutral-800" onClick={() => setShowBcc(true)}>
+								<button type="button" className="rounded-md px-1.5 py-0.5 text-xs text-fg-muted transition-colors hover:bg-field hover:text-fg" onClick={() => setShowBcc(true)}>
 									{t("compose.bcc")}
 								</button>
 							)}
@@ -1047,8 +1029,25 @@ export function ComposeForm({
 						autoFocus={!loadingDraft && bcc.length === 0}
 					/>
 				)}
+				<div className="flex min-h-11 items-center gap-3 px-5 py-1.5 transition-colors focus-within:bg-field max-md:min-h-12">
+					<Label htmlFor={`${mode}-from`} className="w-8 shrink-0 text-sm font-normal leading-5 text-fg-muted max-md:text-[15px]">{t("compose.from")}</Label>
+					<Select
+						id={`${mode}-from`}
+						value={selectedMailbox && selectedFrom ? `${selectedMailbox.id}|${selectedFrom}` : ""}
+						onChange={(event) => selectSender(event.target.value)}
+						required
+						disabled={loadingDraft || senderOptions.length === 0}
+						className="h-7 min-w-0 flex-1 border-0 bg-transparent p-0 text-sm text-fg shadow-none focus-visible:outline-none focus-visible:ring-0 max-md:text-[15px]"
+						containerClassName="flex min-w-0 flex-1 border-0 bg-transparent px-0 shadow-none"
+					>
+						{senderOptions.length === 0 && <option value="">{t("compose.selectMailboxFirst")}</option>}
+						{senderOptions.map(({ mailbox, address }) => (
+							<option key={`${mailbox.id}|${address}`} value={`${mailbox.id}|${address}`}>{address}</option>
+						))}
+					</Select>
+				</div>
 				{(!titleKind || editingSubject) && (
-					<div className="border-b border-line-subtle px-5">
+					<div className="flex min-h-11 items-center border-b border-line px-5 transition-colors focus-within:bg-field max-md:min-h-12">
 						<Label htmlFor={`${mode}-subject`} className="sr-only">{t("compose.subject")}</Label>
 						<Input
 							id={`${mode}-subject`}
@@ -1058,7 +1057,7 @@ export function ComposeForm({
 							required
 							autoFocus={editingSubject}
 							disabled={loadingDraft}
-							className="h-11 border-0 bg-transparent px-0 py-1 shadow-none focus-visible:ring-0"
+							className="h-11 border-0 bg-transparent px-0 py-2 text-sm text-fg shadow-none focus-visible:ring-0 max-md:text-[15px]"
 						/>
 					</div>
 				)}
@@ -1072,37 +1071,32 @@ export function ComposeForm({
 					placeholder={t("compose.bodyPlaceholder")}
 					footerContent={attachmentContent}
 					bodyEndContent={linkedContent}
+					editableClassName="px-5 py-3.5 text-[15px] leading-[1.6] tracking-[-0.002em] max-md:px-5 max-md:py-3.5 max-md:text-[15.5px]"
 					toolbarStart={
-						<div className="flex items-center max-md:contents">
-							<Button type="button" variant="secondary" size="sm" onClick={dismiss} className="md:hidden max-md:h-10 max-md:px-3.5 max-md:text-[15px]">
-								{t("common.cancel")}
+						<div className="ms-auto flex shrink-0 items-center gap-1.5 max-md:gap-1">
+							<Button
+								type="submit"
+								size="sm"
+								disabled={loading || loadingDraft || !fromAddr}
+								className="h-9 rounded-[9px] bg-primary px-4 text-[13.5px] font-semibold text-white hover:bg-primary-hover max-md:h-11 max-md:rounded-[10px] max-md:px-5 max-md:text-sm"
+							>
+								{loading ? t("compose.preparing") : scheduledAt ? t("compose.schedule") : agentRevision !== null ? t("compose.reviewSend") : t("compose.send")}
 							</Button>
-							<div className="flex items-center max-md:order-last max-md:ml-auto">
-								<Button
-									type="submit"
-									size="sm"
-									disabled={loading || loadingDraft || !fromAddr}
-									className="rounded-r-none px-4 max-md:h-10 max-md:px-5 max-md:text-[15px]"
-								>
-									{loading ? t("compose.preparing") : scheduledAt ? t("compose.schedule") : agentRevision !== null ? t("compose.reviewSend") : t("compose.send")}
-								</Button>
-								<ScheduleSendMenu
-									disabled={loading || loadingDraft || !fromAddr}
-									value={scheduledAt}
-									onChange={setScheduledAt}
-									mailboxId={selectedMailbox?.id}
-									from={fromAddr}
-									onApplyTemplate={({ title, html: templateHtml }) => {
-										setSubject((current) => current.trim() ? current : title);
-										setHtml((current) => (hasMeaningfulHtml(current) ? `${current}${templateHtml}` : templateHtml));
-									}}
-								/>
-							</div>
+							<ScheduleSendMenu
+								disabled={loading || loadingDraft || !fromAddr}
+								value={scheduledAt}
+								onChange={setScheduledAt}
+								mailboxId={selectedMailbox?.id}
+								from={fromAddr}
+								onApplyTemplate={({ title, html: templateHtml }) => {
+									setSubject((current) => current.trim() ? current : title);
+									setHtml((current) => (hasMeaningfulHtml(current) ? `${current}${templateHtml}` : templateHtml));
+								}}
+							/>
 						</div>
 					}
 					toolbarEnd={
 						<>
-							{/* <span className="mx-1 h-5 w-px bg-neutral-200" /> */}
 							<Input
 								ref={attachmentInput}
 								type="file"
@@ -1116,7 +1110,7 @@ export function ComposeForm({
 									aria-label={t("compose.attachFiles")}
 									onClick={() => attachmentInput.current?.click()}
 									disabled={loading || loadingDraft}
-									className="rounded-md p-1.5 text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900 disabled:pointer-events-none disabled:opacity-50 max-md:px-2"
+									className="grid size-8 shrink-0 place-items-center rounded-lg text-fg-muted transition-colors hover:bg-field hover:text-fg disabled:pointer-events-none disabled:opacity-50 max-md:size-11"
 								>
 									<Paperclip className="h-4 w-4" />
 								</button>
@@ -1132,8 +1126,8 @@ export function ComposeForm({
 											type="button"
 											aria-label={t("followUp.remindMe")}
 											className={cn(
-												"rounded-md p-1.5 hover:bg-neutral-100 disabled:pointer-events-none disabled:opacity-50 max-md:px-2",
-												followUpDays ? "text-amber-600 hover:text-amber-700" : "text-neutral-500 hover:text-neutral-900",
+												"grid size-8 shrink-0 place-items-center rounded-lg transition-colors hover:bg-field disabled:pointer-events-none disabled:opacity-50 max-md:size-11",
+												followUpDays ? "text-star hover:text-star" : "text-fg-muted hover:text-fg",
 											)}
 										>
 											<BellRing className="h-4 w-4" />
@@ -1141,14 +1135,14 @@ export function ComposeForm({
 									}
 								/>
 							</Tooltip>
-							<span className="flex-1 max-md:hidden" />
+							<span className="flex-1" />
 							<Tooltip label={t("compose.deleteDraft")}>
 								<button
 									type="button"
 									aria-label={t("compose.deleteDraft")}
 									onClick={() => void deleteDraftAndClose()}
 									disabled={loading || loadingDraft || deletingDraft}
-									className="rounded-md p-1.5 text-neutral-500 hover:bg-red-50 hover:text-red-600 disabled:pointer-events-none disabled:opacity-50 max-md:px-2"
+									className="grid size-8 shrink-0 place-items-center rounded-lg text-fg-muted transition-colors hover:bg-danger-tint hover:text-danger-strong disabled:pointer-events-none disabled:opacity-50 max-md:size-11"
 								>
 									<Trash2 className="h-4 w-4" />
 								</button>

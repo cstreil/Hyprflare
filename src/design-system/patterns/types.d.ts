@@ -26,8 +26,8 @@ export type SegmentedControlProps<Value extends string = string> = {
 	options: SegmentedControlOption<Value>[];
 	/** Fills the width with equal segments (the mail filter). */
 	fill?: boolean;
-	/** Smaller text and padding (the theme switch in the account menu). */
-	size?: "sm" | "md";
+	/** Smaller text and padding (the theme switch in the account menu), or 44 px touch targets on phones. */
+	size?: "sm" | "md" | "lg";
 	className?: string;
 };
 

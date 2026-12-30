@@ -148,6 +148,7 @@ export function RichTextEditor({
 		}
 	}
 
+	const formatButtonClass = "grid size-8 shrink-0 place-items-center rounded-lg text-fg-muted transition-colors hover:bg-field hover:text-fg disabled:pointer-events-none disabled:opacity-50 aria-pressed:bg-accent-selected aria-pressed:text-fg max-md:size-11 max-md:rounded-[10px]";
 	const formatButtons = (
 		<>
 		{COMMANDS.map((item) => (
@@ -159,12 +160,9 @@ export function RichTextEditor({
 					disabled={disabled}
 					onMouseDown={(event) => event.preventDefault()}
 					onClick={() => run(item.command, item.value)}
-					className={cn(
-						"rounded-md p-1.5 text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900",
-						active[item.command] && "bg-neutral-200 text-neutral-900",
-					)}
+					className={formatButtonClass}
 				>
-					<item.icon className="h-4 w-4" />
+					<item.icon className="h-4.5 w-4.5" />
 				</button>
 			</Tooltip>
 		))}
@@ -175,9 +173,9 @@ export function RichTextEditor({
 				disabled={disabled}
 				onMouseDown={(event) => event.preventDefault()}
 				onClick={openLink}
-				className="rounded-md p-1.5 text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900"
+				className={formatButtonClass}
 			>
-				<Link2 className="h-4 w-4" />
+				<Link2 className="h-4.5 w-4.5" />
 			</button>
 		</Tooltip>
 		<Tooltip label={t("editor.clearFormatting")}>
@@ -187,9 +185,9 @@ export function RichTextEditor({
 				disabled={disabled}
 				onMouseDown={(event) => event.preventDefault()}
 				onClick={() => run("removeFormat")}
-				className="rounded-md p-1.5 text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900"
+				className={formatButtonClass}
 			>
-				<RemoveFormatting className="h-4 w-4" />
+				<RemoveFormatting className="h-4.5 w-4.5" />
 			</button>
 		</Tooltip>
 		</>
@@ -197,7 +195,6 @@ export function RichTextEditor({
 
 	return (
 		<div className={cn("flex min-h-0 flex-1 flex-col", className)}>
-			<div className={cn("sticky top-0 z-10 flex shrink-0 items-center gap-0.5 overflow-x-auto bg-white px-2 py-1 md:hidden", !toolbarVisible && "hidden")}>{formatButtons}</div>
 			<div className="relative flex min-h-0 flex-1 flex-col overflow-y-auto">
 				<div
 					ref={editorRef}
@@ -213,20 +210,20 @@ export function RichTextEditor({
 					onPaste={onPaste}
 					onKeyDown={onKeyDown}
 					className={cn(
-						"email-body max-w-none px-4 py-3 text-sm text-neutral-900 outline-none",
-						"min-h-32 grow shrink-0 empty:before:pointer-events-none empty:before:text-neutral-400 empty:before:content-[attr(data-placeholder)]",
+						"email-body max-w-none px-5 py-3.5 text-[15px] leading-[1.6] tracking-[-0.002em] text-fg outline-none",
+						"min-h-32 grow shrink-0 empty:before:pointer-events-none empty:before:text-fg-muted empty:before:content-[attr(data-placeholder)] max-md:text-[15.5px]",
 						disabled && "cursor-not-allowed opacity-60",
 						editableClassName,
 					)}
 				/>
 				{quotedHtml && (
-					<div className="shrink-0 px-4 pb-3">
+					<div className="shrink-0 px-5 pb-3">
 						<button
 							type="button"
 							onClick={() => setShowQuoted((open) => !open)}
 							aria-expanded={showQuoted}
 							aria-label={showQuoted ? t("editor.hideQuoted") : t("editor.showQuoted")}
-							className="rounded-full border border-neutral-200 bg-neutral-100 px-2 text-xs leading-5 text-neutral-500 hover:bg-neutral-200"
+							className="rounded-full bg-field px-2 text-xs leading-5 text-fg-muted transition-colors hover:bg-field-hover hover:text-fg"
 							title={showQuoted ? t("editor.hideQuoted") : t("editor.showQuoted")}
 						>
 							•••
@@ -245,15 +242,15 @@ export function RichTextEditor({
 				style={{ gridTemplateRows: toolbarVisible ? "1fr" : "0fr" }}
 			>
 				<div className="min-h-0 overflow-hidden">
-					<div className={cn("relative flex items-center gap-0.5 max-md:gap-2 border-t border-neutral-100 px-4 py-3 max-md:border-t-0", toolbarClassName)}>
-						{toolbarStart}
-						<div className="contents max-md:hidden">{formatButtons}</div>
+					<div className={cn("relative flex shrink-0 items-center gap-0.5 border-t border-line-subtle px-4 py-3 max-md:gap-1 max-md:px-2 max-md:py-2", toolbarClassName)}>
+						<div className="flex min-w-0 items-center gap-0.5 overflow-x-auto max-md:gap-0.5">{formatButtons}</div>
 						{toolbarEnd}
+						{toolbarStart}
 					</div>
 				</div>
 				{linkOpen && toolbarVisible && (
 					<div
-						className="absolute bottom-full left-2 z-10 mb-1 flex items-center gap-2 rounded-lg border border-neutral-200 bg-white p-2 shadow-lg"
+						className="absolute bottom-full start-2 z-10 mb-1 flex items-center gap-2 rounded-panel border border-line bg-surface p-2 shadow-flyout"
 					>
 						<input
 							autoFocus
@@ -268,9 +265,9 @@ export function RichTextEditor({
 							}}
 							placeholder="https://example.com"
 							aria-label={t("editor.insertLink")}
-							className="h-8 w-64 rounded-md border border-neutral-200 px-2 text-sm outline-none focus:border-blue-400"
+							className="h-8 w-64 rounded-lg border border-line bg-field px-2 text-sm text-fg outline-none focus:border-focus"
 						/>
-						<button type="button" onClick={applyLink} className="rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700">
+						<button type="button" onClick={applyLink} className="rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary-hover">
 							{t("editor.apply")}
 						</button>
 					</div>

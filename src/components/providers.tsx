@@ -17,7 +17,7 @@ import { clearCurrentUserCache } from "@/hooks/use-current-user";
 import { AUTH_SESSION_CHANGED_EVENT } from "@/lib/auth/client";
 import type { AuthSessionChangedDetail } from "@/lib/auth/client-types";
 
-export function Providers({ children, initialBranding }: { children: React.ReactNode; initialBranding?: Branding }) {
+export function Providers({ children, initialBranding, initialSignedIn = false }: { children: React.ReactNode; initialBranding?: Branding; initialSignedIn?: boolean }) {
 	const realtime = useMessagePolling();
 
 	const [client] = useState(
@@ -55,7 +55,7 @@ export function Providers({ children, initialBranding }: { children: React.React
 		<QueryClientProvider client={client}>
 			<BrandingProvider initialBranding={initialBranding}>
 				<PwaServiceWorker />
-				<AppFrame>{children}</AppFrame>
+				<AppFrame initialSignedIn={initialSignedIn}>{children}</AppFrame>
 				<ThemeSync />
 				<ConfirmDialogHost />
 				<div role="status" aria-live="polite">

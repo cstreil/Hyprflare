@@ -83,6 +83,7 @@ export function getMessageQueryParams(
 	if (parsedFilters?.query?.trim()) params.set("q", parsedFilters.query.trim());
 	if (parsedFilters?.title?.trim()) params.set("title", parsedFilters.title.trim());
 	if (parsedFilters?.read && parsedFilters.read !== "all") params.set("read", parsedFilters.read);
+	if (parsedFilters?.filter && parsedFilters.filter !== "all") params.set("filter", parsedFilters.filter);
 	if (filters?.limit) params.set("limit", String(filters.limit));
 	if (filters?.offset) params.set("offset", String(filters.offset));
 	if (filters?.group) params.set("group", filters.group);

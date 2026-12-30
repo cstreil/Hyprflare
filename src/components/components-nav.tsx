@@ -47,18 +47,18 @@ export function NavItem({ link, iconClassName, labelClassName, wrap, onEdit, edi
   }
 
   const Icon = link.icon;
-  if (!Icon && !link.image) return null;
+  if (!Icon && !link.image && !link.dotColor) return null;
   const active = pathname === link.href || pathname.startsWith(`${link.href}/`);
   const hasAction = !!(menu || onEdit);
   const count = typeof link.count === "number" && link.count > 0 ? link.count : null;
   const classes = cn(
-    "flex h-9 min-w-0 items-center gap-3 rounded-control px-2.5 text-sm font-normal text-fg transition-colors",
+    "flex h-9 min-w-0 items-center gap-3 rounded-control px-2.5 text-sm font-normal tracking-[-0.003em] text-fg transition-colors",
     minimal && "relative mx-auto h-10 w-10 justify-center rounded-full px-0",
     active ? "bg-accent-selected font-medium" : "hover:bg-surface-muted",
     hasAction && "group-hover/nav:bg-surface-muted",
     hasAction && active && "group-hover/nav:bg-accent-selected",
     dragOver && "bg-accent-tint text-fg ring-1 ring-focus",
-    link.primary && "mb-3 h-12 w-full rounded-field bg-primary px-4 font-semibold text-white shadow-none hover:bg-primary-hover",
+    link.primary && "mb-3 h-12 w-full rounded-field bg-primary px-4 text-[15px] font-semibold tracking-[-0.006em] text-white shadow-none hover:bg-primary-hover",
     link.primary && minimal && "h-11 w-11 rounded-field px-0",
     wrap && !minimal && "h-auto min-h-9 items-start py-2",
     boldActive && active && "font-semibold",
@@ -80,16 +80,22 @@ export function NavItem({ link, iconClassName, labelClassName, wrap, onEdit, edi
       },
     }
     : {};
-  const iconNode = (size: number, extra?: string) => (link.image ? (
+  const iconNode = (size: number, extra?: string) => (link.dotColor ? (
+    <span className={cn("grid size-[18px] shrink-0 place-items-center", extra)} aria-hidden="true">
+      <span className="size-2.5 rounded-full" style={{ backgroundColor: link.dotColor }} />
+    </span>
+  ) : link.image ? (
     <AppIcon src={link.image} className={cn("size-5 shrink-0 md:size-4.5", extra)} />
   ) : Icon ? (
-    <Icon
-      style={link.primary ? undefined : { color: link.iconColor }}
-      size={size}
-      strokeWidth={1.9}
-      weight={active && !link.primary ? "fill" : undefined}
-      className={cn("shrink-0", link.primary ? "text-white" : active ? "text-fg" : "text-fg-muted", extra, iconClassName)}
-    />
+    <span className={cn("grid size-[18px] shrink-0 place-items-center", extra)}>
+      <Icon
+        style={link.primary ? undefined : { color: link.iconColor }}
+        size={size}
+        strokeWidth={1.9}
+        weight={active && !link.primary ? "fill" : undefined}
+        className={cn("shrink-0", link.primary ? "text-white" : active ? "text-fg" : "text-fg-muted", iconClassName)}
+      />
+    </span>
   ) : null);
 
   if (Icon && link.href === "/compose") {
@@ -97,7 +103,7 @@ export function NavItem({ link, iconClassName, labelClassName, wrap, onEdit, edi
       <button
         type="button"
         onClick={() => openComposer()}
-        className={cn(classes, !minimal && "px-4", minimal && "px-0")}
+        className={cn(classes, !minimal && "px-4 text-left", minimal && "px-0")}
         aria-label={minimal ? link.label : undefined}
         {...dropProps}
       >

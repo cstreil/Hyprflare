@@ -685,23 +685,63 @@ button {
 	padding-inline-end: env(safe-area-inset-left);
 }
 
-/* App rail geometry. Set `data-app-rail` on <html> while the rail is shown. */
+/* App rail geometry. `data-app-rail` sits on the AppFrame wrapper around every shell, so the
+   reserved space is already in the server HTML and neither the rail nor the 72 px jump after hydration. */
 :root {
 	--app-rail-width: 0px;
 	--app-bar-height: 0px;
 }
 @media (min-width: 1024px) {
-	:root[data-app-rail="true"] {
+	[data-app-rail="true"] {
 		--app-rail-width: 72px;
 		--app-bar-height: 0px;
 	}
 }
 @media (max-width: 1023px) {
-	:root[data-app-rail="true"] {
+	[data-app-rail="true"] {
 		--app-rail-width: 0px;
 		--app-bar-height: 56px;
 	}
 }
+
+/* With the rail active on desktop it already carries the brand mark, so shell headers/sidebars show only the wordmark;
+   the phone keeps its brand image. */
+@media (min-width: 1024px) {
+	[data-app-rail="true"] .safe-area :is(header, [data-sidebar-header]) img.object-contain {
+		display: none !important;
+	}
+}
+
+/* Native checkboxes of mail rows follow the mock-up's dark rounded box and keep a 44 px touch target wrapper. */
+.mail-checkbox {
+	width: 18px !important;
+	height: 18px !important;
+	border-radius: 5px;
+	accent-color: var(--ds-ink);
+	cursor: pointer;
+}
+@media (max-width: 767px) {
+	.mail-checkbox {
+		width: 20px !important;
+		height: 20px !important;
+	}
+}
+
+/* The mail header keeps the account trigger and license link at a 44 px touch target on phones. */
+@media (max-width: 767px) {
+	.mail-header-right [aria-haspopup="menu"] {
+		width: 44px;
+		height: 44px;
+	}
+}
+
+/* Sender avatars use the mock-up's six soft tints in both themes. */
+.avatar-tint-0 { background-color: var(--ds-tint0-bg); color: var(--ds-tint0-fg); }
+.avatar-tint-1 { background-color: var(--ds-tint1-bg); color: var(--ds-tint1-fg); }
+.avatar-tint-2 { background-color: var(--ds-tint2-bg); color: var(--ds-tint2-fg); }
+.avatar-tint-3 { background-color: var(--ds-tint3-bg); color: var(--ds-tint3-fg); }
+.avatar-tint-4 { background-color: var(--ds-tint4-bg); color: var(--ds-tint4-fg); }
+.avatar-tint-5 { background-color: var(--ds-tint5-bg); color: var(--ds-tint5-fg); }
 
 /* Settings filtered out by the settings search (see use-settings-filter.ts). */
 [data-search-hidden] {

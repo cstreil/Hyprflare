@@ -23,6 +23,20 @@
 	--ds-rail: #f4f5f7;
 	--ds-star: #e8a800;
 	--ds-scrim: rgb(14 18 25 / 0.42);
+	--ds-scrim-search: rgb(14 18 25 / 0.24);
+	--ds-shadow-search: 0 28px 72px rgb(16 24 40 / 0.26), 0 8px 22px rgb(16 24 40 / 0.12);
+	--ds-tint0-bg: #dde8f7;
+	--ds-tint0-fg: #33527a;
+	--ds-tint1-bg: #f5e3bc;
+	--ds-tint1-fg: #714d12;
+	--ds-tint2-bg: #d9eddf;
+	--ds-tint2-fg: #2c6145;
+	--ds-tint3-bg: #e8e1f7;
+	--ds-tint3-fg: #543f8a;
+	--ds-tint4-bg: #f6dce5;
+	--ds-tint4-fg: #7a3350;
+	--ds-tint5-bg: #d5ebee;
+	--ds-tint5-fg: #255c67;
 	--ds-shadow-panel: 0 1px 2px rgb(16 24 40 / 0.04), 0 2px 6px rgb(16 24 40 / 0.035);
 	--ds-shadow-field: 0 1px 2px rgb(16 24 40 / 0.04);
 	--ds-shadow-segment: 0 1px 2px rgb(16 24 40 / 0.14), 0 0 0 0.5px rgb(16 24 40 / 0.04);
@@ -50,6 +64,20 @@
 	--ds-rail: #0e1013;
 	--ds-star: #f2c14b;
 	--ds-scrim: rgb(0 0 0 / 0.55);
+	--ds-scrim-search: rgb(0 0 0 / 0.55);
+	--ds-shadow-search: 0 30px 76px rgb(0 0 0 / 0.62), 0 8px 22px rgb(0 0 0 / 0.38);
+	--ds-tint0-bg: #223247;
+	--ds-tint0-fg: #b5cce9;
+	--ds-tint1-bg: #3b2f18;
+	--ds-tint1-fg: #e9c987;
+	--ds-tint2-bg: #20372b;
+	--ds-tint2-fg: #a9d8bb;
+	--ds-tint3-bg: #2e2846;
+	--ds-tint3-fg: #c8bcec;
+	--ds-tint4-bg: #3c2431;
+	--ds-tint4-fg: #e7b3c7;
+	--ds-tint5-bg: #1e353b;
+	--ds-tint5-fg: #a5d4dd;
 	--ds-shadow-panel: 0 1px 2px rgb(0 0 0 / 0.28), 0 2px 8px rgb(0 0 0 / 0.18);
 	--ds-shadow-field: 0 1px 2px rgb(0 0 0 / 0.28);
 	--ds-shadow-segment: 0 1px 2px rgb(0 0 0 / 0.35);
@@ -132,6 +160,8 @@
 	--color-field: var(--ds-field);
 	--color-segment-active: var(--ds-segment-active);
 	--color-scrim: var(--ds-scrim);
+	--color-scrim-search: var(--ds-scrim-search);
+	--color-shadow-search: var(--ds-shadow-search);
 
 	/* Status */
 	--color-danger: var(--color-red-600);

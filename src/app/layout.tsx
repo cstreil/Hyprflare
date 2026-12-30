@@ -7,6 +7,7 @@ import { sidebarBootstrapScript } from "@/components/sidebar-state-utils";
 import { themeBootstrapScript } from "@/components/theme-utils";
 import { textSizeBootstrapScript } from "@/components/text-size-utils";
 import { getHomeBranding } from "./home-server-utils";
+import { getInitialSignedIn } from "./rail-bootstrap";
 import "./globals.css";
 
 // Colours are the --background tokens in globals.css (light #f4f5f7, dark #0e1013).
@@ -48,9 +49,12 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-	const locale = await getRequestLocale();
+	const [locale, branding, initialSignedIn] = await Promise.all([
+		getRequestLocale(),
+		getHomeBranding(),
+		getInitialSignedIn(),
+	]);
 	const messages = locale === DEFAULT_LOCALE ? undefined : await loadServerMessages(locale);
-	const branding = await getHomeBranding();
 	return (
 		<html lang={locale} dir={getDirection(locale)} data-remote-image-proxy="enabled" suppressHydrationWarning>
 			<head>
@@ -62,7 +66,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
 				<link rel="manifest" href="/manifest.webmanifest" />
 			</head>
 			<body>
-				<LanguageProvider initialLocale={locale} initialMessages={messages}><Providers initialBranding={branding}>{children}</Providers></LanguageProvider>
+				<LanguageProvider initialLocale={locale} initialMessages={messages}><Providers initialBranding={branding} initialSignedIn={initialSignedIn}>{children}</Providers></LanguageProvider>
 			</body>
 		</html>
 	);

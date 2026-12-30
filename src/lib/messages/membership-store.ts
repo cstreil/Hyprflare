@@ -3,7 +3,9 @@ import type { MessageMembershipState } from "./change-events";
 import {
 	getListMembershipContext,
 	getListMembershipKey,
+	matchesListFilter,
 	messageMatchesFolder,
+	type MessageListFilter,
 	type MessageMembershipFields,
 } from "./list-membership";
 
@@ -58,12 +60,13 @@ function notify(): void {
 	for (const listener of [...listeners]) listener();
 }
 
-function membershipFieldsOf(row: Pick<Message, "status" | "folderId" | "snoozedUntil" | "starred">): MessageMembershipFields {
+function membershipFieldsOf(row: Pick<Message, "status" | "folderId" | "snoozedUntil" | "starred" | "read">): MessageMembershipFields {
 	return {
 		status: row.status,
 		folderId: row.folderId ?? null,
 		snoozedUntil: row.snoozedUntil ?? null,
 		starred: row.starred,
+		read: row.read,
 	};
 }
 
@@ -305,22 +308,30 @@ export function getRestoredRowsForList(key: string, now = Date.now(), offset?: n
 	return result.sort((left, right) => left.index - right.index);
 }
 
+function rowFilterFields(row: Message): Pick<MessageMembershipFields, "read" | "starred"> {
+	// A grouped row is unread while any member is unread.
+	const unread = row.threadMessageIds?.length ? (row.threadUnread ?? 0) > 0 || !row.read : !row.read;
+	return { read: !unread, starred: row.starred };
+}
+
 function filterPendingRow(
 	row: Message,
-	context: { folder: Parameters<typeof messageMatchesFolder>[1]; folderId?: string | null } | null,
+	context: { folder: Parameters<typeof messageMatchesFolder>[1]; folderId?: string | null; filter?: MessageListFilter } | null,
 	now: number,
 ): Message | null {
 	if (!context) return row;
+	const fields = rowFilterFields(row);
 	const members = row.threadMessageIds;
 	if (!members?.length) {
 		const patch = getVisibleMembership(row.id);
-		if (Object.keys(patch).length === 0) return row;
-		return messageMatchesFolder({ ...membershipFieldsOf(row), ...patch }, context.folder, context.folderId, now) ? row : null;
+		return messageMatchesFolder({ ...membershipFieldsOf(row), ...fields, ...patch }, context.folder, context.folderId, now, context.filter) ? row : null;
 	}
+	// A filter applies to the row as a whole; membership changes can drop single members.
+	if (!matchesListFilter({ ...fields, ...getVisibleMembership(row.id) }, context.filter)) return null;
 	const remaining = members.filter((id) => {
 		const patch = getVisibleMembership(id);
 		if (Object.keys(patch).length === 0) return true;
-		return messageMatchesFolder({ ...membershipFieldsOf(row), ...patch }, context.folder, context.folderId, now);
+		return messageMatchesFolder({ ...membershipFieldsOf(row), ...fields, ...patch }, context.folder, context.folderId, now);
 	});
 	if (remaining.length === members.length) return row;
 	if (remaining.length === 0) return null;
@@ -379,7 +390,8 @@ export function applyMembershipToList<T extends {
 		else hiddenRows += 1;
 	}
 	const messages = [...kept];
-	const restored = getRestoredRowsForList(getListMembershipKey(key), now, response.offset ?? 0);
+	const restored = getRestoredRowsForList(getListMembershipKey(key), now, response.offset ?? 0)
+		.filter((entry) => matchesListFilter(rowFilterFields(entry.row), context?.filter));
 	const merged = mergeRestoredRows(messages, restored);
 	if (hiddenRows === 0 && merged.added === 0 && merged.membersAdded === 0 && !changedMembers) return response;
 	return {

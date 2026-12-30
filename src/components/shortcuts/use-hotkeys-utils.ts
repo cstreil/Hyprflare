@@ -19,7 +19,8 @@ export function findSequenceMatch(
   for (let start = 0; start < buffer.length; start++) {
     if (buffer.length > 1 && start === buffer.length - 1) break;
     const sequence = buffer.slice(start).join(" ");
-    const match = shortcuts.find((shortcut) => shortcut.key.toLowerCase() === sequence);
+    // Sequences are bare-key combinations; shortcuts that need Cmd/Ctrl/Alt go through the modifier check.
+    const match = shortcuts.find((shortcut) => !shortcut.modifiers?.length && shortcut.key.toLowerCase() === sequence);
     if (match) return match;
   }
   return undefined;

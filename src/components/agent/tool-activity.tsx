@@ -13,7 +13,7 @@ function emailReferences(value: Record<string, unknown>): AgentEmailReference[] 
 	return [];
 }
 
-const ROW = "flex w-fit max-w-full cursor-pointer list-none items-center gap-2 text-sm text-fg-muted [&::-webkit-details-marker]:hidden";
+const ROW = "flex w-fit max-w-full cursor-pointer list-none items-center gap-2 text-[12.5px] text-fg-muted [&::-webkit-details-marker]:hidden";
 
 /** The first match wins, so the more exact names come first. */
 const TOOL_ICONS: [RegExp, typeof Wrench][] = [
@@ -88,9 +88,9 @@ export function AgentToolActivity({ item }: { item: AgentMessage }) {
 			<span className="truncate min-w-0">{display.label}</span>
 			<ChevronDown size={14} className="hidden shrink-0 group-open/tool:block" aria-hidden="true" />
 		</summary>
-		<div className="mt-2 space-y-2 pl-6 text-xs text-fg-muted">
+		<div className="mt-2 space-y-2 ps-6 text-xs text-fg-muted">
 			<p>{display.description}</p>
-			{emails.length > 0 && <ul className="space-y-1.5">{emails.map((email) => <li key={email.id} className="break-words"><AgentEmailLink email={email} className="font-medium text-blue-700 hover:underline" />{email.from && <span className="text-neutral-500"> · {email.from}</span>}{email.snippet && <p className="line-clamp-2 text-neutral-500">{email.snippet}</p>}</li>)}</ul>}
+			{emails.length > 0 && <ul className="space-y-1.5">{emails.map((email) => <li key={email.id} className="break-words"><AgentEmailLink email={email} className="font-medium text-accent hover:underline" />{email.from && <span className="text-fg-muted"> · {email.from}</span>}{email.snippet && <p className="line-clamp-2 text-fg-muted">{email.snippet}</p>}</li>)}</ul>}
 			{result && Object.entries(result).filter(([key, value]) => !["emails", "text", "attachments", "result", "id", "subject", "from", "snippet", "url", "reviewUrl", "action", "status", "serverId", "serverUrl", "saved", "note", "body", "threadTruncated", "contentTrust"].includes(key) && value !== null && typeof value !== "object").map(([key, value]) => <p key={key} className="break-words"><span className="text-neutral-500">{key.replace(/([A-Z])/g, " $1")}: </span>{String(value)}</p>)}
 			{Array.isArray(result?.templates) && result.templates.length > 0 && <p className="break-words">{result.templates.join(", ")}</p>}
 			{typeof result?.body === "string" && <p className="max-h-36 overflow-y-auto whitespace-pre-wrap break-words">{result.body}</p>}
@@ -104,8 +104,8 @@ export function AgentToolActivity({ item }: { item: AgentMessage }) {
 export function AgentDraftActions({ action, onOpenDraft, onApproveDraft, approvingId }: { action: AgentDraftAction } & Pick<AgentTurnProps, "onOpenDraft" | "onApproveDraft" | "approvingId">) {
 	const { t } = useLanguage();
 	return <div className="flex flex-wrap items-center justify-end gap-3 text-xs">
-		<button type="button" onClick={() => onOpenDraft(action.draftId)} className="text-blue-700 hover:underline">{t("agent.activity.editDraft")}</button>
-		<button type="button" className="rounded-lg bg-blue-600 px-3 py-2 font-medium text-white disabled:opacity-50" disabled={approvingId === action.draftId} onClick={() => onApproveDraft(action.draftId, action.revision)}>{action.scheduledAt ? t("agent.activity.schedule") : t("agent.activity.approveSend")}</button>
+		<button type="button" onClick={() => onOpenDraft(action.draftId)} className="rounded-md px-2 py-1 font-medium text-accent transition-colors hover:bg-accent-selected">{t("agent.activity.editDraft")}</button>
+		<button type="button" className="rounded-lg bg-primary px-3 py-2 font-medium text-white transition-colors hover:bg-primary-hover disabled:opacity-50" disabled={approvingId === action.draftId} onClick={() => onApproveDraft(action.draftId, action.revision)}>{action.scheduledAt ? t("agent.activity.schedule") : t("agent.activity.approveSend")}</button>
 	</div>;
 }
 
@@ -117,12 +117,12 @@ export function AgentPendingActions({ item, onApproveAction, approvingId }: Pick
 	if (isAgentChangeAction(proposal.action)) return <div className="space-y-2 text-xs">
 		<p className="font-medium">{t(`agent.action.${proposal.action}`)}</p>
 		{proposal.emails && <ul className="space-y-1">{proposal.emails.map((email) => <li key={email.id}><AgentEmailLink email={email} className="font-medium underline" /></li>)}</ul>}
-		<pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words rounded bg-muted p-3">{JSON.stringify(proposal.changes, null, 2)}</pre>
+		<pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-field p-3 text-fg-secondary">{JSON.stringify(proposal.changes, null, 2)}</pre>
 		<div className="flex justify-end"><Button type="button" size="sm" disabled={!item.recordId || approvingId === item.id} onClick={() => onApproveAction(item)}>{approvingId === item.id ? t("agent.activity.approving") : t("agent.action.approve")}</Button></div>
 	</div>;
 	if (proposal.action === "mcp_call_tool") return <div className="space-y-2 text-xs">
 		<p className="break-words font-medium">{t("agent.mcp.approvalTitle", { server: proposal.server ?? "", tool: proposal.tool ?? "" })}</p>
-		<pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words rounded bg-muted p-3">{JSON.stringify(proposal.changes, null, 2)}</pre>
+		<pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-field p-3 text-fg-secondary">{JSON.stringify(proposal.changes, null, 2)}</pre>
 		<div className="flex flex-wrap items-center justify-end gap-3">
 			<Button type="button" variant="ghost" size="sm" disabled={!item.recordId || approvingId === item.id} onClick={() => onApproveAction(item, "deny")}>{t("agent.mcp.deny")}</Button>
 			{proposal.saved && <Button type="button" variant="outline" size="sm" disabled={!item.recordId || approvingId === item.id} onClick={() => onApproveAction(item, "always")}>{t("agent.mcp.alwaysAllow")}</Button>}
@@ -130,10 +130,10 @@ export function AgentPendingActions({ item, onApproveAction, approvingId }: Pick
 		</div>
 	</div>;
 	return <div className="space-y-2 text-xs">
-		{proposal.emails && <ul className="space-y-1">{proposal.emails.map((email) => <li key={email.id}><AgentEmailLink email={email} className="text-blue-700 hover:underline" /></li>)}</ul>}
-		{proposal.changes && <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words rounded bg-muted p-3">{JSON.stringify(proposal.changes, null, 2)}</pre>}
+		{proposal.emails && <ul className="space-y-1">{proposal.emails.map((email) => <li key={email.id}><AgentEmailLink email={email} className="text-accent hover:underline" /></li>)}</ul>}
+		{proposal.changes && <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-field p-3 text-fg-secondary">{JSON.stringify(proposal.changes, null, 2)}</pre>}
 		<div className="flex flex-wrap items-center justify-end gap-3">
-			<button type="button" className="rounded-lg bg-blue-600 px-3 py-2 font-medium text-white disabled:opacity-50" disabled={!item.recordId || approvingId === item.id} onClick={() => onApproveAction(item)}>{approvingId === item.id ? t("agent.activity.approving") : proposal.action === "edit_draft" ? t("agent.calendarReview.confirmUpdate") : proposal.action === "discard_draft" ? t("agent.activity.approveDiscard") : proposal.action === "mark_email_read" ? t("agent.activity.approveStatus") : t("agent.activity.approveMove", { destination: proposal.destination })}</button>
+			<button type="button" className="rounded-lg bg-primary px-3 py-2 font-medium text-white transition-colors hover:bg-primary-hover disabled:opacity-50" disabled={!item.recordId || approvingId === item.id} onClick={() => onApproveAction(item)}>{approvingId === item.id ? t("agent.activity.approving") : proposal.action === "edit_draft" ? t("agent.calendarReview.confirmUpdate") : proposal.action === "discard_draft" ? t("agent.activity.approveDiscard") : proposal.action === "mark_email_read" ? t("agent.activity.approveStatus") : t("agent.activity.approveMove", { destination: proposal.destination })}</button>
 		</div>
 	</div>;
 }

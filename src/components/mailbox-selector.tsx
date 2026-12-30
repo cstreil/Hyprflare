@@ -5,7 +5,7 @@ import { alertDialog, confirmDestructive } from "@/components/ui/confirm-dialog"
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { ArrowLeft, Check, ChevronDown, HelpCircle, Keyboard, LogOut, Palette, Settings, ShieldCheck, UserPlus, UserRound, UsersRound } from "@/components/icons";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useDismissible } from "@/components/use-dismissible";
 import { AppsMenu } from "@/components/apps-menu";
 import { useLanguage } from "@/components/language-provider";
@@ -26,6 +26,7 @@ import type { ProfileAvatarChangedDetail, ProfileNameChangedDetail } from "@/lib
 import { MAILBOX_AVATAR_CHANGED_EVENT } from "@/lib/mailboxes/avatar-client";
 import type { MailboxAvatarChangedDetail } from "@/lib/mailboxes/avatar-client-types";
 import { useOptionalShortcuts } from "@/components/shortcuts";
+import { useVisibleApps } from "@/plugins/use-visible-apps";
 import { readThemePreference, saveThemePreference, THEME_CHANGED_EVENT, type ThemePreference } from "@/components/theme-utils";
 import { getSettingsHref } from "@/components/settings/settings-modal-utils";
 import { cn } from "@/lib/utils";
@@ -185,7 +186,10 @@ export function MailboxSelector({ initialUser, hideApps }: MailboxSelectorProps 
 	}, [open]);
 	const otherAccounts = browserAccounts.filter((account) => !account.active && account.userId !== user?.id);
 	const ref = useRef<HTMLDivElement>(null);
-	const { counts } = useMessageCounts(null, open);
+	const visibleApps = useVisibleApps(user?.id);
+	const hasEmailApp = visibleApps !== null && visibleApps.some((app) => app.id === "app-email");
+	const { counts } = useMessageCounts(null, open && hasEmailApp);
+	const shortcutsEntryVisible = !shortcuts || (!shortcuts.shortcutsPreferenceLoading && shortcuts.shortcutsEnabled);
 
 	useDismissible(open, () => setOpen(false), ref);
 
@@ -284,16 +288,44 @@ export function MailboxSelector({ initialUser, hideApps }: MailboxSelectorProps 
 
 	function openSettings() {
 		closeMenu();
+		// The landing page has no settings modal; open it inside the app shell that does.
+		if (pathname === "/") {
+			router.push(getSettingsHref("/inbox", "", "appearance"), { scroll: false });
+			return;
+		}
 		router.push(getSettingsHref(pathname, window.location.search, "appearance"), { scroll: false });
 	}
 
 	function openShortcuts() {
 		if (shortcuts) {
+			if (shortcuts.shortcutsPreferenceLoading || !shortcuts.shortcutsEnabled) return;
 			closeMenu();
 			shortcuts.openHelpModal();
 			return;
 		}
 		setShortcutsOpen(true);
+	}
+
+	// The popover holds links, buttons and the theme radiogroup, so it is a dialog rather than a menu;
+	// arrow keys still move between its controls like a menu.
+	function onMenuKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+		if (!open || event.defaultPrevented) return;
+		const { key } = event;
+		if (key !== "ArrowDown" && key !== "ArrowUp" && key !== "Home" && key !== "End") return;
+		const menu = ref.current?.querySelector<HTMLElement>("#account-menu");
+		if (!menu) return;
+		const items = Array.from(menu.querySelectorAll<HTMLElement>('a[href], button:not([disabled])'))
+			.filter((element) => element.tabIndex >= 0 && element.getClientRects().length > 0);
+		if (items.length === 0) return;
+		const current = document.activeElement instanceof HTMLElement ? items.indexOf(document.activeElement) : -1;
+		let next: number;
+		if (key === "Home") next = 0;
+		else if (key === "End") next = items.length - 1;
+		else if (key === "ArrowDown") next = current < 0 ? 0 : (current + 1) % items.length;
+		else next = current < 0 ? items.length - 1 : (current - 1 + items.length) % items.length;
+		event.preventDefault();
+		event.stopPropagation();
+		items[next]?.focus();
 	}
 
 	async function signOutAccount(account: BrowserAccount) {
@@ -341,14 +373,14 @@ export function MailboxSelector({ initialUser, hideApps }: MailboxSelectorProps 
 		<div className="flex items-center gap-1">
 		<AppSlot app="email-client" name="inbox-sync" mailboxId={selectedMailbox?.id ?? null} />
 		{!hideApps && <AppsMenu user={user} />}
-		<div ref={ref} className="relative">
+		<div ref={ref} className="relative" onKeyDownCapture={onMenuKeyDown}>
 			{hydrated ? (
 				<button
 					type="button"
 					onClick={() => { if (open) closeMenu(); else { setShortcutsOpen(false); setOpen(true); } }}
 					className="flex h-10 w-10 items-center justify-center rounded-full transition-colors hover:bg-surface-muted"
 					aria-label={t("account.openMenu")}
-					aria-haspopup="menu"
+					aria-haspopup="dialog"
 					aria-expanded={open}
 					aria-controls="account-menu"
 				>
@@ -367,7 +399,7 @@ export function MailboxSelector({ initialUser, hideApps }: MailboxSelectorProps 
 			{open && (
 				<div
 					id="account-menu"
-					role="menu"
+					role="dialog"
 					aria-label={t("account.openMenu")}
 					className="absolute end-0 top-12 z-[170] flex max-h-[82vh] w-[min(300px,calc(100vw-16px))] flex-col gap-0.5 overflow-y-auto rounded-panel bg-surface p-2 shadow-flyout"
 				>
@@ -401,7 +433,6 @@ export function MailboxSelector({ initialUser, hideApps }: MailboxSelectorProps 
 						<>
 							<Link
 								href="/inbox"
-								role="menuitem"
 								onClick={closeMenu}
 								className="flex min-w-0 items-center gap-2.5 px-2.5 pb-2.5 pt-2"
 							>
@@ -432,7 +463,7 @@ export function MailboxSelector({ initialUser, hideApps }: MailboxSelectorProps 
 								<Check className="h-4 w-4 shrink-0 text-accent-strong" aria-hidden="true" />
 							</Link>
 
-							<button type="button" role="menuitem" onClick={openSettings} className={accountItemClass}>
+							<button type="button" onClick={openSettings} className={accountItemClass}>
 								<Settings size={18} className="shrink-0 text-fg-secondary" aria-hidden="true" />
 								<span>{t("account.settings")}</span>
 							</button>
@@ -456,12 +487,14 @@ export function MailboxSelector({ initialUser, hideApps }: MailboxSelectorProps 
 								/>
 							</div>
 
-							<button type="button" role="menuitem" onClick={openShortcuts} className={accountItemClass}>
-								<Keyboard size={18} className="shrink-0 text-fg-secondary" aria-hidden="true" />
-								<span>{t("navigation.shortcuts")}</span>
-							</button>
+							{shortcutsEntryVisible && (
+								<button type="button" onClick={openShortcuts} className={accountItemClass}>
+									<Keyboard size={18} className="shrink-0 text-fg-secondary" aria-hidden="true" />
+									<span>{t("navigation.shortcuts")}</span>
+								</button>
+							)}
 
-							<a href={supportUrl} target="_blank" rel="noopener noreferrer" role="menuitem" onClick={closeMenu} className={accountItemClass}>
+							<a href={supportUrl} target="_blank" rel="noopener noreferrer" onClick={closeMenu} className={accountItemClass}>
 								<HelpCircle size={18} className="shrink-0 text-fg-secondary" aria-hidden="true" />
 								<span>{t("account.support")}</span>
 							</a>
@@ -505,7 +538,6 @@ export function MailboxSelector({ initialUser, hideApps }: MailboxSelectorProps 
 										<div key={account.userId} className="group flex items-center rounded-control transition-colors hover:bg-surface-muted focus-within:bg-surface-muted">
 											<button
 												type="button"
-												role="menuitem"
 												onClick={() => void switchAccount(account.userId)}
 												className="flex min-h-10 min-w-0 flex-1 items-center gap-3 px-2.5 text-left max-md:min-h-11"
 											>
@@ -535,7 +567,7 @@ export function MailboxSelector({ initialUser, hideApps }: MailboxSelectorProps 
 								</div>
 							)}
 
-							<Link href="/login?add=1" role="menuitem" onClick={closeMenu} className={accountItemClass}>
+							<Link href="/login?add=1" onClick={closeMenu} className={accountItemClass}>
 								<UserPlus size={18} className="shrink-0 text-fg-secondary" aria-hidden="true" />
 								<span>{t("account.addAnother")}</span>
 							</Link>
@@ -543,7 +575,6 @@ export function MailboxSelector({ initialUser, hideApps }: MailboxSelectorProps 
 							{user?.role === "admin" && (
 								<Link
 									href="/admin"
-									role="menuitem"
 									onClick={closeMenu}
 									aria-current={adminActive ? "page" : undefined}
 									className={cn(accountItemClass, adminActive && "bg-accent-selected font-semibold")}
@@ -556,7 +587,7 @@ export function MailboxSelector({ initialUser, hideApps }: MailboxSelectorProps 
 
 							<div className="my-1 h-px bg-line-subtle" />
 
-							<button type="button" role="menuitem" onClick={() => void logout()} className={accountItemClass}>
+							<button type="button" onClick={() => void logout()} className={accountItemClass}>
 								<LogOut size={18} className="shrink-0 text-fg-secondary" aria-hidden="true" />
 								<span>{t("account.signOut")}</span>
 							</button>

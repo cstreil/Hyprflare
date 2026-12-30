@@ -20,7 +20,10 @@ export function SidebarAside({ children, className }: { children: ReactNode; cla
 		function onKeyDown(event: KeyboardEvent) {
 			if (event.key !== "Escape") return;
 			toggle();
-			document.querySelector<HTMLElement>("[data-mobile-menu]")?.focus();
+			const buttons = Array.from(document.querySelectorAll<HTMLElement>("[data-mobile-menu]"));
+			// The header also has a desktop-only menu button before the visible phone one.
+			const visible = buttons.find((button) => button.getClientRects().length > 0 && !button.closest("[inert]"));
+			(visible ?? buttons[0])?.focus();
 		}
 		document.addEventListener("keydown", onKeyDown);
 		return () => document.removeEventListener("keydown", onKeyDown);
@@ -50,7 +53,7 @@ export function SidebarAside({ children, className }: { children: ReactNode; cla
 	);
 }
 
-export function MobileMenuButton({ className }: { className?: string }) {
+export function MobileMenuButton({ className, showBrand = true }: { className?: string; showBrand?: boolean }) {
 	const { t } = useLanguage();
 	const branding = useBranding();
 	const { mobile, mobileOpen, minimal, toggle } = useSidebar();
@@ -69,9 +72,11 @@ export function MobileMenuButton({ className }: { className?: string }) {
 			>
 				<Menu size={20} />
 			</button>
-			<Link href="/inbox" aria-label={t("navigation.inbox")} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-control hover:bg-surface-muted md:hidden">
-				<img src={branding.iconUrl} height={28} width={28} alt="" className="-ms-2 size-7 object-contain" />
-			</Link>
+			{showBrand && (
+				<Link href="/inbox" aria-label={t("navigation.inbox")} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-control hover:bg-surface-muted md:hidden">
+					<img src={branding.iconUrl} height={28} width={28} alt="" className="-ms-2 size-7 object-contain" />
+				</Link>
+			)}
 		</>
 	);
 }

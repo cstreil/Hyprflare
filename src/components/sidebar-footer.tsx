@@ -38,7 +38,7 @@ export function SidebarFooter() {
 export function PoweredBy({ className = "px-1" }: { className?: string }) {
 	const { t } = useLanguage();
 	return (
-      <p className={`${className} text-[11px] text-fg-muted`}>
+      <p className={`${className} truncate whitespace-nowrap text-[11px] text-fg-muted`}>
         {t("navigation.poweredBy")}{" "}
         <a
           href={`https://cowork.inc/?ref=${typeof window !== "undefined" ? location.hostname : ""}&v=${packageJson.version}`}

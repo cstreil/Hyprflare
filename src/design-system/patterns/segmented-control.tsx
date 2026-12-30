@@ -42,7 +42,7 @@ export function SegmentedControl<Value extends string = string>({ label, value, 
 			role="radiogroup"
 			aria-label={label}
 			onKeyDown={onKeyDown}
-			className={cn("inline-flex h-8 items-center gap-0.5 rounded-[10px] bg-canvas p-0.5", fill && "flex w-full", className)}
+			className={cn("inline-flex items-center gap-0.5 rounded-[10px] bg-canvas", size === "lg" ? "h-11 p-0" : "h-8 p-0.5", fill && "flex w-full", className)}
 		>
 			{options.map((option, index) => {
 				const checked = option.value === value;
@@ -59,8 +59,8 @@ export function SegmentedControl<Value extends string = string>({ label, value, 
 						tabIndex={index === focusableIndex ? 0 : -1}
 						onClick={() => onChange(option.value)}
 						className={cn(
-							"inline-flex h-7 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg font-medium text-fg-secondary outline-none transition-colors hover:text-fg focus-visible:ring-2 focus-visible:ring-focus disabled:pointer-events-none disabled:opacity-40",
-							size === "sm" ? "px-2 text-xs" : "px-2.5 text-[13px]",
+							"inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap font-medium text-fg-secondary outline-none transition-colors hover:text-fg focus-visible:ring-2 focus-visible:ring-focus disabled:pointer-events-none disabled:opacity-40",
+							size === "lg" ? "h-11 rounded-[10px] px-2.5 text-[13px]" : size === "sm" ? "h-7 rounded-lg px-2 text-xs" : "h-7 rounded-lg px-2.5 text-[13px]",
 							fill && "min-w-0 flex-1",
 							iconOnly && "w-[30px] px-0",
 							checked && "bg-segment-active font-medium text-fg shadow-segment",

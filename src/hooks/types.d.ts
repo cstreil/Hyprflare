@@ -46,6 +46,8 @@ export type Message = {
 	/** Notes on the conversation, with the text of the latest ones; absent when it has none. */
 	/** Carries a calendar invitation; set by the message list only. */
 	hasInvite?: boolean;
+	/** Carries a regular (non-inline) attachment; set by the message list only. */
+	hasAttachment?: boolean;
 	noteCount?: number;
 	notePreview?: string;
 	/** Labels on this conversation. Absent when it has none. */
@@ -94,9 +96,14 @@ export type ThreadResponse = {
 
 export type MessageReadFilter = "all" | "read" | "unread";
 
+/** The Alle / Ungelesen / Markiert filter above the list, independent of the folder. */
+export type MessageListFilter = "all" | "unread" | "starred";
+
 export type MessageFilterOptions = {
 	query?: string;
 	read?: MessageReadFilter;
+	/** Server-side list filter that combines with folder, label and search. */
+	filter?: MessageListFilter;
 	title?: string;
 	limit?: number;
 	offset?: number;

@@ -1,9 +1,11 @@
 "use client";
 
 import { useLanguage } from "@/components/language-provider";
+import { EyeOff } from "@/components/icons";
 import { useEffect, useRef, useState } from "react";
 import { prepareReaderEmailHtml } from "@/lib/remote-images/reader";
 import { collapseQuotedEmailHtml } from "@/lib/email/reader/quote-collapse-utils";
+import { cn } from "@/lib/utils";
 
 const BASE_STYLE = `
 :host { display:block; min-width:0; isolation:isolate; contain:paint; }
@@ -17,11 +19,13 @@ const BASE_STYLE = `
 :host(.mf-dense) p { margin-top:0; }
 `;
 
-export function EmailHtmlRenderer({ html, className, dense = false, preserveLeadingQuote = false, autoAllowRemote = false, onAllowRemote }: {
+export function EmailHtmlRenderer({ html, className, dense = false, preserveLeadingQuote = false, fitColumn = false, autoAllowRemote = false, onAllowRemote }: {
 	html: string; className?: string;
 	/** Tighter block spacing for short internal text such as notes. */
 	dense?: boolean;
 	preserveLeadingQuote?: boolean;
+	/** Start at the reading column and grow to the full width when the mail needs more room. */
+	fitColumn?: boolean;
 	/** Load remote content without a click; the reader can still block it. */
 	autoAllowRemote?: boolean;
 	/** Called when the reader chooses to load remote content. */
@@ -32,6 +36,9 @@ export function EmailHtmlRenderer({ html, className, dense = false, preserveLead
 	const host = useRef<HTMLDivElement>(null);
 	const [choice, setChoice] = useState<{ source: string; allow: boolean } | null>(null);
 	const [hasRemote, setHasRemote] = useState(false);
+	// Widened once for this source when its content is wider than the reading column.
+	const [wideSource, setWideSource] = useState<string | null>(null);
+	const wide = fitColumn && wideSource === html;
 	const allowRemote = choice?.source === html ? choice.allow : autoAllowRemote;
 	// Mail is authored for white paper. Under the dark theme it is inverted
 	// (images inverted back) instead of glaring as a white slab.
@@ -75,18 +82,56 @@ export function EmailHtmlRenderer({ html, className, dense = false, preserveLead
 			} catch { /* Ignore malformed fragments. */ }
 		};
 		root.addEventListener("click", navigate);
-		return () => root.removeEventListener("click", navigate);
-	}, [html, allowRemote, preserveLeadingQuote, quoteToggleLabel]);
-	return <div className={`min-w-0 max-w-full ${className ?? ""}`}>
-		{hasRemote && !allowRemote && <div className="mb-2 flex justify-end">
-			<button type="button" aria-pressed={allowRemote} className="rounded px-2 py-1 text-xs text-blue-600 hover:bg-blue-50"
-				onClick={() => {
-					if (!allowRemote) onAllowRemote?.();
-					setChoice({ source: html, allow: !allowRemote });
-				}}>
-				{t("message.allowRemote")}
-			</button>
-		</div>}
-		<div className={`max-w-full overflow-x-auto${dense ? " mf-dense" : ""}`} ref={host} />
-	</div>;
+		// In the reader the column is 640 px wide; an email that needs more may use the panel width.
+		let observer: ResizeObserver | undefined;
+		const checkFit = () => {
+			const element = host.current;
+			if (!fitColumn || !element) return;
+			if (element.scrollWidth > element.clientWidth + 1) setWideSource(html);
+		};
+		if (fitColumn) {
+			checkFit();
+			const rootTag = root.querySelector(prepared.rootTag);
+			if (rootTag && typeof ResizeObserver !== "undefined") {
+				observer = new ResizeObserver(checkFit);
+				observer.observe(rootTag);
+			}
+			root.addEventListener("load", checkFit, true);
+		}
+		return () => {
+			root.removeEventListener("click", navigate);
+			root.removeEventListener("load", checkFit, true);
+			observer?.disconnect();
+		};
+	}, [html, allowRemote, preserveLeadingQuote, quoteToggleLabel, fitColumn]);
+	return (
+		<div
+			className={cn(
+				"min-w-0",
+				fitColumn ? (wide ? "w-full max-w-none" : "mx-auto w-full max-w-[640px]") : "max-w-full",
+				className,
+			)}
+		>
+			{hasRemote && !allowRemote && (
+				<div className="mb-2.5 flex items-center justify-between gap-3 rounded-[10px] bg-field px-3 py-2 text-xs leading-4 text-fg-secondary">
+					<span className="flex min-w-0 items-center gap-2">
+						<EyeOff className="size-3.5 shrink-0 text-fg-muted" aria-hidden="true" />
+						<span className="min-w-0">{t("message.blockRemote")}</span>
+					</span>
+					<button
+						type="button"
+						aria-pressed={allowRemote}
+						className="shrink-0 rounded-lg px-2 py-1 text-xs font-medium text-accent transition-colors hover:bg-accent-selected"
+						onClick={() => {
+							if (!allowRemote) onAllowRemote?.();
+							setChoice({ source: html, allow: !allowRemote });
+						}}
+					>
+						{t("message.allowRemote")}
+					</button>
+				</div>
+			)}
+			<div className={`max-w-full overflow-x-auto${dense ? " mf-dense" : ""}`} ref={host} />
+		</div>
+	);
 }

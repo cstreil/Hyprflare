@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Loader2, MailPlus } from "@/components/icons";
+import { Edit04, Loader2 } from "@/components/icons";
 import { usePathname, useRouter } from "next/navigation";
 import { ComposeForm } from "@/components/compose/compose-form";
 import { useCompose } from "@/components/compose/compose-context";
@@ -81,8 +81,9 @@ function ComposeNoticeToast({ notice }: { notice: ComposeNotice }) {
 			role={notice.tone === "error" ? "alert" : "status"}
 			aria-atomic="false"
 			className={cn(
-				"fixed z-[60] flex min-h-12 max-w-[calc(100vw-3rem)] items-center gap-4 rounded-panel bg-surface px-4 py-2 text-sm font-medium text-fg shadow-toast",
-				"inset-x-6 top-[max(0.75rem,calc(env(safe-area-inset-top,0px)))] max-md:z-[500] md:top-auto md:bottom-6 md:[inset-inline-end:auto] md:[inset-inline-start:calc(var(--app-rail-width,0px)+1.5rem)]",
+				"fixed z-[120] flex min-h-12 w-[calc(100vw-24px)] max-w-[26rem] items-center gap-4 rounded-xl bg-surface py-2 pe-2.5 ps-[18px] text-[13.5px] font-medium tracking-[-0.003em] text-fg shadow-toast",
+				"inset-x-0 bottom-[calc(var(--app-bar-height,0px)+env(safe-area-inset-bottom,0px)+16px)] mx-auto max-md:z-[500]",
+				"md:bottom-6 md:mx-0 md:w-[min(26rem,calc(100vw-3rem))] md:[inset-inline-end:auto] md:[inset-inline-start:calc(var(--app-rail-width,0px)+1.5rem)]",
 				notice.tone === "error" && "text-danger-strong",
 			)}
 		>
@@ -136,7 +137,7 @@ export function FloatingComposer({ showButton = false }: { showButton?: boolean 
 					title={t("navigation.compose")}
 					className="fixed end-4 bottom-[calc(var(--app-bar-height,0px)+env(safe-area-inset-bottom,0px)+1rem)] z-50 grid size-14 place-items-center rounded-[18px] bg-primary text-white shadow-[0_10px_24px_rgb(34_87_240/0.32),0_2px_6px_rgb(16_24_40/0.18)] transition-[transform,background-color] hover:bg-primary-hover active:scale-[0.97] md:hidden"
 				>
-					<MailPlus size={24} />
+					<Edit04 size={24} />
 				</button>
 			)}
 			{notice && <ComposeNoticeToast key={notice.id} notice={notice} />}

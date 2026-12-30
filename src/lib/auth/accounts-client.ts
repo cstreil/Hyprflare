@@ -1,6 +1,7 @@
 "use client";
 
 import { authFetch, setClientSessionToken } from "@/lib/auth/client";
+import { clearRecentSearchStorage } from "./logout";
 
 export type BrowserAccount = {
 	userId: string;
@@ -42,6 +43,9 @@ export async function signOutBrowserAccount(userId: string): Promise<string | nu
 		headers: { "Content-Type": "application/json" },
 		body: JSON.stringify({ userId }),
 	});
-	if (res.ok) return null;
+	if (res.ok) {
+		clearRecentSearchStorage(userId);
+		return null;
+	}
 	return ((await res.json().catch(() => ({}))) as { error?: string }).error ?? "Could not remove account";
 }

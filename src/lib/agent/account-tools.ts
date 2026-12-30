@@ -8,7 +8,6 @@ import { users } from "@/db/schema";
 import { createAccountsFromRows, managedDomainsByHostname } from "@/lib/accounts/bulk-create";
 import { canManageUserAccount, canManageUsers } from "@/lib/auth/admin";
 import type { SessionUser } from "@/lib/auth/types";
-import { getLicenseEntitlements } from "@/lib/licenses/service";
 import type { AgentToolContext } from "./types";
 
 export const ACCOUNT_TOOL_NAMES = ["disable_accounts", "create_accounts"] as const;
@@ -34,10 +33,6 @@ type AccountContext = { env: CloudflareEnv; user: SessionUser; requestUrl?: stri
 
 export function isAccountTool(name: string): name is AccountToolName {
 	return (ACCOUNT_TOOL_NAMES as readonly string[]).includes(name);
-}
-
-async function mayManageAccounts(env: CloudflareEnv, user: SessionUser) {
-	return canManageUsers(user) && (await getLicenseEntitlements(env)).canManageAccounts;
 }
 
 /** Sorts the addresses into accounts that can be disabled and those that cannot, with the reason. */
@@ -83,7 +78,7 @@ async function planCreate(context: AccountContext, accounts: Input<"create_accou
 
 /** Describes a proposal for the user without changing anything. */
 async function preview(context: AccountContext, name: AccountToolName, input: unknown) {
-	if (!(await mayManageAccounts(context.env, context.user))) throw new Error("You do not have permission to manage accounts");
+	if (!canManageUsers(context.user)) throw new Error("You do not have permission to manage accounts");
 	if (name === "disable_accounts") {
 		const { targets, skipped } = await planDisable(context, (input as Input<"disable_accounts">).emails);
 		return { disable: targets.map((target) => target.email), ...(skipped.length ? { skipped } : {}) };
@@ -113,7 +108,7 @@ export async function applyAccountChange(context: AccountContext, name: AccountT
 
 /** Chat only, for admins who may manage accounts. Changes are proposals: nothing happens until the user approves them. */
 export async function accountTools(context: AgentToolContext): Promise<ToolSet> {
-	if (!(await mayManageAccounts(context.env, context.user))) return {};
+	if (!canManageUsers(context.user)) return {};
 	const propose = <Name extends AccountToolName>(name: Name, description: string) => ({
 		description: `${description} The change is only proposed and applies after the user approves it.`,
 		inputSchema: accountToolSchemas[name],

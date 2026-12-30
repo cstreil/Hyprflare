@@ -58,7 +58,7 @@ const APP_ICONS: Record<string, LucideIcon> = {
 	"app-launcher": GridFour,
 };
 
-const ADMIN_ROOTS = ["admin", "general", "accounts", "domains", "api-keys", "webhooks", "deliverability", "routing", "spam-filter", "activity", "backups", "branding", "licenses", "updates", "agent", "ai-usage", "audit-logs", "mailboxes"];
+const ADMIN_ROOTS = ["admin", "general", "accounts", "domains", "api-keys", "webhooks", "deliverability", "routing", "spam-filter", "activity", "backups", "branding", "updates", "agent", "ai-usage", "audit-logs", "mailboxes"];
 const EXTRA_APP_PATHS = ["/email-accounts", "/import-export", "/compose"];
 const AUTH_PREFIXES = ["/login", "/register", "/forgot-password", "/reset-password", "/setup", "/onboarding", "/welcome", "/sso-setup", "/backup-recovery"];
 const PUBLIC_PREFIXES = ["/book", "/c", "/d", "/settings", "/design", "/system", "/update"];

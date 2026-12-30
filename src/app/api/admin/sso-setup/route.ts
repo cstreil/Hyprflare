@@ -17,7 +17,7 @@ const bodySchema = z.object({
 	mode: z.enum(["email", "link"]),
 });
 
-/** Admins who may manage users. No license is needed: linking accounts to the provider is part of signing in. */
+/** Admins who may manage users. Linking accounts to the provider is part of signing in. */
 async function adminAccess(request: Request) {
 	const env = getEnv();
 	const user = await requireUser(env, request).catch(() => null);

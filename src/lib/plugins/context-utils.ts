@@ -15,7 +15,6 @@ const MEMBERS: Record<keyof Services, Capability> = {
 	domains: "domains:read",
 	domainHosts: "domains:hosts",
 	suppressions: "suppressions",
-	license: "license:read",
 	realtime: "realtime",
 	queue: "queue",
 };

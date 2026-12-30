@@ -18,7 +18,6 @@ export type Capability =
 	| "domains:hosts"
 	| "email:transformHtml"
 	| "suppressions"
-	| "license:read"
 	| "realtime"
 	| "queue";
 
@@ -65,8 +64,6 @@ export type PluginSettings = {
 	set(patch: Record<string, unknown>): Promise<void>;
 };
 
-export type PluginLicense = Readonly<{ licensed: boolean; plan: string | null; features: readonly string[] }>;
-
 /** What a plugin can reach. A member exists only when its capability is declared. */
 export type PluginContext = {
 	pluginId: string;
@@ -96,7 +93,6 @@ export type PluginContext = {
 		attach(domainId: string, hostname: string): Promise<void>;
 	};
 	suppressions?: { record(entry: { domainId: string; email: string; reason: "bounce" | "complaint"; detail?: string }): Promise<void> };
-	license?: { read(): Promise<PluginLicense> };
 	realtime?: { notify(userId: string, event: PluginRealtimeEvent): Promise<void> };
 	queue?: { enqueue(job: string, payload: unknown, options?: { delaySeconds?: number }): Promise<void> };
 };

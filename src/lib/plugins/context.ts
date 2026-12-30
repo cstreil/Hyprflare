@@ -6,7 +6,6 @@ import { recordSuppression } from "@/lib/deliverability/suppression";
 import { getDomainForUser } from "@/lib/domains/service";
 import { attachWorkerHost, canAttachWorkerHost } from "@/lib/domains/worker-host";
 import { isOthersDraft } from "@/lib/email/draft-access";
-import { getLicenseStatus } from "@/lib/licenses/service";
 import { getMailboxAccessLevel } from "@/lib/mailboxes/access";
 import { assertOwnTables, createPluginContext, restrictedFetch, type ServiceFactories } from "./context-utils";
 import { createPluginSettings } from "./settings";
@@ -96,12 +95,6 @@ function factories(env: CloudflareEnv): ServiceFactories {
 		suppressions: (plugin) => ({
 			// A plugin cannot pose as an admin; its entries are signed-provider-level evidence.
 			record: (entry) => recordSuppression(env, { domainId: entry.domainId, email: entry.email, reason: entry.reason as never, source: plugin.id as never, detail: entry.detail }),
-		}),
-		license: () => ({
-			read: async () => {
-				const status = await getLicenseStatus(env);
-				return Object.freeze({ licensed: status.active, plan: status.plan, features: Object.freeze([...status.features]) });
-			},
 		}),
 		realtime: (plugin) => ({
 			notify: async (userId, event) => {

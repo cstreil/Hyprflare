@@ -727,7 +727,7 @@ button {
 	}
 }
 
-/* The mail header keeps the account trigger and license link at a 44 px touch target on phones. */
+/* The mail header keeps the account trigger at a 44 px touch target on phones. */
 @media (max-width: 767px) {
 	.mail-header-right [aria-haspopup="menu"] {
 		width: 44px;

@@ -19,7 +19,6 @@ async function setup(t) {
 			('admin', 'admin@example.com', 'hash', 'Admin', 'admin', 1, 1),
 			('member', 'member@example.com', 'hash', 'Member', 'user', 0, 1);
 		UPDATE users SET created_by_user_id = 'admin' WHERE id = 'member';
-		INSERT INTO license_settings (id, instance_id, plan, state, updated_at) VALUES ('default', 'inst', 'team', 'active', 1);
 	`);
 	globalThis.__mailflareNodeEnv = env;
 	t.after(() => { delete globalThis.__mailflareNodeEnv; });
@@ -49,7 +48,7 @@ test("domain and account routes return validation errors for unreadable JSON", a
 	assert.equal(sqlite.prepare("SELECT COUNT(*) AS count FROM domains").get().count, 0);
 });
 
-test("avatar and branding routes reject unreadable forms, and branding needs no license", async (t) => {
+test("avatar and branding routes reject unreadable forms", async (t) => {
 	const { context, request, sqlite } = await setup(t);
 	const cases = [
 		[app.uploadAccountAvatar, "/api/accounts/member/avatar", "POST"],
@@ -61,7 +60,6 @@ test("avatar and branding routes reject unreadable forms, and branding needs no 
 		assert.deepEqual(await response.json(), { error: "Expected multipart form data" });
 	}
 	assert.equal(sqlite.prepare("SELECT avatar_key FROM users WHERE id = 'member'").get().avatar_key, null);
-	sqlite.prepare("DELETE FROM license_settings WHERE id = 'default'").run();
 	const form = new FormData();
 	form.set("appName", "Example Mail");
 	const response = await app.updateBranding(request("/api/branding", "PUT", form));

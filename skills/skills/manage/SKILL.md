@@ -47,14 +47,14 @@ If a client is connected to `<their address>/mcp`, use its tools instead: `manag
 | Job | Through |
 | --- | --- |
 | List, check, add a domain; check or set up DNS records | API / MCP `domains` |
-| Accounts: list, create, change | API / MCP `accounts` (needs a Pro or Team license) |
+| Accounts: list, create, change | API / MCP `accounts` |
 | Mailboxes: list, create, change, delete | API / MCP `mailboxes` |
 | Storage: see which, test it | API / MCP `storage` |
 | Plugins: list, install, remove, switch on or off | API / MCP `plugins` |
 | Backups: list, preview a restore, restore | API / MCP `backups` |
 | Make a backup, set automatic backups | Admin → Backups, on screen |
 | Create an account with a password | Admin → Accounts → New account, on screen |
-| Delete an account, change a domain's mail provider, general settings, licence | on screen |
+| Delete an account, change a domain's mail provider, general settings | on screen |
 
 Everything else is on screen only. With a browser tool, do it there once they have signed in. Without one, show them where to click. They always type passwords and keys themselves.
 

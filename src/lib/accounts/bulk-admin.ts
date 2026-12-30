@@ -5,7 +5,6 @@ import { getDb } from "@/db";
 import { users } from "@/db/schema";
 import { canManageUserAccount, canManageUsers, isPrimaryAdmin } from "@/lib/auth/admin";
 import type { SessionUser } from "@/lib/auth/types";
-import { getLicenseEntitlements } from "@/lib/licenses/service";
 import { createAccountsFromRows, managedDomainsByHostname } from "./bulk-create";
 
 /** Most rows one bulk call takes (same as the assistant's bulk tools). */
@@ -35,9 +34,9 @@ const rowSchema = z.object({
 	sendSetupEmail: z.boolean().optional(),
 });
 
-/** The one rule for who may use the bulk account tools: user management plus a licence that allows accounts. */
-export async function mayManageAccountsInBulk(env: CloudflareEnv, user: SessionUser) {
-	return canManageUsers(user) && (await getLicenseEntitlements(env)).canManageAccounts;
+/** The one rule for who may use the bulk account tools: user management. */
+export function mayManageAccountsInBulk(user: SessionUser) {
+	return canManageUsers(user);
 }
 
 /** Creates up to 50 accounts; every row gets its own result and a bad row never stops the others. */

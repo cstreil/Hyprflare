@@ -32,7 +32,6 @@ const seed = `
 		('u1', 'u1@example.com', 'h', 'U1', 'user', 0, 0, 1),
 		('u2', 'u2@example.com', 'h', 'U2', 'user', 0, 0, 1);
 	INSERT INTO domains (id, user_id, hostname, zone_id, status, created_at) VALUES ('d1', 'root', 'example.com', 'z', 'active', 1);
-	INSERT INTO license_settings (id, instance_id, plan, state, updated_at) VALUES ('default', 'inst', 'team', 'active', 1);
 `;
 const principals = {
 	root: { id: "root", email: "root@example.com", role: "admin", isPrimaryAdmin: true, canManageUsers: true },
@@ -124,8 +123,8 @@ test("an admin without user-management rights is denied", async (t) => {
 	assert.equal(sqlite.prepare("SELECT disabled FROM users WHERE id = 'u1'").get().disabled, 0);
 });
 
-test("an installation without a license may use the bulk tools", async (t) => {
-	const { call } = await tools(t, "root", ["accounts"], seed.replace(/INSERT INTO license_settings.*\n/, ""));
+test("an admin with user-management rights may use the bulk tools", async (t) => {
+	const { call } = await tools(t, "adm2", ["accounts"]);
 	const { isError } = await call("bulk_disable_accounts", { accounts: ["u1@example.com"] });
 	assert.ok(!isError);
 });

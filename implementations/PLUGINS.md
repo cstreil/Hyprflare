@@ -2,7 +2,7 @@
 
 Status: **plan; Phase 0 in progress** (drafted 2026-11-30). Progress: [PLUGINS-IMPL.md](PLUGINS-IMPL.md).
 
-Goal: move optional features and connectors out of the core build. A plugin is included in a deployment only when the installation's plugin list names it, so unused code never reaches the Worker, Node or Vercel bundle. Plugins must never be able to interfere with core guarantees such as licensing, auth and access control.
+Goal: move optional features and connectors out of the core build. A plugin is included in a deployment only when the installation's plugin list names it, so unused code never reaches the Worker, Node or Vercel bundle. Plugins must never be able to interfere with core guarantees such as auth and access control.
 
 ## Contents
 
@@ -13,7 +13,7 @@ Goal: move optional features and connectors out of the core build. A plugin is i
 5. [Phase 3: tracking as the first plugin](#5-phase-3-tracking-as-the-first-plugin)
 6. [Phase 4: connector plugins (database, sending, receiving)](#6-phase-4-connector-plugins)
 7. [Phase 5: sandboxed third-party plugins](#7-phase-5-sandboxed-third-party-plugins)
-8. [Licensing and core protection](#8-licensing-and-core-protection)
+8. [Core protection](#8-core-protection)
 9. [Cross-cutting considerations](#9-cross-cutting-considerations)
 10. [Migrating existing features to plugins](#10-migrating-existing-features-to-plugins)
 11. [Managing plugins from the AI assistant, MCP and API](#11-managing-plugins-from-the-ai-assistant-mcp-and-api)
@@ -29,7 +29,7 @@ Goal: move optional features and connectors out of the core build. A plugin is i
 - **Capabilities gate the `ctx` surface.** An undeclared capability does not exist on `ctx` at all, rather than throwing at call time.
 - **Private by default.** Routes require auth unless declared public; network access only to declared hosts.
 - **Mail never stops for a plugin.** Hooks have timeouts and an error policy; a failing plugin is logged and skipped.
-- **Core guarantees stay in core.** Licensing, auth, access control, routing order and DNS are never delegated to plugins.
+- **Core guarantees stay in core.** Auth, access control, routing order and DNS are never delegated to plugins.
 - **An in-process plugin cannot be fully prevented from touching core.** Protection is a build-time import guard plus trust for in-process plugins, and a real sandbox for third-party plugins.
 
 ---
@@ -119,7 +119,6 @@ No raw `getDb(env)` and no raw `env`. Only what capabilities grant:
 - `ctx.http.fetch`: restricted to `allowedHosts`.
 - `ctx.dns`: DNS changes requested through core (plugins never see `CF_TOKEN`).
 - `ctx.suppressions.record`: feeds core `recordSuppression`.
-- `ctx.license.read()`: frozen read-only snapshot (see [section 8](#8-licensing-and-core-protection)).
 - `ctx.realtime.notify`: push events through the Durable Object.
 - `ctx.queue.enqueue`: plugin jobs on `OUTBOUND_QUEUE` with a discriminator.
 
@@ -148,7 +147,7 @@ No raw `getDb(env)` and no raw `env`. Only what capabilities grant:
 1. Read the plugin list file (and preset).
 2. Plugins from `extensions/` are linked as workspaces; external plugins are installed with pinned versions and integrity hashes (`--no-save`, lockfile untouched).
 3. Check `requires` and the `mailflare` compatibility range; fail the build when one is not met.
-4. **Import guard**: scan each plugin's imports (esbuild metafile). Fail the build if a plugin imports anything other than the SDK and its own dependencies. Blocked: `@/*`, `@/lib/licenses`, `@/db`, `cloudflare:workers`, and patching globals (`globalThis.fetch`, `crypto`, `Response`).
+4. **Import guard**: scan each plugin's imports (esbuild metafile). Fail the build if a plugin imports anything other than the SDK and its own dependencies. Blocked: `@/*`, `@/db`, `cloudflare:workers`, and patching globals (`globalThis.fetch`, `crypto`, `Response`).
 5. Generate `src/plugins/generated.ts` with **static imports** only. Workers cannot load code from disk at runtime, so a plugin missing from the config never enters the bundle.
 6. Bundle plugin migrations into the migration bundles.
 
@@ -256,16 +255,13 @@ Until this exists, in-process plugins are first-party or explicitly allowlisted 
 
 ---
 
-## 8. Licensing and core protection
+## 8. Core protection
 
-Plugins may **check** the license, never change or bypass it.
-
-- `ctx.license.read()` returns a frozen snapshot (plan, features, seat limit). No write capability exists.
-- The import guard blocks `@/lib/licenses`, the `license_settings` table and Paymug code. `ctx.storage` cannot reach core tables.
-- License checks run in core before any plugin hook. Hooks cannot wrap or replace license checks, auth, access control (`src/lib/mailboxes/access.ts`), draft privacy or the update path.
+- Hooks cannot wrap or replace auth, access control (`src/lib/mailboxes/access.ts`), draft privacy or the update path.
+- The import guard blocks core imports and patching globals (`globalThis.fetch`, `crypto`, `Response`).
+- `ctx.storage` cannot reach core tables.
 - Hook outputs are restricted: `beforeDeliver` changes HTML only, `decorateList` adds fields under the plugin's key only.
-- Core freezes the globals it relies on before loading plugins and keeps its own references for license and auth code.
-- Paid plugins gate themselves with `ctx.license.read()` features.
+- Core freezes the globals it relies on before loading plugins and keeps its own references for auth code.
 
 **Honest limit:** malicious code running in-process can still do damage. That is why third-party plugins wait for the sandbox (Phase 5).
 
@@ -433,7 +429,6 @@ so every surface goes through the same commit and rebuild, and nothing writes th
 - **Removal keeps data.** Removing a plugin drops it from the build only; deleting its data is a separate action available only on the admin Plugins page, never through MCP, REST or the assistant.
 - **Rebuilds are debounced.** Several changes within a short window trigger one rebuild; repeated install/remove of the same plugin is rate limited per key.
 - **Audit.** Every install, remove, enable and disable is recorded with the user or key, surface and time, and shown on the Plugins page.
-- **Licensing untouched.** Managing plugins never reads or writes license settings; a paid plugin's own license check still applies after install.
 
 ---
 

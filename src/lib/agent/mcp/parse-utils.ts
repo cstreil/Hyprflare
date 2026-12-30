@@ -42,7 +42,7 @@ export function normalizeMcpUrl(value: string): string {
 	return trimmed && !trimmed.includes("://") && trimmed.includes(".") ? `https://${trimmed}` : trimmed;
 }
 
-/** "https://mcp.paymug.com/v1" → "Paymug". */
+/** "https://mcp.example.com/v1" → "Example". */
 export function mcpNameFromUrl(url: string): string {
 	let host: string;
 	try { host = new URL(url).hostname.toLowerCase(); } catch { return "MCP Server"; }

@@ -1,6 +1,6 @@
 # Deployment and configuration
 
-Pick a platform, then use this page to set up file storage, updates and licensing.
+Pick a platform, then use this page to set up file storage and updates.
 
 ## Platforms
 
@@ -106,10 +106,6 @@ Deploying and migrating are separate steps.
 - Add a new SQL file in `drizzle/migrations`. Never edit an applied one. See [migrations](databases.md#migrations) for the other databases.
 - Build and dev commands bundle the files; `npm run db:bundle` does it on demand.
 - New releases must work with the old schema until an admin migrates. Prefer additive changes, keep old columns for a while, and do not make sign-in or admin settings depend on a new column. Plan maintenance for incompatible changes.
-
-## Branding license
-
-Apply all migrations, then activate a Pro or Team key under **Admin → Licenses**. Mailflare sends the key to Paymug and stores only a one-way hash and the activation state.
 
 ## Related
 

@@ -17,7 +17,6 @@ import type { CfEmailRoutingRuleChange } from "@/lib/cloudflare-api.types";
 import { normalizeRecipientLocalPart } from "@/lib/email/recipient-address";
 import { newId } from "@/lib/ids";
 import { isReportAddressReserved } from "@/lib/deliverability/report-address";
-import { getAccountSeatError } from "@/lib/licenses/seats";
 import { ensureMailboxDomainRouting } from "@/lib/mailboxes/domain-addresses";
 import type { CreateUserAccountInput } from "./types";
 import { accountListItemFromUser, domainOwnerIdsForAdmin, getDomainForAdmin } from "./utils";
@@ -37,8 +36,6 @@ export async function createAccountResponse(env: CloudflareEnv, actor: AccountAd
 	// A setup email lets the new person choose the password, so none is needed up front.
 	const setupByEmail = !!input.sendSetupEmail && !!input.resetEmail && !!requestUrl;
 	if (!input.password && !setupByLink && !setupByEmail) return NextResponse.json({ error: "Enter a password of at least 8 characters" }, { status: 400 });
-	const seatError = await getAccountSeatError(env);
-	if (seatError) return NextResponse.json({ error: seatError }, { status: 403 });
 	const db = getDb(env);
 	const adminUserId = actor.id;
 	const domainOwnerIds = domainOwnerIdsForAdmin(actor);

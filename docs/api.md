@@ -168,7 +168,7 @@ The primary admin's first personal mailbox can only be moved. Large removals tak
 
 ## Account and mailbox management
 
-Accounts need a Pro or Team license; shared mailboxes need Team. A key reaches only accounts its owner created, and mailboxes of those accounts or the admin.
+A key reaches only accounts its owner created, and mailboxes of those accounts or the admin.
 
 | Scope | Route | Purpose |
 | --- | --- | --- |
@@ -186,7 +186,7 @@ Accounts need a Pro or Team license; shared mailboxes need Team. A key reaches o
 - `provider` is `backblaze`, `s3`, `r2` or `files` ([storage setup](deployment.md#object-storage-r2-backblaze-b2-or-aws-s3)).
 - Admin keys may set `forwardingEmail` without extra confirmation, except on the owner's own account (`403 verification_required`; use the web app).
 - With **Allow MCP access**, admin keys offer `manage_domains`, `manage_accounts`, `bulk_create_accounts`, `bulk_disable_accounts`, `manage_mailboxes`, `manage_storage` on `/mcp`. No mail tools.
-- `bulk_create_accounts` takes up to 50 rows `{ name?, email | username + domain, personalEmail, password?, role?, sendSetupEmail? }` and `bulk_disable_accounts` up to 50 ids or emails. Both return one result per row (created/disabled, skipped, failed) and need user-management rights plus a Pro or Team license. Disable refuses the primary admin and your own account.
+- `bulk_create_accounts` takes up to 50 rows `{ name?, email | username + domain, personalEmail, password?, role?, sendSetupEmail? }` and `bulk_disable_accounts` up to 50 ids or emails. Both return one result per row (created/disabled, skipped, failed) and need user-management rights. Disable refuses the primary admin and your own account.
 
 ### Create an account with aliases
 
@@ -233,7 +233,7 @@ Open **Booking** to create an event type: name, link, duration, location, weekda
 
 - Slots: every 15 minutes, 1 hour to 60 days ahead, only when free. Two guests cannot take one slot.
 - The guest enters name, email, optional guests and notes. The booking is added to the host's calendar. Only the booker gets a confirmation email with a calendar file, from the event owner's mailbox (customizable per event).
-- Team license: add co-hosts; a slot needs everyone free.
+- Add co-hosts; a slot needs everyone free.
 
 | Route | Purpose |
 | --- | --- |

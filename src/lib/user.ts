@@ -58,10 +58,12 @@ export async function updateMessageStatusForUser(
 	const access = await getMailboxAccessLevel(db, user, message.mailboxId);
 	if (!access?.canManage) return false;
 	if (status === "spam") return applySpamFeedback(env, user, messageId, "spam");
-	if (status === "received" && message.status === "spam") return applySpamFeedback(env, user, messageId, "ham");
-	await db.update(messages).set({ status, ...privateDraftForStatus(status) }).where(eq(messages.id, messageId));
+	if (status === "received" && message.status === "spam" && message.direction === "inbound") return applySpamFeedback(env, user, messageId, "ham");
+	// A system status always leaves a user folder, and sent mail returns to Sent instead of Inbox.
+	const nextStatus = status === "received" && message.direction === "outbound" ? "sent" : status;
+	await db.update(messages).set({ status: nextStatus, folderId: null, ...privateDraftForStatus(nextStatus) }).where(eq(messages.id, messageId));
 	// A visible message that became a draft is gone for the mailbox's other readers.
-	if (status === "draft" && message.privateDraft === false) await logMessageHidden(db, message);
+	if (nextStatus === "draft" && message.privateDraft === false) await logMessageHidden(db, message);
 	await createAuditLog(env, {
 		actorUserId: user.id,
 		mailboxId: message.mailboxId,

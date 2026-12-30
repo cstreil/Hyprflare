@@ -3,7 +3,7 @@ import { requireUser } from "@/lib/auth/cookies";
 import { getEnv } from "@/lib/cloudflare";
 import { RequestBodyTooLargeError } from "@/lib/http/errors";
 import { readJsonBody } from "@/lib/http/request";
-import { listImapFolders } from "@/lib/import/imap";
+import { listImapFolderListing } from "@/lib/import/imap";
 import type { ImapFolderListRequest } from "./types";
 import { parseImapFolderListRequest } from "./utils";
 
@@ -20,8 +20,8 @@ export async function POST(request: Request) {
 	}
 
 	try {
-		const folders = await listImapFolders(input);
-		return NextResponse.json({ folders });
+		const listing = await listImapFolderListing(input);
+		return NextResponse.json(listing);
 	} catch (error) {
 		return NextResponse.json(
 			{ error: error instanceof Error ? error.message : "Unable to list IMAP folders" },

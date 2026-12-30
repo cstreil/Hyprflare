@@ -97,9 +97,9 @@ export default function SettingsImportPage({ embedded = false }: { embedded?: bo
     });
   }
 
-  async function getDestination(source: ImportSourceItem): Promise<string> {
+  async function getDestination(source: ImportSourceItem, delimiter = "/"): Promise<string> {
     if (!selectedMailbox?.id) throw new Error(t("importPage.selectMailboxFirst"));
-    return ensureImportDestination(selectedMailbox.id, source);
+    return ensureImportDestination(selectedMailbox.id, source, delimiter);
   }
 
   async function onFileSubmit(event: FormEvent<HTMLFormElement>) {
@@ -147,7 +147,8 @@ export default function SettingsImportPage({ embedded = false }: { embedded?: bo
       label: t("importPage.discovering"),
     });
     try {
-      const discoveredFolders = await fetchImapFolders(imapForm);
+      const discovered = await fetchImapFolders(imapForm);
+      const discoveredFolders = discovered.folders;
       const expandedSources: ImportSourceItem[] = [];
       for (const source of selectedSources) {
         if (source.id === "system:others") {
@@ -165,10 +166,10 @@ export default function SettingsImportPage({ embedded = false }: { embedded?: bo
       for (const source of expandedSources) {
         sources.push({
           folder: resolveImapSourceFolder(source, discoveredFolders),
-          destination: await getDestination(source),
+          destination: await getDestination(source, discovered.delimiter ?? "/"),
         });
       }
-      await startImapImport(selectedMailbox.id, imapForm, sources);
+      await startImapImport(selectedMailbox.id, imapForm, sources, discovered.delimiter);
       setImapStarted(true);
       setJobsRefresh((count) => count + 1);
       setImapForm((current) => ({ ...current, password: "" }));

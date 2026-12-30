@@ -5,9 +5,15 @@ ALTER TABLE `folders` ADD CONSTRAINT `folders_parent_id_folders_id_fk` FOREIGN K
 --> statement-breakpoint
 ALTER TABLE `folders` ADD `sort_order` bigint NOT NULL DEFAULT 0;
 --> statement-breakpoint
+ALTER TABLE `folders` ADD `sibling_key` varchar(512);
+--> statement-breakpoint
 DROP INDEX `folders_mailbox_name_idx` ON `folders`;
 --> statement-breakpoint
 CREATE INDEX `folders_parent_idx` ON `folders` (`parent_id`);
+--> statement-breakpoint
+UPDATE `folders` SET `sibling_key` = concat(coalesce(`parent_id`, ''), '/', lower(trim(`name`)));
+--> statement-breakpoint
+CREATE UNIQUE INDEX `folders_mailbox_sibling_idx` ON `folders` (`mailbox_id`,`sibling_key`);
 --> statement-breakpoint
 CREATE TABLE `labels` (
 	`id` varchar(191) NOT NULL,
@@ -49,14 +55,10 @@ CREATE INDEX `message_labels_message_idx` ON `message_labels` (`message_id`);
 --> statement-breakpoint
 CREATE INDEX `message_labels_mailbox_idx` ON `message_labels` (`mailbox_id`);
 --> statement-breakpoint
-ALTER TABLE `routing_rules` ADD `label_id` varchar(191);
---> statement-breakpoint
-ALTER TABLE `routing_rules` ADD CONSTRAINT `routing_rules_label_id_labels_id_fk` FOREIGN KEY (`label_id`) REFERENCES `labels`(`id`) ON DELETE set null ON UPDATE no action;
---> statement-breakpoint
-CREATE INDEX `routing_rules_label_idx` ON `routing_rules` (`label_id`);
+ALTER TABLE `routing_rules` ADD `label_ids` longtext NOT NULL DEFAULT ('[]');
 --> statement-breakpoint
 INSERT INTO `labels` (`id`, `user_id`, `mailbox_id`, `name`, `color`, `keyword`, `sort_order`, `created_at`)
-SELECT s.`id`, s.`user_id`, s.`mailbox_id`, s.`name`, s.`color`,
+SELECT concat('lbl_', s.`id`), s.`user_id`, s.`mailbox_id`, s.`name`, s.`color`,
 	CASE WHEN s.`rn` = 1 THEN s.`base` ELSE concat(s.`base`, '--', s.`rn`) END,
 	0, s.`created_at`
 FROM (
@@ -70,7 +72,7 @@ FROM (
 ) s;
 --> statement-breakpoint
 INSERT INTO `message_labels` (`label_id`, `message_id`, `mailbox_id`, `created_at`)
-SELECT `label_id`, `message_id`, `mailbox_id`, MIN(`created_at`)
+SELECT concat('lbl_', `label_id`), `message_id`, `mailbox_id`, MIN(`created_at`)
 FROM (
 	SELECT cl.`folder_id` AS `label_id`, m.`id` AS `message_id`, cl.`mailbox_id` AS `mailbox_id`, cl.`created_at` AS `created_at`
 	FROM `conversation_labels` cl
@@ -84,7 +86,7 @@ GROUP BY `label_id`, `message_id`, `mailbox_id`;
 --> statement-breakpoint
 DELETE FROM `conversation_labels`;
 --> statement-breakpoint
-UPDATE `routing_rules` SET `label_id` = `folder_id`, `folder_id` = NULL WHERE `folder_id` IS NOT NULL AND `folder_id` IN (SELECT `id` FROM `labels`);
+UPDATE `routing_rules` SET `label_ids` = JSON_ARRAY(concat('lbl_', `folder_id`)), `folder_id` = NULL WHERE `folder_id` IS NOT NULL AND `folder_id` IN (SELECT `id` FROM `folders`);
 --> statement-breakpoint
 DROP PROCEDURE IF EXISTS mailflare_folders_labels_cleanup;
 --> statement-breakpoint

@@ -19,7 +19,7 @@ function isEmlFile(filename: string, type: string): boolean {
 	return name.endsWith(".eml") || type === "message/rfc822";
 }
 
-type ImportFileFlags = Record<string, { read?: unknown; starred?: unknown }>;
+type ImportFileFlags = Record<string, { read?: unknown; starred?: unknown; labels?: unknown }>;
 
 /** Optional `flags` field: JSON mapping an uploaded file name to its source read/starred state. */
 function parseImportFlags(value: FormDataEntryValue | null): ImportFileFlags {
@@ -29,12 +29,13 @@ function parseImportFlags(value: FormDataEntryValue | null): ImportFileFlags {
 	return parsed as ImportFileFlags;
 }
 
-function getMessageFlags(flags: ImportFileFlags, filename: string): Pick<ImportMessageInput, "read" | "starred"> {
+function getMessageFlags(flags: ImportFileFlags, filename: string): Pick<ImportMessageInput, "read" | "starred" | "labels"> {
 	const entry = flags[filename];
 	if (!entry) return {};
 	return {
 		...(typeof entry.read === "boolean" ? { read: entry.read } : {}),
 		...(typeof entry.starred === "boolean" ? { starred: entry.starred } : {}),
+		...(Array.isArray(entry.labels) ? { labels: entry.labels.filter((label): label is string => typeof label === "string") } : {}),
 	};
 }
 

@@ -6,6 +6,8 @@ import type { DatabaseDialect } from "@/db/dialect";
 import type { BackupTableGroupId, DatabaseBackupDocument, DatabaseBackupTable, DatabaseRecord, RestoreOptions, RestoreResult } from "./types";
 import { mergeLegacyMessageBodies } from "./utils";
 import { getExcludedBackupTables, listAppSections, OTHER_SECTION } from "./table-groups";
+import { folderSiblingKey } from "@/lib/folders/tree";
+import { migratedLabelId } from "@/lib/labels/migrated";
 
 export const BACKUP_TABLES: DatabaseBackupTable[] = listBackupTables();
 /**
@@ -411,6 +413,7 @@ async function applyDatabaseBackup(db: D1Database, content: ArrayBuffer, options
 	if (document.scope?.app && !options.onlyTables) throw new Error(`This backup holds only the data of one app (${document.scope.app}). Restore it as that app's section.`);
 	if (!document.scope?.app && document.includedTables && !["users", "domains", "mailboxes"].every((table) => document.includedTables?.includes(table))) throw new Error("This backup does not hold accounts and mailboxes, so it cannot be restored.");
 	mergeLegacyMessageBodies(document);
+	convertLegacyLabels(document);
 	fillMissingBackupTables(document);
 	validateDatabaseBackup(document);
 	const dialect = dialectOf(db);
@@ -571,10 +574,124 @@ function createInsertStatement(db: D1Database, dialect: DatabaseDialect, table: 
 	return db.prepare(`INSERT INTO ${tableSql(dialect, table)} (${identifiers}) VALUES (${placeholders})`).bind(...columns.map((column) => row[column]));
 }
 
+function legacyLabelBase(name: unknown): string {
+	const base = String(name ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+	return base || "label";
+}
+
+/**
+ * Backups from before labels split off from folders hold labels in `folders`
+ * and their conversations in `conversation_labels`. Convert them the way the
+ * SQL migrations do: folders become labels with new ids, conversation labels
+ * expand to message labels, rules name those labels, and folders still
+ * referenced by messages or external accounts stay folders.
+ */
+function convertLegacyLabels(document: DatabaseBackupDocument): void {
+	if (document.tables.labels !== undefined) return;
+	const folders = document.tables.folders ?? [];
+	const folderIds = new Set(folders.map((folder) => String(folder.id)));
+	const labelsByMailbox = new Map<string, DatabaseRecord[]>();
+	for (const folder of folders) {
+		const mailboxId = String(folder.mailbox_id);
+		const list = labelsByMailbox.get(mailboxId) ?? [];
+		list.push(folder);
+		labelsByMailbox.set(mailboxId, list);
+	}
+	const keywordOf = new Map<string, string>();
+	for (const list of labelsByMailbox.values()) {
+		list.sort((left, right) => (Number(left.created_at ?? 0) - Number(right.created_at ?? 0)) || (String(left.id) < String(right.id) ? -1 : String(left.id) > String(right.id) ? 1 : 0));
+		const counts = new Map<string, number>();
+		for (const folder of list) {
+			const base = legacyLabelBase(folder.name);
+			const count = (counts.get(base) ?? 0) + 1;
+			counts.set(base, count);
+			keywordOf.set(String(folder.id), count === 1 ? base : `${base}--${count}`);
+		}
+	}
+	document.tables.labels = folders.map((folder) => ({
+		id: migratedLabelId(String(folder.id)),
+		user_id: folder.user_id,
+		mailbox_id: folder.mailbox_id,
+		name: folder.name,
+		color: folder.color ?? "#2563eb",
+		keyword: keywordOf.get(String(folder.id)) ?? legacyLabelBase(folder.name),
+		sort_order: 0,
+		created_at: folder.created_at,
+	}));
+
+	const messages = document.tables.messages ?? [];
+	const byThread = new Map<string, DatabaseRecord[]>();
+	for (const message of messages) {
+		if (message.thread_id === null || message.thread_id === undefined) continue;
+		const key = `${String(message.mailbox_id)}\u0000${String(message.thread_id)}`;
+		const list = byThread.get(key) ?? [];
+		list.push(message);
+		byThread.set(key, list);
+	}
+	const byId = new Map(messages.map((message) => [String(message.id), message]));
+	const links = new Map<string, DatabaseRecord>();
+	for (const conversation of document.tables.conversation_labels ?? []) {
+		const folderId = String(conversation.folder_id);
+		if (!folderIds.has(folderId)) continue;
+		const mailboxId = String(conversation.mailbox_id);
+		const threadKey = String(conversation.thread_key);
+		const targets = new Set<DatabaseRecord>();
+		for (const message of byThread.get(`${mailboxId}\u0000${threadKey}`) ?? []) targets.add(message);
+		const direct = byId.get(threadKey);
+		if (direct && String(direct.mailbox_id) === mailboxId) targets.add(direct);
+		for (const message of targets) {
+			const labelId = migratedLabelId(folderId);
+			const key = `${labelId}\u0000${String(message.id)}`;
+			const existing = links.get(key);
+			const createdAt = Number(conversation.created_at ?? 0) || 0;
+			if (!existing) {
+				links.set(key, { label_id: labelId, message_id: message.id, mailbox_id: mailboxId, created_at: conversation.created_at });
+			} else if (createdAt < (Number(existing.created_at ?? 0) || 0)) {
+				existing.created_at = conversation.created_at;
+			}
+		}
+	}
+	document.tables.message_labels = [...links.values()];
+	document.tables.conversation_labels = [];
+
+	for (const rule of document.tables.routing_rules ?? []) {
+		if (rule.folder_id !== null && rule.folder_id !== undefined && folderIds.has(String(rule.folder_id))) {
+			const labelId = migratedLabelId(String(rule.folder_id));
+			const existing = Array.isArray(rule.label_ids) ? rule.label_ids.filter((id): id is string => typeof id === "string") : [];
+			rule.label_ids = JSON.stringify([...new Set([...existing, labelId])]);
+			rule.folder_id = null;
+		}
+	}
+	const referenced = new Set<string>();
+	for (const message of messages) if (message.folder_id !== null && message.folder_id !== undefined) referenced.add(String(message.folder_id));
+	for (const table of ["email_client_folders", "email_client_messages"]) {
+		for (const row of document.tables[table] ?? []) {
+			if (row.folder_id !== null && row.folder_id !== undefined) referenced.add(String(row.folder_id));
+		}
+	}
+	document.tables.folders = folders.filter((folder) => referenced.has(String(folder.id)));
+	if (document.includedTables) {
+		for (const table of ["labels", "message_labels"]) if (!document.includedTables.includes(table)) document.includedTables.push(table);
+	}
+}
+
 /** Backups written before a table joined BACKUP_TABLES simply omit it. */
 function fillMissingBackupTables(document: DatabaseBackupDocument): void {
 	for (const table of BACKUP_TABLES) {
 		if (!document.tables[table]) document.tables[table] = [];
+	}
+	// Folders gained a sibling key after the folder/label split; derive it when an older backup lacks it.
+	for (const row of document.tables.folders ?? []) {
+		if (row.sibling_key === undefined || row.sibling_key === null) {
+			row.sibling_key = folderSiblingKey(row.parent_id === undefined || row.parent_id === null ? null : String(row.parent_id), String(row.name ?? ""));
+		}
+	}
+	// An interim backup had a single label_id on a rule; the schema now keeps a JSON array.
+	for (const rule of document.tables.routing_rules ?? []) {
+		if (rule.label_id !== undefined) {
+			if (rule.label_ids === undefined) rule.label_ids = JSON.stringify(rule.label_id ? [String(rule.label_id)] : []);
+			delete rule.label_id;
+		}
 	}
 	for (const row of document.tables.booking_events ?? []) {
 		if (row.slug === undefined && typeof row.id === "string") row.slug = Array.from(new TextEncoder().encode(row.id)).map((byte) => byte.toString(16).padStart(2, "0")).join("");

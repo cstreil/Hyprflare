@@ -70,6 +70,7 @@ const LONG_KEYS: Record<string, number> = {
 	thread_id: 512,
 	thread_key: 512,
 	raw_r2_key: 512,
+	sibling_key: 512,
 	r2_key: 512,
 	endpoint: 512,
 	email: 320,

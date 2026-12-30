@@ -142,8 +142,8 @@ const input = (headers) => ({ mailboxId: "box", toAddress: "me@one.test", fromAd
 
 test("mailbox rule files newsletters into a folder, spam or trash", async (t) => {
 	const folderDb = await fixture(t, { scope: "mailbox", action: "store", folderId: "promos" });
-	assert.deepEqual(await m.resolveInboxRuleDestination(folderDb, input(NEWSLETTER)), { status: "received", folderId: "promos" });
-	assert.deepEqual(await m.resolveInboxRuleDestination(folderDb, input({ subject: "Lunch" })), { status: "received", folderId: null });
+	assert.deepEqual(await m.resolveInboxRuleDestination(folderDb, input(NEWSLETTER)), { status: "received", folderId: "promos", labelIds: [] });
+	assert.deepEqual(await m.resolveInboxRuleDestination(folderDb, input({ subject: "Lunch" })), { status: "received", folderId: null, labelIds: [] });
 });
 
 test("mailbox trash rule", async (t) => {

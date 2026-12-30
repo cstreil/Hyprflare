@@ -1,4 +1,4 @@
-import { eq, and, asc, desc } from "drizzle-orm";
+import { eq, and, asc, desc, inArray } from "drizzle-orm";
 import type { AppDatabase } from "@/db";
 import { domains, folders, labels, mailboxAliases, mailboxes, routingRules, users } from "@/db/schema";
 import { getEmailAddress } from "@/lib/email/address";
@@ -32,9 +32,38 @@ export type RoutingDecision = {
 export type InboxRuleDestination = {
 	status: "received" | "spam" | "trash";
 	folderId: string | null;
-	/** A label the rule adds to the delivered message. */
-	labelId?: string | null;
+	/** Labels the rule adds to the delivered message. */
+	labelIds: string[];
 };
+
+export type MailboxRuleTarget = {
+	action: "store" | "forward" | "spam" | "trash";
+	folderId: string | null;
+	labelIds: string[];
+	forwardTo: string | null;
+	keepCopy: boolean;
+};
+
+export type RuleTargetInput = {
+	destination?: string;
+	folderId?: string;
+	labelIds?: string[];
+	labelId?: string;
+	forwardTo?: string;
+	keepCopy?: boolean;
+	matchField?: string;
+};
+
+/** Rules may store several label ids as a JSON text array; older rows may be empty. */
+export function parseRuleLabelIds(value: string | null | undefined): string[] {
+	if (!value) return [];
+	try {
+		const parsed: unknown = JSON.parse(value);
+		return Array.isArray(parsed) ? [...new Set(parsed.filter((id): id is string => typeof id === "string" && id.length > 0))] : [];
+	} catch {
+		return [];
+	}
+}
 
 type RuleRow = typeof routingRules.$inferSelect;
 
@@ -354,22 +383,81 @@ export async function resolveInboxRuleDestination(
 			),
 		)
 		.orderBy(desc(routingRules.priority), asc(routingRules.createdAt));
+	// Spam and trash rules outrank filing rules: a blocked sender is never filed instead.
+	const ordered = [
+		...rules.filter((rule) => rule.action === "spam" || rule.action === "trash"),
+		...rules.filter((rule) => rule.action !== "spam" && rule.action !== "trash"),
+	];
 
-	for (const rule of rules) {
+	for (const rule of ordered) {
 		if (rule.action === "forward") continue;
 		if (!matchesRule(rule, input)) continue;
 
 		if (rule.action === "spam" || rule.action === "trash") {
-			return { status: rule.action, folderId: null };
+			return { status: rule.action, folderId: null, labelIds: [] };
 		}
 
 		const folderId = rule.folderId ? await getRuleFolderId(db, rule.folderId, input.mailboxId) : null;
-		const labelId = rule.labelId ? await getRuleLabelId(db, rule.labelId, input.mailboxId) : null;
-		if (!folderId && !labelId) continue;
-		return { status: "received", folderId, ...(labelId ? { labelId } : {}) };
+		const labelIds = await getRuleLabelIds(db, parseRuleLabelIds(rule.labelIds), input.mailboxId);
+		if (!folderId && labelIds.length === 0) continue;
+		return { status: "received", folderId, labelIds };
 	}
 
-	return { status: "received", folderId: null };
+	return { status: "received", folderId: null, labelIds: [] };
+}
+
+/**
+ * Turns a mailbox rule's destination into the columns that store it. Returns an
+ * `error` and `status` instead when the destination is missing or not usable.
+ */
+export async function resolveRuleTarget(
+	db: AppDatabase,
+	mailboxId: string,
+	input: RuleTargetInput,
+): Promise<MailboxRuleTarget | { error: string; status: number }> {
+	const destination = input.destination || (input.folderId ? `folder:${input.folderId}` : "");
+
+	if (destination === "forward") {
+		// Forwards are actioned while the message is still being received, before its body is
+		// available, so a rule that matches on content can never fire.
+		if (input.matchField === "content") {
+			return { error: "Forwarding rules cannot match on message content", status: 400 };
+		}
+		if (!input.forwardTo) return { error: "A forwarding address is required", status: 400 };
+		return {
+			action: "forward",
+			folderId: null,
+			labelIds: [],
+			forwardTo: input.forwardTo,
+			keepCopy: input.keepCopy ?? false,
+		};
+	}
+
+	if (destination === "spam" || destination === "trash") {
+		return { action: destination, folderId: null, labelIds: [], forwardTo: null, keepCopy: false };
+	}
+
+	const folderId = destination.startsWith("folder:") ? destination.slice("folder:".length) : (input.folderId ?? null);
+	const requestedLabels = input.labelIds ?? (input.labelId ? [input.labelId] : []);
+	const labelIds = [...new Set(requestedLabels.filter((id) => typeof id === "string" && id.length > 0))];
+	if (!folderId && labelIds.length === 0) return { error: "Destination is required", status: 400 };
+	if (folderId) {
+		const [folder] = await db
+			.select({ id: folders.id })
+			.from(folders)
+			.where(and(eq(folders.id, folderId), eq(folders.mailboxId, mailboxId)))
+			.limit(1);
+		if (!folder) return { error: "Folder not found", status: 404 };
+	}
+	if (labelIds.length > 0) {
+		const found = await db
+			.select({ id: labels.id })
+			.from(labels)
+			.where(and(eq(labels.mailboxId, mailboxId), inArray(labels.id, labelIds)));
+		if (found.length !== labelIds.length) return { error: "Label not found", status: 404 };
+	}
+
+	return { action: "store", folderId: folderId || null, labelIds, forwardTo: null, keepCopy: false };
 }
 
 type MatchableRule = {
@@ -464,15 +552,16 @@ async function getRuleFolderId(
 	return folder?.id ?? null;
 }
 
-async function getRuleLabelId(
+async function getRuleLabelIds(
 	db: AppDatabase,
-	labelId: string,
+	labelIds: string[],
 	mailboxId: string,
-): Promise<string | null> {
-	const [label] = await db
+): Promise<string[]> {
+	if (labelIds.length === 0) return [];
+	const rows = await db
 		.select({ id: labels.id })
 		.from(labels)
-		.where(and(eq(labels.id, labelId), eq(labels.mailboxId, mailboxId)))
-		.limit(1);
-	return label?.id ?? null;
+		.where(and(eq(labels.mailboxId, mailboxId), inArray(labels.id, labelIds)));
+	const available = new Set(rows.map((row) => row.id));
+	return labelIds.filter((id) => available.has(id));
 }

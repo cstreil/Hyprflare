@@ -13,6 +13,13 @@ let listenersInstalled = false;
 
 export type FolderListResponse = { folders?: unknown[]; error?: string };
 
+export type ClientFolder = {
+	id: string;
+	name: string;
+	parentId?: string | null;
+	color?: string;
+};
+
 function invalidate(): void {
 	++epoch;
 	cache.clear();
@@ -34,6 +41,47 @@ function installInvalidationListeners(): void {
 
 export function invalidateFolderCache(): void {
 	invalidate();
+}
+
+/** Finds or creates every segment of a folder path below the mailbox root. */
+export async function ensureFolderPathViaApi(mailboxId: string, segments: string[]): Promise<string> {
+	const names = segments.map((segment) => segment.trim()).filter(Boolean);
+	if (names.length === 0) throw new Error("Folder path is required");
+	let folders = (await getMailboxFolders<{ folders?: ClientFolder[] }>(mailboxId)).folders ?? [];
+	let parentId: string | null = null;
+	let currentId: string | null = null;
+	for (const name of names) {
+		const findFolder = () => folders.find((folder) => (folder.parentId ?? null) === parentId && folder.name.toLowerCase() === name.toLowerCase());
+		let found = findFolder();
+		if (!found) {
+			const response = await authFetch("/api/folders", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ mailboxId, name, parentId }),
+			});
+			const body = (await response.json().catch(() => ({}))) as Partial<ClientFolder> & { error?: unknown };
+			if (!response.ok || !body.id) {
+				if (response.status === 409) {
+					invalidateFolderCache();
+					folders = (await getMailboxFolders<{ folders?: ClientFolder[] }>(mailboxId)).folders ?? [];
+					found = findFolder();
+					if (found) {
+						currentId = found.id;
+						parentId = found.id;
+						continue;
+					}
+				}
+				throw new Error(typeof body.error === "string" ? body.error : `Unable to create folder ${name}`);
+			}
+			found = { id: body.id, name: body.name ?? name, parentId, color: body.color };
+			folders = [...folders, found];
+			invalidateFolderCache();
+		}
+		currentId = found.id;
+		parentId = found.id;
+	}
+	if (!currentId) throw new Error("Folder path is required");
+	return currentId;
 }
 
 export async function getMailboxFolders<T extends FolderListResponse = FolderListResponse>(

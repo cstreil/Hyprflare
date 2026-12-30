@@ -62,13 +62,14 @@ Ask how to do something or where a setting is. It searches these docs with the `
 - **File and bulk tools** (`read_file`, `propose_emails`) are in the chat assistant only.
 - **Several emails:** a table of up to 50. Open a row to edit it, untick rows to skip, then **Send**, **Save as drafts** or **Cancel**. Send asks for confirmation and names new recipients. Only these buttons send. A failed row can be retried. Edits last until reload. Saved drafts need the usual review.
 
-### Read tools (chat only)
+### Read tools
 
 | Tool | Reads |
 | --- | --- |
 | `read_attachment` | An email attachment (CSV, TSV, text, `.docx`; up to 5 MB). The text goes to the AI provider. |
 | `search_contacts` | Contacts by name or address |
-| `list_folders` | Custom folders of the mailbox |
+| `list_folders` | Folders of the mailbox with their full paths |
+| `list_labels` | Labels of the mailbox |
 | `list_follow_ups` | Reminders on sent emails with no reply |
 
 ### Changes you approve (chat only)
@@ -79,9 +80,10 @@ Nothing happens until you press **Approve**. Permissions are checked again then.
 | --- | --- |
 | `star_emails` | Star or unstar up to 20 emails |
 | `snooze_emails` | Snooze inbox emails or end a snooze |
-| `move_to_folder` | Move received emails to a custom folder |
+| `move_to_folder` | Move emails into a custom folder |
+| `label_emails` | Add or remove labels on up to 20 emails; mail stays where it is |
 | `set_follow_up` | Set (1–30 days) or remove a reminder |
-| `create_inbox_rule` | File future mail to a folder, Spam or Trash (no forward or reject) |
+| `create_inbox_rule` | File future mail into a folder and/or add labels, or move it to Spam or Trash (no forward or reject) |
 | `unsubscribe_sender` | Unsubscribe; web-page-only lists give you a link |
 | `save_template` | Save a template |
 | `add_note` | Add a conversation note, visible to all mailbox readers |
@@ -92,11 +94,13 @@ Nothing happens until you press **Approve**. Permissions are checked again then.
 
 | Permission | Tools |
 | --- | --- |
-| Read | `list_mailboxes`, `list_emails`, `search_emails`, `get_email`, `get_thread`, `list_templates`, `get_template`, `get_scheduled_send`, `list_conversation_notes` |
+| Read | `list_mailboxes`, `list_emails`, `search_emails`, `get_email`, `get_thread`, `list_templates`, `get_template`, `get_scheduled_send`, `list_conversation_notes`, `list_folders`, `list_labels` |
 | Draft | `draft_email`, `draft_reply`, `update_draft`, `discard_draft`, `cancel_scheduled_send` (also needs a sending right on the mailbox) |
-| Organize | `mark_email_read`, `move_email`, `move_emails`, `add_conversation_note`, `update_conversation_note`, `delete_conversation_note` |
+| Organize | `mark_email_read`, `move_email`, `move_emails`, `move_to_folder`, `label_emails`, `create_inbox_rule`, `add_conversation_note`, `update_conversation_note`, `delete_conversation_note` |
 | Request send | `request_send`, `get_send_request` |
 
+- Folder and label writes need the same mailbox permission as in the web app: moves need full access, labels need send-on-behalf or higher. In the chat assistant they are proposals you approve first; MCP organize tools run once called with the key's scope.
+- `list_folders` returns each folder's `path` (for example `Finanzen/Steuer`); use its `id` for `move_to_folder` and `create_inbox_rule`. `list_labels` returns label ids for `label_emails` and `create_inbox_rule`.
 - Template tools return only templates saved under the key's mailboxes.
 - Use `update_draft`, then `request_send`, for immediate or scheduled delivery. Attachments are copied from emails in the allowed mailbox; add local files in the composer.
 - `list_emails` pages with a cursor. Omit `cursor` (or use `null`) first, then pass the returned `nextCursor` with the same mailbox and folder. `null` means the end. A cursor is a message ID; an invalid one returns retry instructions.

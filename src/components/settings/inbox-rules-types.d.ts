@@ -11,6 +11,8 @@ export type InboxRule = {
 	matchValue: string;
 	action: "store" | "forward" | "reject" | "spam" | "trash";
 	folderId: string | null;
+	/** Labels a store rule adds; may be set together with folderId. */
+	labelIds?: string[];
 	forwardTo: string | null;
 	keepCopy: boolean;
 	priority: number;
@@ -22,6 +24,8 @@ export type InboxRuleInput = {
 	matchOperator: "contains" | "exact";
 	matchValue: string;
 	destination: string;
+	/** Labels to add; may be set together with a folder destination. */
+	labelIds?: string[];
 	forwardTo?: string;
 	keepCopy?: boolean;
 	priority: number;

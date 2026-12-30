@@ -1,8 +1,10 @@
-import { eq, inArray } from "drizzle-orm";
+import { eq, inArray, isNotNull, sql } from "drizzle-orm";
 import type { AppDatabase } from "@/db";
-import { folders, mailboxes, messages } from "@/db/schema";
+import { folders, mailboxes, messages, routingRules } from "@/db/schema";
+import { isUniqueConstraintError } from "@/lib/database-errors";
 import { newId } from "@/lib/ids";
 import { DEFAULT_FOLDER_COLOR, FOLDER_COLOR_VALUES } from "./colors";
+import { folderSiblingKey, subtreeIds } from "./tree";
 import type { Folder, FolderErrorCode, FolderUpdate, NewFolder } from "./types";
 
 export const MAX_FOLDER_DEPTH = 10;
@@ -19,6 +21,9 @@ export class FolderError extends Error {
 		this.name = "FolderError";
 	}
 }
+
+/** A routing rule that names a folder or label. */
+export type RuleUse = { id: string; name: string | null };
 
 const selectFolder = {
 	id: folders.id,
@@ -87,6 +92,57 @@ function sameName(left: string, right: string): boolean {
 	return left.trim().toLowerCase() === right.trim().toLowerCase();
 }
 
+export function parseRuleLabelIds(value: unknown): string[] {
+	if (Array.isArray(value)) return value.filter((id): id is string => typeof id === "string" && id.length > 0);
+	if (typeof value !== "string" || !value.trim()) return [];
+	try {
+		const parsed = JSON.parse(value);
+		return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === "string" && id.length > 0) : [];
+	} catch {
+		return [];
+	}
+}
+
+const selectRule = {
+	id: routingRules.id,
+	name: routingRules.name,
+	mailboxId: routingRules.mailboxId,
+	action: routingRules.action,
+	enabled: routingRules.enabled,
+	folderId: routingRules.folderId,
+	labelIds: routingRules.labelIds,
+};
+
+/** Rules whose folder destination is this folder or one of its subfolders. */
+export async function rulesUsingFolder(db: AppDatabase, folderId: string): Promise<RuleUse[]> {
+	const [folder] = await db.select({ id: folders.id, mailboxId: folders.mailboxId }).from(folders).where(eq(folders.id, folderId)).limit(1);
+	if (!folder) return [];
+	const rows = await mailboxFolders(db, folder.mailboxId);
+	const ids = new Set(subtreeIds(rows, folderId));
+	const rules = await db.select(selectRule).from(routingRules).where(isNotNull(routingRules.folderId));
+	return rules.filter((rule) => rule.folderId !== null && ids.has(rule.folderId)).map(({ id, name }) => ({ id, name }));
+}
+
+/** Clears folder destinations of this folder and its subfolders; store rules left without a destination are switched off. */
+export async function clearFolderFromRules(db: AppDatabase, folderId: string): Promise<{ rules: number; disabled: number }> {
+	const [folder] = await db.select({ id: folders.id, mailboxId: folders.mailboxId }).from(folders).where(eq(folders.id, folderId)).limit(1);
+	if (!folder) return { rules: 0, disabled: 0 };
+	const rows = await mailboxFolders(db, folder.mailboxId);
+	const ids = new Set(subtreeIds(rows, folderId));
+	const candidates = await db.select(selectRule).from(routingRules).where(isNotNull(routingRules.folderId));
+	let rules = 0;
+	let disabled = 0;
+	for (const rule of candidates) {
+		if (!rule.folderId || !ids.has(rule.folderId)) continue;
+		const labels = parseRuleLabelIds(rule.labelIds);
+		const disable = rule.action === "store" && labels.length === 0;
+		await db.update(routingRules).set({ folderId: null, ...(disable ? { enabled: false } : {}) }).where(eq(routingRules.id, rule.id));
+		rules += 1;
+		if (disable && rule.enabled) disabled += 1;
+	}
+	return { rules, disabled };
+}
+
 /** All folders of a mailbox in display order. */
 export async function listFolders(db: AppDatabase, mailboxId: string): Promise<Folder[]> {
 	return mailboxFolders(db, mailboxId);
@@ -108,17 +164,113 @@ export async function createFolder(db: AppDatabase, input: NewFolder): Promise<F
 	const siblings = rows.filter((row) => (row.parentId ?? null) === parentId);
 	const sortOrder = siblings.reduce((max, row) => Math.max(max, row.sortOrder), -1) + 1;
 	const id = newId("fld");
-	await db.insert(folders).values({
-		id,
-		userId: input.userId,
-		mailboxId: input.mailboxId,
-		name,
-		color,
-		parentId,
-		sortOrder,
-	});
+	try {
+		await db.insert(folders).values({
+			id,
+			userId: input.userId,
+			mailboxId: input.mailboxId,
+			name,
+			color,
+			parentId,
+			siblingKey: folderSiblingKey(parentId, name),
+			sortOrder,
+		});
+	} catch (error) {
+		if (isUniqueConstraintError(error)) throw new FolderError("name_taken", "A folder with that name already exists here");
+		throw error;
+	}
 	const [created] = await db.select(selectFolder).from(folders).where(eq(folders.id, id)).limit(1);
 	return created;
+}
+
+/**
+ * The update is one conditional statement: the new parent must exist in the mailbox,
+ * must not be the folder or one of its descendants, the moved subtree must stay
+ * within the depth limit, and no sibling may have the same name. The unique
+ * sibling index settles any remaining race between concurrent requests.
+ */
+async function updateFolderRow(
+	db: AppDatabase,
+	id: string,
+	mailboxId: string,
+	values: { name: string; color: string; parentId: string | null; siblingKey: string; sortOrder: number },
+): Promise<boolean> {
+	const { name, color, parentId, siblingKey, sortOrder } = values;
+	const depthCap = MAX_FOLDER_DEPTH + 1;
+	const siblings = sql`NOT EXISTS (SELECT 1 FROM folders f WHERE f.mailbox_id = ${mailboxId} AND f.id <> ${id} AND f.sibling_key = ${siblingKey})`;
+	const query = parentId === null
+		? sql`
+			UPDATE folders SET parent_id = NULL, name = ${name}, color = ${color}, sibling_key = ${siblingKey}, sort_order = ${sortOrder}
+			WHERE id = ${id} AND mailbox_id = ${mailboxId}
+				AND EXISTS (
+					SELECT 1 FROM (
+						WITH RECURSIVE descendants(id, depth) AS (
+							SELECT id, 1 FROM folders WHERE id = ${id}
+							UNION ALL
+							SELECT c.id, descendants.depth + 1 FROM folders c JOIN descendants ON c.parent_id = descendants.id
+							WHERE c.mailbox_id = ${mailboxId} AND descendants.depth < ${depthCap}
+						)
+						SELECT 1 AS ok WHERE (SELECT COALESCE(MAX(depth), 1) FROM descendants) <= ${MAX_FOLDER_DEPTH}
+					) checks WHERE ok = 1
+				)
+				AND ${siblings}
+		`
+		: sql`
+			UPDATE folders SET parent_id = ${parentId}, name = ${name}, color = ${color}, sibling_key = ${siblingKey}, sort_order = ${sortOrder}
+			WHERE id = ${id} AND mailbox_id = ${mailboxId}
+				AND EXISTS (SELECT 1 FROM folders p WHERE p.id = ${parentId} AND p.mailbox_id = ${mailboxId})
+				AND EXISTS (
+					SELECT 1 FROM (
+						WITH RECURSIVE ancestors(id, depth) AS (
+							SELECT id, 1 FROM folders WHERE id = ${parentId} AND mailbox_id = ${mailboxId}
+							UNION ALL
+							SELECT p.id, ancestors.depth + 1 FROM folders p JOIN ancestors ON p.id = (SELECT parent_id FROM folders WHERE id = ancestors.id)
+							WHERE p.mailbox_id = ${mailboxId} AND ancestors.depth < ${depthCap}
+						), descendants(id, depth) AS (
+							SELECT id, 1 FROM folders WHERE id = ${id}
+							UNION ALL
+							SELECT c.id, descendants.depth + 1 FROM folders c JOIN descendants ON c.parent_id = descendants.id
+							WHERE c.mailbox_id = ${mailboxId} AND descendants.depth < ${depthCap}
+						)
+						SELECT 1 AS ok
+						WHERE NOT EXISTS (SELECT 1 FROM ancestors WHERE id = ${id})
+							AND (SELECT COALESCE(MAX(depth), 0) FROM ancestors) + (SELECT COALESCE(MAX(depth), 1) FROM descendants) <= ${MAX_FOLDER_DEPTH}
+					) checks WHERE ok = 1
+				)
+				AND ${siblings}
+		`;
+	const result: unknown = await db.run(query);
+	if (result && typeof result === "object") {
+		if ("meta" in result && result.meta && typeof result.meta === "object" && "changes" in result.meta) return Number(result.meta.changes) > 0;
+		if ("rowsAffected" in result) return Number(result.rowsAffected) > 0;
+	}
+	return false;
+}
+
+async function folderUpdateError(
+	db: AppDatabase,
+	id: string,
+	parentId: string | null,
+	name: string,
+): Promise<FolderError> {
+	const [existing] = await db.select(selectFolder).from(folders).where(eq(folders.id, id)).limit(1);
+	if (!existing) return new FolderError("not_found", "Folder not found");
+	const rows = await mailboxFolders(db, existing.mailboxId);
+	if (parentId !== null) {
+		if (parentId === id) return new FolderError("loop", "A folder cannot be inside itself");
+		if (!rows.some((row) => row.id === parentId)) return new FolderError("not_found", "Parent folder not found");
+		if (ancestorChain(rows, parentId).includes(id)) return new FolderError("loop", "A folder cannot be moved into its own subtree");
+		if (ancestorChain(rows, parentId).length + subtreeDepth(rows, id) > MAX_FOLDER_DEPTH) {
+			return new FolderError("too_deep", `Folders can be nested at most ${MAX_FOLDER_DEPTH} levels deep`);
+		}
+	} else if (subtreeDepth(rows, id) > MAX_FOLDER_DEPTH) {
+		return new FolderError("too_deep", `Folders can be nested at most ${MAX_FOLDER_DEPTH} levels deep`);
+	}
+	if (rows.some((row) => row.id !== id && (row.parentId ?? null) === parentId && sameName(row.name, name))) {
+		return new FolderError("name_taken", "A folder with that name already exists here");
+	}
+	// The conditional update matched nothing for another race (for example a parent moved away).
+	return new FolderError("not_found", "Folder not found");
 }
 
 export async function updateFolder(db: AppDatabase, id: string, patch: FolderUpdate): Promise<Folder> {
@@ -143,8 +295,22 @@ export async function updateFolder(db: AppDatabase, id: string, patch: FolderUpd
 	if (rows.some((row) => row.id !== id && (row.parentId ?? null) === parentId && sameName(row.name, name))) {
 		throw new FolderError("name_taken", "A folder with that name already exists here");
 	}
-	await db.update(folders).set({ name, color, parentId, sortOrder }).where(eq(folders.id, id));
+	let changed: boolean;
+	try {
+		changed = await updateFolderRow(db, id, existing.mailboxId, {
+			name,
+			color,
+			parentId,
+			siblingKey: folderSiblingKey(parentId, name),
+			sortOrder,
+		});
+	} catch (error) {
+		if (isUniqueConstraintError(error)) throw new FolderError("name_taken", "A folder with that name already exists here");
+		throw error;
+	}
+	if (!changed) throw await folderUpdateError(db, id, parentId, name);
 	const [updated] = await db.select(selectFolder).from(folders).where(eq(folders.id, id)).limit(1);
+	if (!updated) throw new FolderError("not_found", "Folder not found");
 	return updated;
 }
 
@@ -152,7 +318,7 @@ export async function updateFolder(db: AppDatabase, id: string, patch: FolderUpd
  * Deletes a folder and its subfolders. Their mail goes to the archive or the
  * trash, as chosen; no message is deleted and labels stay on the messages.
  */
-export async function deleteFolder(db: AppDatabase, id: string, options: { mailTo?: "archive" | "trash" } = {}): Promise<{ deleted: string[]; moved: number }> {
+export async function deleteFolder(db: AppDatabase, id: string, options: { mailTo?: "archive" | "trash" } = {}): Promise<{ deleted: string[]; moved: number; rules: number; disabled: number }> {
 	const [folder] = await db.select(selectFolder).from(folders).where(eq(folders.id, id)).limit(1);
 	if (!folder) throw new FolderError("not_found", "Folder not found");
 	const rows = await mailboxFolders(db, folder.mailboxId);
@@ -168,6 +334,7 @@ export async function deleteFolder(db: AppDatabase, id: string, options: { mailT
 			queue.push(row.id);
 		}
 	}
+	const clearedRules = await clearFolderFromRules(db, id);
 	const status = options.mailTo === "trash" ? "trash" : "archived";
 	let moved = 0;
 	for (let offset = 0; offset < ids.length; offset += 90) {
@@ -180,9 +347,10 @@ export async function deleteFolder(db: AppDatabase, id: string, options: { mailT
 		moved += updated.length;
 	}
 	for (let offset = 0; offset < ids.length; offset += 90) {
-		await db.delete(folders).where(inArray(folders.id, ids.slice(offset, offset + 90)));
+		const chunk = ids.slice(offset, offset + 90);
+		await db.delete(folders).where(inArray(folders.id, chunk));
 	}
-	return { deleted: ids, moved };
+	return { deleted: ids, moved, rules: clearedRules.rules, disabled: clearedRules.disabled };
 }
 
 /** Finds or creates every folder of the path, one sibling level at a time. */
@@ -200,7 +368,18 @@ export async function ensureFolderPath(db: AppDatabase, mailboxId: string, segme
 		if (found) {
 			current = found;
 		} else {
-			current = await createFolder(db, { mailboxId, userId: mailbox.userId, name, parentId });
+			try {
+				current = await createFolder(db, { mailboxId, userId: mailbox.userId, name, parentId });
+			} catch (error) {
+				if (error instanceof FolderError && error.code === "name_taken") {
+					const again = await mailboxFolders(db, mailboxId);
+					const raced = again.find((row) => (row.parentId ?? null) === parentId && sameName(row.name, name));
+					if (!raced) throw error;
+					current = raced;
+				} else {
+					throw error;
+				}
+			}
 		}
 		parentId = current.id;
 	}

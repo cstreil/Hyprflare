@@ -1,16 +1,16 @@
 import { and, eq, inArray } from "drizzle-orm";
 import type { ConnectorProvider, MailHost } from "@mailflare/plugin-sdk/mail";
 import { getDb } from "@/db";
-import { domains, folders, mailboxes, messages } from "@/db/schema";
+import { domains, mailboxes, messages } from "@/db/schema";
 import { isEmailAppOn } from "@/lib/apps/mail-app";
 import { getEmailAddressList } from "@/lib/email/address";
 import { parseRawMime } from "@/lib/email/parse";
 import { readHeaderMap } from "@/lib/email/provider-trace";
 import { importMessagesToMailbox } from "@/lib/import/service";
 import type { ImportDestination } from "@/lib/import/destination-types";
+import { ensureFolderPath } from "@/lib/folders/service";
 import { applyFolderLabel } from "@/lib/labels/service";
 import { getMailboxDomainAddresses } from "@/lib/mailboxes/domain-addresses";
-import { newId } from "@/lib/ids";
 
 type Input = Parameters<MailHost["importMessage"]>[0];
 
@@ -81,13 +81,10 @@ export async function importProviderMessage(env: CloudflareEnv, provider: Connec
 async function labelImported(env: CloudflareEnv, mailbox: { id: string; ownerId: string }, name: string, providerMessageId: string | null): Promise<void> {
 	if (!providerMessageId) return;
 	const db = getDb(env);
-	const label = name.slice(0, 80);
-	const where = and(eq(folders.mailboxId, mailbox.id), eq(folders.name, label));
-	let [folder] = await db.select({ id: folders.id }).from(folders).where(where).limit(1);
-	if (!folder) {
-		await db.insert(folders).values({ id: newId("fld"), userId: mailbox.ownerId, mailboxId: mailbox.id, name: label }).onConflictDoNothing();
-		[folder] = await db.select({ id: folders.id }).from(folders).where(where).limit(1);
-	}
+	// A provider folder path becomes nested folders; invalid names leave the message archived.
+	const segments = name.split("/").map((segment) => segment.trim().slice(0, 80)).filter(Boolean);
+	if (segments.length === 0) return;
+	const folder = await ensureFolderPath(db, mailbox.id, segments).catch(() => null);
 	const [message] = await db.select({ id: messages.id, threadId: messages.threadId }).from(messages)
 		.where(and(eq(messages.mailboxId, mailbox.id), eq(messages.providerMessageId, providerMessageId)))
 		.limit(1);

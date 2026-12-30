@@ -101,7 +101,8 @@ export function getMessageActionPatch(
 				? { patch: { status: "spam", folderId: null } }
 				: { reason: "not_applicable" };
 		case "inbox":
-			return { patch: { status: "received", folderId: null, snoozedUntil: null } };
+			// Outbound mail returns to Sent; marking it received would hide it from every list.
+			return { patch: { status: message.direction === "outbound" ? "sent" : "received", folderId: null, snoozedUntil: null } };
 		case "folder": {
 			if (!input.folderId) return { reason: "invalid_target" };
 			// Drafts are not mail yet; archive, spam and trash can be filed again. The status

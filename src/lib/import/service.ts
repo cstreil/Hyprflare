@@ -1,4 +1,5 @@
 import { and, eq } from "drizzle-orm";
+import type { AppDatabase } from "@/db";
 import { getDb } from "@/db";
 import { messages } from "@/db/schema";
 import { storeMessageAttachments } from "@/lib/email/attachments";
@@ -6,9 +7,11 @@ import { deleteMessageWithObjects } from "@/lib/email/message-cleanup";
 import { buildSnippet, parseRawMime } from "@/lib/email/parse";
 import { resolveThreadId } from "@/lib/email/threading";
 import { upsertContactFromAddress } from "@/lib/contacts/service";
+import { ensureFolderPath } from "@/lib/folders/service";
 import { newId } from "@/lib/ids";
+import { createLabel, LabelError, listLabels, setMessageLabels } from "@/lib/labels/service";
 import { getImportMessagePlacement } from "./destination";
-import type { ImportDestination } from "./destination-types";
+import type { ImportDestination, ImportMessagePlacement } from "./destination-types";
 import { applyImportHints, getImportMessageHints } from "./message-hints-utils";
 import type { ImportMailboxResult, ImportMessageInput } from "./types";
 
@@ -32,6 +35,7 @@ export async function importMessagesToMailbox(
 				raw: message.raw,
 				read: message.read,
 				starred: message.starred,
+				labels: message.labels,
 			});
 			if (imported) {
 				result.imported += 1;
@@ -46,6 +50,36 @@ export async function importMessagesToMailbox(
 	return result;
 }
 
+/** Finds or creates the named labels in the mailbox; system-like names that the service refuses are skipped. */
+async function importLabelIds(db: AppDatabase, mailboxId: string, userId: string, names: string[]): Promise<string[]> {
+	const wanted = [...new Set(names.map((name) => name.trim()).filter((name) => name.length > 0 && name.length <= 80))];
+	if (wanted.length === 0) return [];
+	const rows = await listLabels(db, mailboxId);
+	const byName = new Map(rows.map((label) => [label.name.toLowerCase(), label.id]));
+	const ids: string[] = [];
+	for (const name of wanted) {
+		const key = name.toLowerCase();
+		let id = byName.get(key);
+		if (!id) {
+			try {
+				const created = await createLabel(db, { mailboxId, userId, name });
+				id = created.id;
+				byName.set(key, id);
+			} catch (error) {
+				if (error instanceof LabelError && (error.code === "name_taken" || error.code === "keyword_taken")) {
+					const again = await listLabels(db, mailboxId);
+					id = again.find((label) => label.name.toLowerCase() === key)?.id;
+					if (id) byName.set(key, id);
+				} else if (!(error instanceof LabelError && error.code === "name_invalid")) {
+					throw error;
+				}
+			}
+		}
+		if (id) ids.push(id);
+	}
+	return ids;
+}
+
 async function importMessageToMailbox(
 	env: CloudflareEnv,
 	input: {
@@ -56,11 +90,14 @@ async function importMessageToMailbox(
 		raw: ArrayBuffer;
 		read?: boolean;
 		starred?: boolean;
+		labels?: string[];
 	},
 ): Promise<boolean> {
 	const parsed = await parseRawMime(input.raw);
 	const db = getDb(env);
 	const providerMessageId = parsed.messageId ?? `import:${input.filename}:${input.raw.byteLength}`;
+	const hints = getImportMessageHints(input.raw);
+	const labelIds = await importLabelIds(db, input.mailboxId, input.userId, input.labels ?? hints.labels ?? []);
 
 	const [existing] = await db
 		.select({ id: messages.id, read: messages.read, starred: messages.starred })
@@ -68,12 +105,13 @@ async function importMessageToMailbox(
 		.where(and(eq(messages.mailboxId, input.mailboxId), eq(messages.providerMessageId, providerMessageId)))
 		.limit(1);
 	if (existing) {
-		// Re-imports only add read/starred state, so local changes are never undone.
+		// Re-imports only add read, starred and label state, so local changes are never undone.
 		const read = existing.read || input.read === true;
 		const starred = existing.starred || input.starred === true;
 		if (read !== existing.read || starred !== existing.starred) {
 			await db.update(messages).set({ read, starred }).where(eq(messages.id, existing.id));
 		}
+		if (labelIds.length > 0) await setMessageLabels(db, [existing.id], { add: labelIds, remove: [] });
 		return false;
 	}
 
@@ -82,8 +120,15 @@ async function importMessageToMailbox(
 	const fromAddr = parsed.fromAddr ?? "unknown";
 	const toAddr = parsed.toAddr ?? "";
 	const createdAt = parsed.date ?? new Date();
-	const hints = getImportMessageHints(input.raw);
-	const placement = getImportMessagePlacement(applyImportHints(input.destination, hints));
+	let placement: ImportMessagePlacement;
+	const defaultInbox = input.destination.type === "system" && input.destination.section === "inbox";
+	if (defaultInbox && hints.folderPath && hints.folderPath.length > 0) {
+		const folder = await ensureFolderPath(db, input.mailboxId, hints.folderPath);
+		const direction = hints.direction === "outbound" ? "outbound" : "inbound";
+		placement = { direction, status: direction === "outbound" ? "sent" : "received", folderId: folder.id };
+	} else {
+		placement = getImportMessagePlacement(applyImportHints(input.destination, hints));
+	}
 	const read = input.read ?? hints.read ?? placement.direction === "outbound";
 	const starred = input.starred ?? hints.starred ?? false;
 
@@ -123,6 +168,7 @@ async function importMessageToMailbox(
 			httpMetadata: { contentType: "message/rfc822" },
 		});
 		await storeMessageAttachments(env, messageId, parsed.attachments, { validate: false });
+		if (labelIds.length > 0) await setMessageLabels(db, [messageId], { add: labelIds, remove: [] });
 	} catch (error) {
 		await deleteMessageWithObjects(env, db, messageId, rawR2Key);
 		throw error;

@@ -153,6 +153,14 @@ export function encodeImapMailboxName(value: string): string {
 	});
 }
 
+/** Delimiter of a LIST response line, or null when NIL or not a LIST line. */
+export function parseListDelimiter(line: string): string | null {
+	const match = line.match(/^\* LIST\s+\([^\)]*\)\s+(?:"((?:\\.|[^"])*)"|NIL)\s+/i);
+	if (!match || match[1] === undefined) return null;
+	const value = match[1].replace(/\\"/g, '"').replace(/\\\\/g, "\\");
+	return value || null;
+}
+
 export function parseListMailboxName(line: string, literal?: string): string | null {
 	const match = line.match(/^\* LIST\s+\([^\)]*\)\s+(?:"[^"]*"|NIL)\s+(.+)$/i);
 	if (!match?.[1]) return null;

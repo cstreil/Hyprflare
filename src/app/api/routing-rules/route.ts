@@ -7,7 +7,7 @@ import { requireUser } from "@/lib/auth/cookies";
 import { newId } from "@/lib/ids";
 import { getMailboxAccessLevel } from "@/lib/mailboxes/access";
 import { routingRuleSchema } from "@/lib/validators";
-import { resolveRuleTarget } from "./utils";
+import { parseRuleLabelIds, resolveRuleTarget } from "@/lib/email/routing";
 import { readJsonObject } from "@/lib/http/request";
 import { getSessionTokenFromRequestHeaders } from "@/lib/auth/session";
 import { authorizeSecurityChange } from "@/lib/auth/webauthn/authorize";
@@ -34,7 +34,9 @@ export async function GET(request: Request) {
 		.select()
 		.from(routingRules)
 		.where(and(eq(routingRules.mailboxId, mailboxId), eq(routingRules.scope, "mailbox")));
-	return NextResponse.json({ rules: rows });
+	return NextResponse.json({
+		rules: rows.map((row) => ({ ...row, labelIds: parseRuleLabelIds(row.labelIds) })),
+	});
 }
 
 export async function POST(request: Request) {
@@ -76,7 +78,7 @@ export async function POST(request: Request) {
 		action: target.action,
 		mailboxId: mailbox.id,
 		folderId: target.folderId,
-		labelId: target.labelId,
+		labelIds: JSON.stringify(target.labelIds),
 		forwardTo: target.forwardTo,
 		keepCopy: target.keepCopy,
 		priority: parsed.data.priority,
@@ -84,5 +86,5 @@ export async function POST(request: Request) {
 
 	await recordActivity(env, { type: "routing_rule.created", actorUserId: user.id, mailboxId: mailbox.id, metadata: { ruleId: id }, request });
 
-	return NextResponse.json({ id, ...parsed.data });
+	return NextResponse.json({ id, ...parsed.data, folderId: target.folderId, labelIds: target.labelIds });
 }

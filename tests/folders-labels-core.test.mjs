@@ -6,12 +6,14 @@ import { memoryBucket } from "./helpers/memory-bucket.mjs";
 const { app, newDatabase } = await loadApp("folders-labels-core", `
 	export {
 		FolderError, MAX_FOLDER_DEPTH, MAX_FOLDER_COUNT, createFolder, updateFolder, deleteFolder, ensureFolderPath, listFolders,
+		rulesUsingFolder, clearFolderFromRules,
 	} from "./src/lib/folders/service.ts";
 	export {
 		buildFolderTree, orderFolders, folderPathText, folderPathSegments, subtreeIds, unreadInSubtree, allowedDropTargets, canDropFolder, maxFolderDepth,
 	} from "./src/lib/folders/tree.ts";
 	export {
 		LabelError, labelKeyword, listLabels, createLabel, updateLabel, deleteLabel, setMessageLabels, labelsForMessages, labelsForRows, countLabels, applyFolderLabel,
+		rulesUsingLabel, clearLabelFromRules,
 	} from "./src/lib/labels/service.ts";
 	export { inSystemFolder, inFolder, placeOf } from "./src/lib/messages/place.ts";
 	export { applyMessageActionForUser, undoMessageActionForUser, MessageActionError } from "./src/lib/messages/actions/service.ts";
@@ -157,7 +159,7 @@ test("label service makes unique keywords, keeps them on rename, and labels sing
 	]);
 	assert.equal(grouped.get("m2").length, 2);
 	const byThreadId = await app.labelsForRows(db, [{ id: "m1", mailboxId: "mb1", threadId: "t1" }]);
-	assert.equal(byThreadId.get("m1").length, 2);
+	assert.equal(byThreadId.get("m1").length, 1, "a row without threadMessageIds shows only its own labels");
 	await app.deleteLabel(db, first.id);
 	assert.equal(sqlite.prepare("SELECT count(*) AS n FROM message_labels WHERE label_id = ?").get(first.id).n, 0);
 });
@@ -253,8 +255,8 @@ test("place invariant: every action and rule leaves each message in exactly one 
 			('m6', 'owner', 'mb1', 'outbound', 'owner@example.test', 'a@b.test', 'draft', NULL, 6),
 			('m7', 'owner', 'mb1', 'inbound', 'a@b.test', 'owner@example.test', 'received', 'f1', 7),
 			('m8', 'owner', 'mb1', 'outbound', 'owner@example.test', 'a@b.test', 'sent', 'f1', 8);
-		INSERT INTO routing_rules (id, user_id, domain_id, scope, name, enabled, pattern, match_field, match_operator, match_value, mailbox_id, folder_id, label_id, action, priority, created_at)
-		VALUES ('r1', 'owner', 'd1', 'mailbox', 'R', 1, 'a@b.test', 'email', 'contains', 'a@b.test', 'mb1', 'f1', 'l1', 'store', 0, 1);
+		INSERT INTO routing_rules (id, user_id, domain_id, scope, name, enabled, pattern, match_field, match_operator, match_value, mailbox_id, folder_id, label_ids, action, priority, created_at)
+		VALUES ('r1', 'owner', 'd1', 'mailbox', 'R', 1, 'a@b.test', 'email', 'contains', 'a@b.test', 'mb1', 'f1', '["l1"]', 'store', 0, 1);
 	`);
 	const conditions = {
 		inbox: "status = 'received' AND folder_id IS NULL",
@@ -315,9 +317,160 @@ test("place invariant: every action and rule leaves each message in exactly one 
 	const destination = await app.resolveInboxRuleDestination(db, {
 		mailboxId: "mb1", toAddress: "owner@example.test", fromAddress: "a@b.test", subject: "Hi", content: "Hi", headers: null,
 	});
-	assert.deepEqual(destination, { status: "received", folderId: "f1", labelId: "l1" });
+	assert.deepEqual(destination, { status: "received", folderId: "f1", labelIds: ["l1"] });
 	// Apply the rule to a new message: the folder decides its place, the label is added beside it.
 	sqlite.exec("INSERT INTO messages (id, user_id, mailbox_id, direction, from_addr, to_addr, status, folder_id, created_at) VALUES ('m9', 'owner', 'mb1', 'inbound', 'a@b.test', 'owner@example.test', 'received', 'f1', 9)");
 	sqlite.exec("INSERT INTO message_labels (label_id, message_id, mailbox_id, created_at) VALUES ('l1', 'm9', 'mb1', 9)");
 	check();
+});
+
+test("applyFolderLabel files only archived mail without a folder and leaves the rest of the thread alone", async (t) => {
+	const { db, sqlite } = await fixture(t);
+	sqlite.exec(`
+		INSERT INTO folders (id, user_id, mailbox_id, name, color, created_at) VALUES ('work', 'owner', 'mb1', 'Work', '#2563eb', 1);
+		INSERT INTO messages (id, user_id, mailbox_id, direction, from_addr, to_addr, status, folder_id, private_draft, thread_id, created_at) VALUES
+			('inbox', 'owner', 'mb1', 'inbound', 'a@b.test', 'owner@example.test', 'received', NULL, 0, 't1', 1),
+			('archived', 'owner', 'mb1', 'inbound', 'a@b.test', 'owner@example.test', 'archived', NULL, 0, 't1', 2),
+			('archived-out', 'owner', 'mb1', 'outbound', 'owner@example.test', 'a@b.test', 'archived', NULL, 0, 't1', 3),
+			('trashed', 'owner', 'mb1', 'inbound', 'a@b.test', 'owner@example.test', 'trash', NULL, 0, 't1', 4),
+			('spam', 'owner', 'mb1', 'inbound', 'a@b.test', 'owner@example.test', 'spam', NULL, 0, 't1', 5),
+			('draft', 'owner', 'mb1', 'outbound', 'owner@example.test', 'a@b.test', 'draft', NULL, 0, 't1', 6),
+			('hidden-draft', 'owner', 'mb1', 'outbound', 'owner@example.test', 'a@b.test', 'archived', NULL, 1, 't1', 7),
+			('filed', 'owner', 'mb1', 'inbound', 'a@b.test', 'owner@example.test', 'received', 'work', 0, 't1', 8),
+			('other-thread', 'owner', 'mb1', 'inbound', 'a@b.test', 'owner@example.test', 'archived', NULL, 0, 't2', 9);
+	`);
+	await app.applyFolderLabel(db, "mb1", "t1", "work");
+	const row = (id) => ({ ...sqlite.prepare("SELECT status, folder_id FROM messages WHERE id = ?").get(id) });
+	assert.deepEqual(row("inbox"), { status: "received", folder_id: null });
+	assert.deepEqual(row("archived"), { status: "received", folder_id: "work" });
+	assert.deepEqual(row("archived-out"), { status: "sent", folder_id: "work" });
+	assert.deepEqual(row("trashed"), { status: "trash", folder_id: null });
+	assert.deepEqual(row("spam"), { status: "spam", folder_id: null });
+	assert.deepEqual(row("draft"), { status: "draft", folder_id: null });
+	assert.deepEqual(row("hidden-draft"), { status: "archived", folder_id: null });
+	assert.deepEqual(row("filed"), { status: "received", folder_id: "work" });
+	assert.deepEqual(row("other-thread"), { status: "archived", folder_id: null });
+});
+
+test("rules using a label or folder are listed, cleaned and switched off when left without a destination", async (t) => {
+	const { db, sqlite } = await fixture(t);
+	sqlite.exec(`
+		INSERT INTO folders (id, user_id, mailbox_id, name, color, parent_id, created_at) VALUES
+			('f1', 'owner', 'mb1', 'F1', '#2563eb', NULL, 1),
+			('f2', 'owner', 'mb1', 'F2', '#2563eb', 'f1', 2);
+		INSERT INTO labels (id, user_id, mailbox_id, name, color, keyword, sort_order, created_at) VALUES
+			('l1', 'owner', 'mb1', 'L1', '#2563eb', 'l1', 0, 1),
+			('l2', 'owner', 'mb1', 'L2', '#2563eb', 'l2', 1, 1);
+		INSERT INTO routing_rules (id, user_id, domain_id, scope, name, enabled, pattern, mailbox_id, folder_id, label_ids, action, priority, created_at) VALUES
+			('r1', 'owner', 'd1', 'mailbox', 'Both', 1, 'a@b.test', 'mb1', 'f2', '["l1"]', 'store', 0, 1),
+			('r2', 'owner', 'd1', 'mailbox', 'LabelOnly', 1, 'a@b.test', 'mb1', NULL, '["l1"]', 'store', 0, 2),
+			('r3', 'owner', 'd1', 'mailbox', 'TwoLabels', 1, 'a@b.test', 'mb1', NULL, '["l1","l2"]', 'store', 0, 3),
+			('r4', 'owner', 'd1', 'mailbox', 'Forward', 1, 'a@b.test', 'mb1', 'f1', '[]', 'forward', 0, 4);
+	`);
+	assert.deepEqual((await app.rulesUsingLabel(db, "l1")).map((rule) => rule.id).sort(), ["r1", "r2", "r3"]);
+	assert.deepEqual(await app.clearLabelFromRules(db, "l1"), { rules: 3, disabled: 1 });
+	const rule = (id) => ({ ...sqlite.prepare("SELECT enabled, folder_id, label_ids FROM routing_rules WHERE id = ?").get(id) });
+	assert.equal(rule("r1").enabled, 1);
+	assert.equal(rule("r1").folder_id, "f2");
+	assert.equal(rule("r2").enabled, 0, "a store rule with no destination is switched off");
+	assert.equal(rule("r3").enabled, 1);
+	assert.deepEqual(JSON.parse(rule("r3").label_ids), ["l2"]);
+	assert.deepEqual((await app.rulesUsingFolder(db, "f1")).map((item) => item.id).sort(), ["r1", "r4"], "subfolders count too");
+	assert.deepEqual(await app.clearFolderFromRules(db, "f1"), { rules: 2, disabled: 1 });
+	assert.equal(rule("r1").enabled, 0);
+	assert.equal(rule("r4").enabled, 1);
+	assert.equal(rule("r4").folder_id, null);
+
+	// Deleting a folder or label also cleans its rules and reports the counts.
+	const deletedFolder = await app.createFolder(db, { mailboxId: "mb1", userId: "owner", name: "Rules" });
+	const deletedLabel = await app.createLabel(db, { mailboxId: "mb1", userId: "owner", name: "Rules Label" });
+	sqlite.exec(`
+		INSERT INTO routing_rules (id, user_id, domain_id, scope, name, enabled, pattern, mailbox_id, folder_id, label_ids, action, priority, created_at) VALUES
+			('r5', 'owner', 'd1', 'mailbox', 'FolderRule', 1, 'a@b.test', 'mb1', '${deletedFolder.id}', '[]', 'store', 0, 5),
+			('r6', 'owner', 'd1', 'mailbox', 'LabelRule', 1, 'a@b.test', 'mb1', NULL, '${JSON.stringify([deletedLabel.id])}', 'store', 0, 6);
+	`);
+	assert.deepEqual(await app.deleteLabel(db, deletedLabel.id), { rules: 1, disabled: 1 });
+	assert.deepEqual(await app.deleteFolder(db, deletedFolder.id), { deleted: [deletedFolder.id], moved: 0, rules: 1, disabled: 1 });
+});
+
+test("outbound mail returns to Sent when moved to the inbox", async (t) => {
+	const { db, sqlite, env } = await fixture(t);
+	sqlite.exec(`
+		INSERT INTO folders (id, user_id, mailbox_id, name, color, created_at) VALUES ('f1', 'owner', 'mb1', 'F1', '#2563eb', 1);
+		INSERT INTO messages (id, user_id, mailbox_id, direction, from_addr, to_addr, status, folder_id, created_at) VALUES
+			('filed-sent', 'owner', 'mb1', 'outbound', 'owner@example.test', 'a@b.test', 'sent', 'f1', 1),
+			('archived-out', 'owner', 'mb1', 'outbound', 'owner@example.test', 'a@b.test', 'archived', NULL, 2);
+	`);
+	const user = { id: "owner", role: "user" };
+	const result = await app.applyMessageActionForUser(env, user, { action: "inbox", messageIds: ["filed-sent", "archived-out"] });
+	assert.equal(result.applied.length, 2);
+	assert.deepEqual(sqlite.prepare("SELECT status, folder_id FROM messages WHERE id = 'filed-sent'").get(), { status: "sent", folder_id: null });
+	assert.deepEqual(sqlite.prepare("SELECT status, folder_id FROM messages WHERE id = 'archived-out'").get(), { status: "sent", folder_id: null });
+	assert.deepEqual(app.placeOf({ status: "sent", folderId: null, direction: "outbound" }), { kind: "system", folder: "sent" });
+});
+
+test("concurrent folder moves and creates keep the tree free of loops and duplicate siblings", async (t) => {
+	const { db } = await fixture(t);
+	const a = await app.createFolder(db, { mailboxId: "mb1", userId: "owner", name: "A" });
+	const b = await app.createFolder(db, { mailboxId: "mb1", userId: "owner", name: "B" });
+	const moved = await Promise.allSettled([
+		app.updateFolder(db, a.id, { parentId: b.id }),
+		app.updateFolder(db, b.id, { parentId: a.id }),
+	]);
+	assert.equal(moved.filter((result) => result.status === "fulfilled").length, 1);
+	const rejected = moved.find((result) => result.status === "rejected");
+	assert.equal(rejected.reason.code, "loop");
+	const rows = await app.listFolders(db, "mb1");
+	const byId = new Map(rows.map((row) => [row.id, row]));
+	for (const row of rows) {
+		const seen = new Set();
+		let current = row;
+		while (current.parentId) {
+			assert.equal(seen.has(current.id), false, "no folder loop");
+			seen.add(current.id);
+			current = byId.get(current.parentId);
+		}
+	}
+	const parent = await app.createFolder(db, { mailboxId: "mb1", userId: "owner", name: "Parent" });
+	const created = await Promise.allSettled(Array.from({ length: 5 }, (_, index) =>
+		app.createFolder(db, { mailboxId: "mb1", userId: "owner", name: index % 2 ? "Sibling" : " sibling " , parentId: parent.id })));
+	assert.equal(created.filter((result) => result.status === "fulfilled").length, 1, "one unique sibling wins");
+	for (const result of created.filter((item) => item.status === "rejected")) assert.equal(result.reason.code, "name_taken");
+	assert.equal((await app.listFolders(db, "mb1")).filter((row) => row.parentId === parent.id).length, 1);
+
+	const first = await app.createFolder(db, { mailboxId: "mb1", userId: "owner", name: "First" });
+	const second = await app.createFolder(db, { mailboxId: "mb1", userId: "owner", name: "Second" });
+	const renamed = await Promise.allSettled([
+		app.updateFolder(db, first.id, { name: "Same" }),
+		app.updateFolder(db, second.id, { name: "Same" }),
+	]);
+	assert.equal(renamed.filter((result) => result.status === "fulfilled").length, 1);
+	assert.equal(renamed.find((result) => result.status === "rejected").reason.code, "name_taken");
+
+	let parentId = null;
+	let root;
+	let bottom;
+	for (let level = 0; level < 10; level += 1) {
+		bottom = await app.createFolder(db, { mailboxId: "mb1", userId: "owner", name: `Level ${level}`, parentId });
+		root ??= bottom;
+		parentId = bottom.id;
+	}
+	const loose = await app.createFolder(db, { mailboxId: "mb1", userId: "owner", name: "Loose" });
+	await assert.rejects(app.updateFolder(db, loose.id, { parentId }), (error) => error.code === "too_deep");
+	await assert.rejects(app.updateFolder(db, root.id, { parentId: bottom.id }), (error) => error.code === "loop");
+});
+
+test("applyFolderLabel restores an external account's folder from its migrated label twin", async (t) => {
+	const { db, sqlite } = await fixture(t);
+	sqlite.exec(`
+		INSERT INTO labels (id, user_id, mailbox_id, name, color, keyword, sort_order, created_at) VALUES
+			('lbl_old', 'owner', 'mb1', 'Old Work', '#16a34a', 'old-work', 0, 1);
+		INSERT INTO messages (id, user_id, mailbox_id, direction, from_addr, to_addr, status, folder_id, thread_id, created_at) VALUES
+			('twin-msg', 'owner', 'mb1', 'inbound', 'a@b.test', 'owner@example.test', 'archived', NULL, 'twin', 1);
+	`);
+	await app.applyFolderLabel(db, "mb1", "twin", "old");
+	assert.deepEqual(sqlite.prepare("SELECT id, name, color, sibling_key FROM folders WHERE id = 'old'").all(), [
+		{ id: "old", name: "Old Work", color: "#16a34a", sibling_key: "/old work" },
+	]);
+	assert.deepEqual({ ...sqlite.prepare("SELECT status, folder_id FROM messages WHERE id = 'twin-msg'").get() }, { status: "received", folder_id: "old" });
 });

@@ -298,9 +298,10 @@ export const contactDetails = sqliteTable("contact_details", {
 });
 
 /**
- * A real folder of a mailbox. Folders nest through `parent_id`; sibling names
- * are unique ignoring case, checked by the folder service because SQL treats
- * null parents as different rows. `sort_order` keeps the person's order.
+ * A real folder of a mailbox. Folders nest through `parent_id`; `sibling_key`
+ * is the parent id and lower-cased name, kept by the folder service so the
+ * unique index per mailbox rejects concurrent duplicate sibling names.
+ * `sort_order` keeps the person's order.
  */
 export const folders = sqliteTable(
 	"folders",
@@ -315,6 +316,7 @@ export const folders = sqliteTable(
 		name: text("name").notNull(),
 		color: text("color").notNull().default("#2563eb"),
 		parentId: text("parent_id").references((): AnySQLiteColumn => folders.id, { onDelete: "cascade" }),
+		siblingKey: text("sibling_key"),
 		sortOrder: integer("sort_order").notNull().default(0),
 		createdAt: timestamp("created_at")
 			.notNull()
@@ -324,6 +326,7 @@ export const folders = sqliteTable(
 		index("folders_parent_idx").on(t.parentId),
 		index("folders_user_idx").on(t.userId),
 		index("folders_mailbox_idx").on(t.mailboxId),
+		uniqueIndex("folders_mailbox_sibling_idx").on(t.mailboxId, t.siblingKey),
 	],
 );
 
@@ -423,7 +426,7 @@ export const jmapChanges = sqliteTable(
 	{
 		seq: autoId("seq"),
 		mailboxId: text("mailbox_id").notNull(),
-		objectType: text("object_type", { enum: ["email", "mailbox"] }).notNull(),
+		objectType: text("object_type", { enum: ["email", "mailbox", "label"] }).notNull(),
 		objectId: text("object_id").notNull(),
 		threadId: text("thread_id"),
 		// "hidden" marks a message that stopped being visible to everyone but its author (a scheduled send
@@ -1510,7 +1513,8 @@ export const routingRules = sqliteTable(
 		matchValue: text("match_value").notNull().default(""),
 		mailboxId: text("mailbox_id").references(() => mailboxes.id, { onDelete: "set null" }),
 		folderId: text("folder_id").references(() => folders.id, { onDelete: "set null" }),
-		labelId: text("label_id").references(() => labels.id, { onDelete: "set null" }),
+		/** JSON array of label ids the rule adds; empty when none. */
+		labelIds: text("label_ids").notNull().default("[]"),
 		action: text("action", { enum: ["store", "forward", "reject", "spam", "trash"] }).notNull().default("store"),
 		forwardTo: text("forward_to"),
 		// Forward actions drop the message by default; keepCopy also delivers it to the mailbox.
@@ -1529,7 +1533,6 @@ export const routingRules = sqliteTable(
 		index("routing_rules_priority_idx").on(t.priority),
 		index("routing_rules_user_idx").on(t.userId),
 		index("routing_rules_folder_idx").on(t.folderId),
-		index("routing_rules_label_idx").on(t.labelId),
 	],
 );
 

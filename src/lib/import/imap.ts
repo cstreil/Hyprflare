@@ -7,6 +7,7 @@ import {
 	isTaggedCompletion,
 	parseFetchFlags,
 	parseListMailboxName,
+	parseListDelimiter,
 	parseSearchUids,
 	quoteImapString,
 	selectImapUidBatch,
@@ -265,7 +266,7 @@ export async function fetchImapMessages(input: ImapImportInput): Promise<ImapFet
 	}
 }
 
-export async function listImapFolders(input: Omit<ImapImportInput, "folder" | "limit" | "offset">): Promise<string[]> {
+export async function listImapFolderListing(input: Omit<ImapImportInput, "folder" | "limit" | "offset">): Promise<{ folders: string[]; delimiter: string | null }> {
 	assertSafeImapHost(input.host);
 	await assertImapHostResolvesPublic(input.host);
 	const connect = await getCloudflareSocketConnect();
@@ -279,8 +280,14 @@ export async function listImapFolders(input: Omit<ImapImportInput, "folder" | "l
 		await imap.command(`LOGIN ${quoteImapString(input.username)} ${quoteImapString(input.password)}`);
 		const lines = await imap.command('LIST "" "*"');
 		await imap.command("LOGOUT").catch(() => undefined);
-		return Array.from(new Set(lines.map((line, index) => parseListMailboxName(line, lines[index + 1])).filter((name): name is string => !!name)));
+		const folders = Array.from(new Set(lines.map((line, index) => parseListMailboxName(line, lines[index + 1])).filter((name): name is string => !!name)));
+		const delimiter = lines.map(parseListDelimiter).find((value) => value !== null) ?? null;
+		return { folders, delimiter };
 	} finally {
 		await imap.close();
 	}
+}
+
+export async function listImapFolders(input: Omit<ImapImportInput, "folder" | "limit" | "offset">): Promise<string[]> {
+	return (await listImapFolderListing(input)).folders;
 }

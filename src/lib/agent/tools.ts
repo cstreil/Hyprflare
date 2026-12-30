@@ -9,12 +9,12 @@ import { getAuthorizedSenderAddress } from "@/lib/email/sender";
 import { buildReplyReferences, formatMessageIdHeader, parseMessageIdList } from "@/lib/email/threading";
 import { getMailboxAccessLevel } from "@/lib/mailboxes/access";
 import { inSystemFolder } from "@/lib/messages/place";
-import { buildSearchConditions } from "@/lib/search/conditions";
+import { buildSearchConditionsForScope } from "@/lib/search/conditions";
 import { newId } from "@/lib/ids";
 import { deleteMessageWithObjects } from "@/lib/email/message-cleanup";
 import { listMessageAttachments } from "@/lib/email/attachments";
 import { htmlToReadableText } from "@/lib/email/reply-content-utils";
-import { updateMessageStatusForUser } from "@/lib/user";
+import { applyMessageActionForUser } from "@/lib/messages/actions/service";
 import type { AgentToolContext, EmailToolName } from "./types";
 import { getReplyRecipients } from "./reply";
 import { formatAgentDraftBody } from "./draft-format";
@@ -138,7 +138,9 @@ export async function runEmailTool(context: AgentToolContext, name: EmailToolNam
 		else if (folder === "inbox") conditions.push(inSystemFolder("inbox"));
 		else if (folder === "archived" || folder === "trash" || folder === "spam") conditions.push(eq(messages.status, folder));
 		else conditions.push(or(eq(messages.userId, context.user.id), eq(messages.direction, "inbound"))!);
-		if (name === "search_emails") conditions.push(...buildSearchConditions(input.query as string, context.timeZone));
+		if (name === "search_emails") {
+			conditions.push(...await buildSearchConditionsForScope(db, input.query as string, { timeZone: context.timeZone, mailboxIds: [context.mailboxId] }));
+		}
 		if (input.cursor) {
 			const cursor = await ownMessage(context, input.cursor as string, "Invalid pagination cursor. To start from the first page, omit cursor or set it to null. For subsequent pages, use only the nextCursor returned by list_emails for this mailbox and folder; never invent a cursor or use a page number or offset.");
 			conditions.push(or(lt(messages.createdAt, cursor.createdAt), and(eq(messages.createdAt, cursor.createdAt), lt(messages.id, cursor.id)))!);
@@ -207,10 +209,9 @@ export async function runEmailTool(context: AgentToolContext, name: EmailToolNam
 		if (rows.some((row) => row.status === "draft" || row.status === "sent")) throw new Error("Cannot move this message");
 		const destination = input.destination as string;
 		if (context.origin === "chat") return { action: name, status: "pending_approval", emailIds: ids, destination, emails: rows.map(publicMessage) };
-		for (const row of rows) {
-			const moved = await updateMessageStatusForUser(context.env, context.user, row.id, destination === "inbox" ? "received" : destination);
-			if (!moved) throw new Error("Message could not be moved");
-		}
+		const action = destination === "inbox" ? "inbox" : destination === "archived" ? "archive" : destination;
+		const result = await applyMessageActionForUser(context.env, context.user, { action: action as "inbox" | "archive" | "trash" | "spam", messageIds: ids });
+		if (result.skipped.some((item) => item.reason === "failed" || item.reason === "forbidden")) throw new Error("Message could not be moved");
 		return { emailIds: ids, destination, status: "approved" };
 	}
 	if (name === "discard_draft") {

@@ -53,11 +53,13 @@ test("labels are parsed, including quoted, folded and encoded ones", () => {
 	assert.deepEqual(parseGmailLabels(latin1("Subject: none\r\n\r\nX-Gmail-Labels: Inbox")), []);
 });
 
-test("labels map to sections, folders and read state", () => {
-	assert.deepEqual(mapGmailLabels(["Inbox", "Unread", "Newton"]), { destination: { type: "system", section: "inbox" }, read: false, starred: false });
+test("labels map to sections, folders and labels", () => {
+	assert.deepEqual(mapGmailLabels(["Inbox", "Unread", "Newton"]), { destination: { type: "system", section: "inbox" }, labels: ["Newton"], read: false, starred: false });
+	assert.deepEqual(mapGmailLabels(["Inbox", "Kunden", "Alt"]), { destination: { type: "system", section: "inbox" }, labels: ["Kunden", "Alt"], read: true, starred: false });
 	assert.deepEqual(mapGmailLabels(["Sent", "Inbox"]).destination, { type: "system", section: "sent" });
 	assert.deepEqual(mapGmailLabels(["Papierkorb", "Inbox"]).destination, { type: "system", section: "trash" });
-	assert.deepEqual(mapGmailLabels(["Archived", "Starred", "Important", "Newton/Doped"]), { destination: { type: "folder", name: "Newton/Doped" }, read: true, starred: true });
+	assert.deepEqual(mapGmailLabels(["Archived", "Starred", "Important", "Newton/Doped"]), { destination: { type: "folder", name: "Newton/Doped" }, labels: [], read: true, starred: true });
+	assert.deepEqual(mapGmailLabels(["Newton/Doped", "Kunden"]), { destination: { type: "folder", name: "Newton/Doped" }, labels: ["Kunden"], read: true, starred: false });
 	assert.deepEqual(mapGmailLabels(["Category Promotions", "Opened"]).destination, { type: "system", section: "archived" });
 	assert.deepEqual(mapGmailLabels(["Newton"], { folders: false }).destination, { type: "system", section: "archived" });
 	const ignore = ["[Superhuman]/", "Save"];

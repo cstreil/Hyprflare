@@ -6,10 +6,13 @@ import { authenticateApiKey, requireScope } from "@/lib/api/auth";
 import { getDb } from "@/db";
 import { messages, users } from "@/db/schema";
 import { getMailboxAccessLevel, listAccessibleMailboxIds } from "@/lib/mailboxes/access";
-import { buildSearchConditions } from "@/lib/search/conditions";
+import { buildSearchConditionsForScope } from "@/lib/search/conditions";
 import { draftsVisibleTo } from "@/lib/email/draft-access";
 import { getRequestTimeZone } from "@/lib/time/utils";
 import { parseLimit } from "@/lib/api/query-params";
+import { hasLabelId, inLabelView } from "@/lib/labels/conditions";
+import { labelsForRows } from "@/lib/labels/service";
+import { inFolder } from "@/lib/messages/place";
 
 export async function GET(request: Request) {
 	const env = getEnv();
@@ -21,6 +24,8 @@ export async function GET(request: Request) {
 	const url = new URL(request.url);
 	const mailboxId = url.searchParams.get("mailboxId");
 	const direction = url.searchParams.get("direction");
+	const folderId = url.searchParams.get("folderId");
+	const labelId = url.searchParams.get("labelId");
 	const query = url.searchParams.get("q")?.trim();
 	const limit = parseLimit(url.searchParams.get("limit"), 50, 100);
 
@@ -30,6 +35,7 @@ export async function GET(request: Request) {
 		return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 	}
 	const conditions: SQL[] = [];
+	let scopeMailboxIds: string[] = [];
 	if (mailboxId) {
 		if (auth.mailboxIds && !auth.mailboxIds.includes(mailboxId)) {
 			return NextResponse.json({ error: "Mailbox not found" }, { status: 404 });
@@ -39,10 +45,12 @@ export async function GET(request: Request) {
 			return NextResponse.json({ error: "Mailbox not found" }, { status: 404 });
 		}
 		conditions.push(eq(messages.mailboxId, mailboxId));
+		scopeMailboxIds = [mailboxId];
 	} else {
 		const accessibleMailboxIds = (await listAccessibleMailboxIds(db, user)).filter((id) => !auth.mailboxIds || auth.mailboxIds.includes(id));
 		if (accessibleMailboxIds.length > 0) {
 			conditions.push(inArray(messages.mailboxId, accessibleMailboxIds));
+			scopeMailboxIds = accessibleMailboxIds;
 		} else if (auth.mailboxIds) {
 			return NextResponse.json({ messages: [] });
 		} else {
@@ -55,7 +63,16 @@ export async function GET(request: Request) {
 	if (direction === "inbound" || direction === "outbound") {
 		conditions.push(eq(messages.direction, direction));
 	}
-	if (query) conditions.push(...buildSearchConditions(query, getRequestTimeZone(request, user.timeZone)));
+	if (folderId) conditions.push(inFolder(folderId));
+	if (labelId) {
+		conditions.push(hasLabelId(labelId), inLabelView);
+	}
+	if (query) {
+		conditions.push(...await buildSearchConditionsForScope(db, query, {
+			timeZone: getRequestTimeZone(request, user.timeZone),
+			mailboxIds: scopeMailboxIds,
+		}));
+	}
 
 	const rows = await db
 		.select()
@@ -63,6 +80,9 @@ export async function GET(request: Request) {
 		.where(and(...conditions))
 		.orderBy(desc(messages.createdAt))
 		.limit(limit);
+	const labels = await labelsForRows(db, rows.map((row) => ({ id: row.id, mailboxId: row.mailboxId, threadMessageIds: [row.id] })));
 
-	return NextResponse.json({ messages: rows });
+	return NextResponse.json({
+		messages: rows.map((row) => ({ ...row, labels: labels.get(row.id) ?? [] })),
+	});
 }

@@ -11,6 +11,8 @@ export type ParsedSearchQuery = {
 	category?: "promotions" | "primary";
 	/** From `label:name`. Matched without regard to case. */
 	label?: string;
+	/** From `in:inbox|archive|sent|drafts|spam|trash|"Folder/Sub"`. System folder or folder path, with subfolders. */
+	in?: string;
 	/** Inclusive lower bound on the message date, from `after:YYYY-MM-DD`. */
 	after?: Date;
 	/** Exclusive upper bound on the message date, from `before:YYYY-MM-DD`. */

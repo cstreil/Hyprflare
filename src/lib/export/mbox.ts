@@ -1,7 +1,8 @@
 import { and, asc, eq } from "drizzle-orm";
 import { getDb } from "@/db";
-import { messages } from "@/db/schema";
+import { folders, labels, messageLabels, messages } from "@/db/schema";
 import { draftsVisibleTo } from "@/lib/email/draft-access";
+import { folderPathText } from "@/lib/folders/tree";
 
 function escapeHeader(value: string | null): string {
 	return (value ?? "").replace(/\r?\n/g, " ").trim();
@@ -13,6 +14,13 @@ function escapeMboxBody(value: string): string {
 	return value.replace(/(^|\n)(>*From )/g, "$1>$2");
 }
 
+function labelListHeader(names: string[]): string {
+	return names.map((name) => {
+		const clean = escapeHeader(name);
+		return /[",]/.test(clean) ? `"${clean.replace(/"/g, '\\"')}"` : clean;
+	}).join(", ");
+}
+
 function getMboxFromLine(date: Date): string {
 	return `From MAILER-DAEMON ${date.toUTCString()}`;
 }
@@ -20,30 +28,53 @@ function getMboxFromLine(date: Date): string {
 /** `userId` is the exporting user: other users' drafts in a shared mailbox are left out. */
 export async function exportMailboxToMbox(env: CloudflareEnv, mailboxId: string, userId: string): Promise<string> {
 	const db = getDb(env);
-	const rows = await db
-		.select({
-			id: messages.id,
-			fromAddr: messages.fromAddr,
-			toAddr: messages.toAddr,
-			ccAddr: messages.ccAddr,
-			inReplyTo: messages.inReplyTo,
-			references: messages.references,
-			subject: messages.subject,
-			providerMessageId: messages.providerMessageId,
-			direction: messages.direction,
-			status: messages.status,
-			createdAt: messages.createdAt,
-			textBody: messages.textBody,
-			htmlBody: messages.htmlBody,
-		})
-		.from(messages)
-		.where(and(eq(messages.mailboxId, mailboxId), draftsVisibleTo(userId)))
-		.orderBy(asc(messages.createdAt));
+	const [rows, folderRows, labelRows] = await Promise.all([
+		db
+			.select({
+				id: messages.id,
+				fromAddr: messages.fromAddr,
+				toAddr: messages.toAddr,
+				ccAddr: messages.ccAddr,
+				inReplyTo: messages.inReplyTo,
+				references: messages.references,
+				subject: messages.subject,
+				providerMessageId: messages.providerMessageId,
+				direction: messages.direction,
+				status: messages.status,
+				folderId: messages.folderId,
+				read: messages.read,
+				starred: messages.starred,
+				createdAt: messages.createdAt,
+				textBody: messages.textBody,
+				htmlBody: messages.htmlBody,
+			})
+			.from(messages)
+			.where(and(eq(messages.mailboxId, mailboxId), draftsVisibleTo(userId)))
+			.orderBy(asc(messages.createdAt)),
+		db
+			.select({ id: folders.id, mailboxId: folders.mailboxId, name: folders.name, parentId: folders.parentId, sortOrder: folders.sortOrder })
+			.from(folders)
+			.where(eq(folders.mailboxId, mailboxId)),
+		db
+			.select({ messageId: messageLabels.messageId, name: labels.name })
+			.from(messageLabels)
+			.innerJoin(labels, eq(labels.id, messageLabels.labelId))
+			.where(eq(messageLabels.mailboxId, mailboxId))
+			.orderBy(asc(labels.name)),
+	]);
+	const labelsByMessage = new Map<string, string[]>();
+	for (const row of labelRows) {
+		const list = labelsByMessage.get(row.messageId) ?? [];
+		if (!list.includes(row.name)) list.push(row.name);
+		labelsByMessage.set(row.messageId, list);
+	}
 
 	return rows.map((message) => {
 		const date = new Date(message.createdAt);
 		const body = message.htmlBody ?? message.textBody ?? "";
 		const contentType = message.htmlBody ? "text/html" : "text/plain";
+		const folderPath = message.folderId ? folderPathText(folderRows, message.folderId) : "";
+		const names = labelsByMessage.get(message.id) ?? [];
 		return [
 			getMboxFromLine(date),
 			`Message-ID: ${escapeHeader(message.providerMessageId || `<${message.id}@mailflare.local>`)}`,
@@ -56,8 +87,12 @@ export async function exportMailboxToMbox(env: CloudflareEnv, mailboxId: string,
 				? [`References: ${message.references.split(/\s+/).filter(Boolean).map((id) => `<${id}>`).join(" ")}`]
 				: []),
 			`Subject: ${escapeHeader(message.subject)}`,
+			`Status: ${message.read ? "RO" : "O"}`,
+			...(message.starred ? ["X-Hyprflare-Starred: true"] : []),
 			`X-Mailflare-Direction: ${escapeHeader(message.direction)}`,
 			`X-Mailflare-Status: ${escapeHeader(message.status)}`,
+			...(folderPath ? [`X-Hyprflare-Folder: ${escapeHeader(folderPath)}`] : []),
+			...(names.length > 0 ? [`X-Hyprflare-Labels: ${labelListHeader(names)}`] : []),
 			"MIME-Version: 1.0",
 			`Content-Type: ${contentType}; charset=utf-8`,
 			"Content-Transfer-Encoding: 8bit",

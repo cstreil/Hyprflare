@@ -9,6 +9,11 @@ export type FolderLike = {
 	mailboxId?: string;
 };
 
+/** Stable key of a folder among its siblings; the folder service keeps it in `folders.sibling_key`. */
+export function folderSiblingKey(parentId: string | null | undefined, name: string): string {
+	return `${parentId ?? ""}/${String(name).trim().toLowerCase()}`;
+}
+
 const textCompare = (a: string, b: string) => {
 	const left = a.toLowerCase();
 	const right = b.toLowerCase();

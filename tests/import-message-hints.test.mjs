@@ -24,3 +24,31 @@ test("hints only refine the inbox destination", () => {
 	assert.deepEqual(applyImportHints({ type: "system", section: "sent" }, spam), { type: "system", section: "sent" });
 	assert.deepEqual(applyImportHints({ type: "folder", folderId: "f" }, spam), { type: "folder", folderId: "f" });
 });
+
+test("Hyprflare export headers bring back folder path, labels, read and star state", () => {
+	const hints = getImportMessageHints(raw([
+		"Status: RO",
+		"X-Hyprflare-Starred: true",
+		"X-Mailflare-Direction: outbound",
+		"X-Mailflare-Status: sent",
+		"X-Hyprflare-Folder: Finanzen/Steuer",
+		'X-Hyprflare-Labels: "Kunden, alt", Rechnungen',
+	].join("\n")));
+	assert.equal(hints.read, true);
+	assert.equal(hints.starred, true);
+	assert.deepEqual(hints.folderPath, ["Finanzen", "Steuer"]);
+	assert.deepEqual(hints.labels, ["Kunden, alt", "Rechnungen"]);
+	assert.equal(hints.direction, "outbound");
+	assert.equal(hints.status, "sent");
+});
+
+test("Gmail labels in Inbox become labels and outside Inbox the first custom label is the folder", () => {
+	const inbox = getImportMessageHints(raw("X-Gmail-Labels: Inbox,Unread,Kunden,Alt"));
+	assert.deepEqual(inbox.folderPath, undefined);
+	assert.deepEqual(inbox.labels, ["Kunden", "Alt"]);
+	assert.equal(inbox.read, false);
+	const archived = getImportMessageHints(raw("X-Gmail-Labels: Archived,Starred,Kunden/Alt,Rechnungen"));
+	assert.deepEqual(archived.folderPath, ["Kunden", "Alt"]);
+	assert.deepEqual(archived.labels, ["Rechnungen"]);
+	assert.equal(archived.starred, true);
+});

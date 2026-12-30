@@ -13,6 +13,7 @@ await build({
 		contents: `
 			export { SqliteDatabase } from "./server/runtime/sqlite-database.ts";
 			export { applyMigrations } from "./server/runtime/migrate.ts";
+			export { applyPendingMigrations } from "./src/lib/migrations/service.ts";
 		`,
 		resolveDir: root,
 		sourcefile: "migration-entry.ts",
@@ -58,15 +59,17 @@ const SEED = `
 		('r1', 'owner', 'd1', 'a@b.test', 'mb1', 'f1', 'store', 0, 1);
 `;
 
-function oldDatabase(extra = "") {
+function oldDatabase(extra = "", external = true) {
 	const database = new app.SqliteDatabase(":memory:");
 	const db = database.db;
 	db.pragma("foreign_keys = ON");
 	for (const migration of oldMigrations) for (const statement of migration.statements) db.exec(statement);
 	db.exec(SEED);
-	db.exec("CREATE TABLE email_client_folders (id text PRIMARY KEY, folder_id text)");
-	db.exec("CREATE TABLE email_client_messages (id text PRIMARY KEY, folder_id text)");
-	db.exec("INSERT INTO email_client_folders VALUES ('ef1', 'f4')");
+	if (external) {
+		db.exec("CREATE TABLE email_client_folders (id text PRIMARY KEY, folder_id text)");
+		db.exec("CREATE TABLE email_client_messages (id text PRIMARY KEY, folder_id text)");
+		db.exec("INSERT INTO email_client_folders VALUES ('ef1', 'f4')");
+	}
 	db.exec("CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)");
 	for (const migration of oldMigrations) db.prepare("INSERT INTO d1_migrations (name) VALUES (?)").run(migration.name);
 	if (extra) db.exec(extra);
@@ -80,24 +83,29 @@ function applyNewRaw(database) {
 function verifyCoreMoved(db, expectedFolders = ["f5"]) {
 	const labels = db.prepare("SELECT id, mailbox_id, name, color, keyword, sort_order, created_at FROM labels ORDER BY id").all();
 	assert.deepEqual(labels, [
-		{ id: "f1", mailbox_id: "mb1", name: "Rechnungen 2026", color: "#2563eb", keyword: "rechnungen-2026", sort_order: 0, created_at: 1 },
-		{ id: "f2", mailbox_id: "mb1", name: "Rechnungen-2026", color: "#dc2626", keyword: "rechnungen-2026--2", sort_order: 0, created_at: 2 },
-		{ id: "f3", mailbox_id: "mb2", name: "Rechnungen 2026", color: "#16a34a", keyword: "rechnungen-2026", sort_order: 0, created_at: 3 },
-		{ id: "f4", mailbox_id: "mb1", name: "Ext Folder", color: "#7c3aed", keyword: "ext-folder", sort_order: 0, created_at: 4 },
-		{ id: "f5", mailbox_id: "mb1", name: "Kept Folder", color: "#ea580c", keyword: "kept-folder", sort_order: 0, created_at: 5 },
+		{ id: "lbl_f1", mailbox_id: "mb1", name: "Rechnungen 2026", color: "#2563eb", keyword: "rechnungen-2026", sort_order: 0, created_at: 1 },
+		{ id: "lbl_f2", mailbox_id: "mb1", name: "Rechnungen-2026", color: "#dc2626", keyword: "rechnungen-2026--2", sort_order: 0, created_at: 2 },
+		{ id: "lbl_f3", mailbox_id: "mb2", name: "Rechnungen 2026", color: "#16a34a", keyword: "rechnungen-2026", sort_order: 0, created_at: 3 },
+		{ id: "lbl_f4", mailbox_id: "mb1", name: "Ext Folder", color: "#7c3aed", keyword: "ext-folder", sort_order: 0, created_at: 4 },
+		{ id: "lbl_f5", mailbox_id: "mb1", name: "Kept Folder", color: "#ea580c", keyword: "kept-folder", sort_order: 0, created_at: 5 },
 	]);
 	const links = db.prepare("SELECT label_id, message_id, mailbox_id, created_at FROM message_labels ORDER BY label_id, message_id").all();
 	assert.deepEqual(links, [
-		{ label_id: "f1", message_id: "m1", mailbox_id: "mb1", created_at: 10 },
-		{ label_id: "f1", message_id: "m2", mailbox_id: "mb1", created_at: 10 },
-		{ label_id: "f1", message_id: "m3", mailbox_id: "mb1", created_at: 12 },
-		{ label_id: "f2", message_id: "m1", mailbox_id: "mb1", created_at: 11 },
-		{ label_id: "f2", message_id: "m2", mailbox_id: "mb1", created_at: 11 },
-		{ label_id: "f3", message_id: "m6", mailbox_id: "mb2", created_at: 13 },
+		{ label_id: "lbl_f1", message_id: "m1", mailbox_id: "mb1", created_at: 10 },
+		{ label_id: "lbl_f1", message_id: "m2", mailbox_id: "mb1", created_at: 10 },
+		{ label_id: "lbl_f1", message_id: "m3", mailbox_id: "mb1", created_at: 12 },
+		{ label_id: "lbl_f2", message_id: "m1", mailbox_id: "mb1", created_at: 11 },
+		{ label_id: "lbl_f2", message_id: "m2", mailbox_id: "mb1", created_at: 11 },
+		{ label_id: "lbl_f3", message_id: "m6", mailbox_id: "mb2", created_at: 13 },
 	]);
 	assert.equal(db.prepare("SELECT count(*) AS n FROM conversation_labels").get().n, 0);
-	assert.deepEqual({ ...db.prepare("SELECT label_id, folder_id FROM routing_rules WHERE id = 'r1'").get() }, { label_id: "f1", folder_id: null });
+	assert.deepEqual({ ...db.prepare("SELECT label_ids, folder_id FROM routing_rules WHERE id = 'r1'").get() }, { label_ids: '["lbl_f1"]', folder_id: null });
+	const folderIds = db.prepare("SELECT id FROM folders").all().map((row) => row.id);
 	assert.deepEqual(db.prepare("SELECT id FROM folders ORDER BY id").all().map((row) => row.id), expectedFolders);
+	assert.equal(labels.some((label) => folderIds.includes(label.id)), false, "labels and folders have their own ids");
+	for (const row of db.prepare("SELECT name, sibling_key FROM folders").all()) {
+		assert.equal(row.sibling_key, `/${String(row.name).toLowerCase()}`);
+	}
 }
 
 test("the data migration copies folders to labels, expands conversation labels and moves rules", () => {
@@ -130,6 +138,56 @@ test("a linked message keeps its folder and external account folders survive the
 	assert.deepEqual(db.prepare("SELECT id FROM folders ORDER BY id").all().map((row) => row.id), ["f4", "f5"]);
 	const restored = { ...db.prepare("SELECT id, user_id, mailbox_id, name, color, parent_id, sort_order, created_at FROM folders WHERE id = 'f4'").get() };
 	assert.deepEqual(restored, { id: "f4", user_id: "owner", mailbox_id: "mb1", name: "Ext Folder", color: "#7c3aed", parent_id: null, sort_order: 0, created_at: 4 });
+	assert.equal(db.prepare("SELECT sibling_key FROM folders WHERE id = 'f4'").get().sibling_key, "/ext folder");
 	verifyCoreMoved(db, ["f4", "f5"]);
+	db.close();
+});
+
+function d1Over(sqlite) {
+	return {
+		prepare(sql) {
+			const statement = {
+				values: [],
+				bind(...values) { statement.values = values; return statement; },
+				async all() { return { results: sqlite.prepare(sql).all(...statement.values), success: true, meta: {} }; },
+				async run() { const result = sqlite.prepare(sql).run(...statement.values); return { results: [], success: true, meta: { changes: result.changes } }; },
+				async first(column) { const row = sqlite.prepare(sql).get(...statement.values); return (column && row ? row[column] : row) ?? null; },
+			};
+			return statement;
+		},
+		async batch(statements) {
+			const results = [];
+			for (const statement of statements) results.push(await statement.run());
+			return results;
+		},
+	};
+}
+
+test("the migration service restores an external account folder when the core migration is already recorded", async () => {
+	// A run that recorded 0126 but was interrupted before the external-folder restore.
+	const database = oldDatabase();
+	const db = database.db;
+	for (const statement of newMigration.statements) db.exec(statement);
+	db.prepare("INSERT INTO d1_migrations (name) VALUES ('0126_folders_labels.sql')").run();
+	assert.equal(db.prepare("SELECT id FROM folders WHERE id = 'f4'").get(), undefined);
+	const result = await app.applyPendingMigrations(d1Over(db));
+	assert.equal(result.pending.includes("0126_folders_labels.sql"), false);
+	assert.deepEqual({ ...db.prepare("SELECT id, name, color FROM folders WHERE id = 'f4'").get() }, { id: "f4", name: "Ext Folder", color: "#7c3aed" });
+	db.close();
+});
+
+test("the external account folder restore runs again on a later migration check", async () => {
+	const database = oldDatabase("", false);
+	await app.applyMigrations(database, join(root, "drizzle", "migrations"));
+	const db = database.db;
+	assert.equal(db.prepare("SELECT id FROM folders WHERE id = 'f4'").get(), undefined, "folder f4 was removed when no external account named it");
+	assert.ok(db.prepare("SELECT id FROM labels WHERE id = 'lbl_f4'").get(), "its label twin remains");
+	db.exec("CREATE TABLE email_client_folders (id text PRIMARY KEY, folder_id text)");
+	db.exec("CREATE TABLE email_client_messages (id text PRIMARY KEY, folder_id text)");
+	db.exec("INSERT INTO email_client_folders VALUES ('ef1', 'f4')");
+	const ran = await app.applyMigrations(database, join(root, "drizzle", "migrations"));
+	assert.deepEqual(ran, []);
+	assert.deepEqual({ ...db.prepare("SELECT id, name, color FROM folders WHERE id = 'f4'").get() }, { id: "f4", name: "Ext Folder", color: "#7c3aed" });
+	assert.ok(db.prepare("SELECT id FROM labels WHERE id = 'lbl_f4'").get());
 	db.close();
 });

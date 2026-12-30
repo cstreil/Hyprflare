@@ -4,6 +4,8 @@ import sqliteBundle from "./bundle.json";
 import { applyPluginMigrations, getPendingPluginMigrations } from "@/lib/plugins/migrations";
 import { listTableNames, quoteIdentifier } from "@/db/introspect";
 import { isMissingTableError } from "@/lib/database-errors";
+import { folderSiblingKey } from "@/lib/folders/tree";
+import { migratedLabelId } from "@/lib/labels/migrated";
 import mysqlBundle from "./bundle-mysql.json";
 import postgresBundle from "./bundle-postgres.json";
 import type { BundledMigration, MigrationNameRow, MigrationResult, MigrationStatus } from "./types";
@@ -99,7 +101,8 @@ export async function applyPendingMigrations(db: D1Database): Promise<MigrationR
 
 	// After core: plugin tables may reference core tables.
 	applied.push(...(await applyPluginMigrations(db, dialect)));
-	if (initial.pending.some((name) => /_folders_labels\.sql$/.test(name))) await restoreExternalClientFolders(db, dialect);
+	// Idempotent: an external account's folder may need restoring on any later run too.
+	await restoreExternalClientFolders(db, dialect);
 	return { ...(await getMigrationStatus(db)), applied };
 }
 
@@ -111,7 +114,7 @@ export async function applyPendingMigrations(db: D1Database): Promise<MigrationR
 async function restoreExternalClientFolders(db: D1Database, dialect: DatabaseDialect): Promise<void> {
 	const tables = await listTableNames(db);
 	const refTables = ["email_client_folders", "email_client_messages"].filter((table) => tables.has(table));
-	if (refTables.length === 0) return;
+	if (refTables.length === 0 || !tables.has("labels") || !tables.has("folders")) return;
 	const refs = new Set<string>();
 	for (const table of refTables) {
 		try {
@@ -128,10 +131,16 @@ async function restoreExternalClientFolders(db: D1Database, dialect: DatabaseDia
 	for (let offset = 0; offset < missing.length; offset += 90) {
 		const chunk = missing.slice(offset, offset + 90);
 		const placeholders = chunk.map(() => "?").join(",");
-		const labels = await db.prepare(`SELECT id, user_id, mailbox_id, name, color, created_at FROM labels WHERE id IN (${placeholders})`).bind(...chunk).all<{ id: string; user_id: string; mailbox_id: string; name: string; color: string; created_at: number }>();
-		for (const label of labels.results) {
-			await db.prepare("INSERT INTO folders (id, user_id, mailbox_id, name, color, parent_id, sort_order, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-				.bind(label.id, label.user_id, label.mailbox_id, label.name, label.color, null, 0, label.created_at).run();
+		const labelIds = chunk.map(migratedLabelId);
+		const labels = await db.prepare(`SELECT id, user_id, mailbox_id, name, color, created_at FROM labels WHERE id IN (${placeholders})`).bind(...labelIds).all<{ id: string; user_id: string; mailbox_id: string; name: string; color: string; created_at: number }>();
+		const byLabelId = new Map(labels.results.map((label) => [String(label.id), label]));
+		for (const folderId of chunk) {
+			const label = byLabelId.get(migratedLabelId(folderId));
+			if (!label) continue;
+			const key = folderSiblingKey(null, String(label.name));
+			const sibling = await db.prepare("SELECT id FROM folders WHERE mailbox_id = ? AND sibling_key = ? LIMIT 1").bind(label.mailbox_id, key).first();
+			await db.prepare("INSERT INTO folders (id, user_id, mailbox_id, name, color, parent_id, sibling_key, sort_order, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+				.bind(folderId, label.user_id, label.mailbox_id, label.name, label.color, null, sibling ? null : key, 0, label.created_at).run();
 		}
 	}
 }

@@ -16,8 +16,8 @@ writeFileSync(mockSockets, "export const connect = (...args) => globalThis.__ima
 
 await build({
 	stdin: {
-		contents: `export { fetchImapMessages, listImapFolders } from "./src/lib/import/imap.ts";
-export { decodeImapMailboxName, encodeImapMailboxName } from "./src/lib/import/imap-utils.ts";`,
+		contents: `export { fetchImapMessages, listImapFolders, listImapFolderListing } from "./src/lib/import/imap.ts";
+export { decodeImapMailboxName, encodeImapMailboxName, parseListDelimiter } from "./src/lib/import/imap-utils.ts";`,
 		resolveDir: root,
 		sourcefile: "imap-folder-names-test-entry.js",
 	},
@@ -45,7 +45,7 @@ export { decodeImapMailboxName, encodeImapMailboxName } from "./src/lib/import/i
 	],
 });
 
-const { fetchImapMessages, listImapFolders, decodeImapMailboxName, encodeImapMailboxName } = await import(pathToFileURL(join(outDir, "entry.mjs")).href);
+const { fetchImapMessages, listImapFolders, listImapFolderListing, decodeImapMailboxName, encodeImapMailboxName, parseListDelimiter } = await import(pathToFileURL(join(outDir, "entry.mjs")).href);
 
 // A server that answers LIST with fixed lines and records every command it gets.
 function startServer(listReply) {
@@ -83,6 +83,15 @@ test("folder names are decoded from modified UTF-7 and read from literals", asyn
 		'* LIST (\\HasNoChildren) "/" "&ZeVnLIqe-"\r\n',
 	].join(""));
 	assert.deepEqual(await listImapFolders(account), ["INBOX", "Gönderilmiş & Arşiv", "[Gmail]/Entwürfe", 'Say "hi" now', "日本語"]);
+});
+
+test("LIST responses announce the server folder delimiter", async () => {
+	assert.equal(parseListDelimiter('* LIST (\\HasNoChildren) "." "INBOX.Sub"'), ".");
+	assert.equal(parseListDelimiter('* LIST (\\HasNoChildren) "/" INBOX'), "/");
+	assert.equal(parseListDelimiter('* LIST (\\HasNoChildren) NIL INBOX'), null);
+	startServer('* LIST (\\HasNoChildren) "." "INBOX.Sub"\r\n');
+	const listing = await listImapFolderListing(account);
+	assert.deepEqual(listing, { folders: ["INBOX.Sub"], delimiter: "." });
 });
 
 test("a decoded folder name is encoded again when it is opened", async () => {

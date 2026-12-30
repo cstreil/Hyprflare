@@ -2,7 +2,7 @@
 
 import { authFetch } from "@/lib/auth/client";
 import { prepareUpload } from "@/lib/uploads/client";
-import { getMailboxFolders, invalidateFolderCache } from "@/lib/folders/client";
+import { ensureFolderPathViaApi } from "@/lib/folders/client";
 import type { TakeoutBatchMessage, TakeoutImportSummary, TakeoutUploadResponse } from "@/lib/import/gmail-takeout-types";
 import { listZipEntries, openZipEntry } from "@/lib/import/zip-utils";
 import type { TakeoutSource, TakeoutSourceList } from "./takeout-import-types";
@@ -42,7 +42,7 @@ export function createTakeoutUploader(mailboxId: string) {
 		const form = new FormData();
 		form.set("mailboxId", mailboxId);
 		form.set("destination", destination);
-		form.set("flags", JSON.stringify(Object.fromEntries(messages.map((message) => [message.filename, { read: message.read, starred: message.starred }]))));
+		form.set("flags", JSON.stringify(Object.fromEntries(messages.map((message) => [message.filename, { read: message.read, starred: message.starred, labels: message.labels }]))));
 		for (const message of messages) {
 			form.append("files", new Blob([message.raw as BlobPart], { type: "message/rfc822" }), message.filename);
 		}
@@ -54,25 +54,8 @@ export function createTakeoutUploader(mailboxId: string) {
 }
 
 export function createTakeoutFolderResolver(mailboxId: string) {
-	async function find(name: string): Promise<string | undefined> {
-		const data = await getMailboxFolders<{ folders?: { id: string; name: string }[] }>(mailboxId);
-		return data.folders?.find((folder) => folder.name.toLowerCase() === name.toLowerCase())?.id;
-	}
-	return async (name: string): Promise<string> => {
-		const existing = await find(name);
-		if (existing) return existing;
-		const response = await authFetch("/api/folders", {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ mailboxId, name }),
-		});
-		const data = (await response.json().catch(() => ({}))) as { id?: string; error?: unknown };
-		invalidateFolderCache();
-		if (response.ok && data.id) return data.id;
-		const created = response.status === 409 ? await find(name) : undefined;
-		if (created) return created;
-		throw new Error(typeof data.error === "string" ? data.error : `Unable to create folder ${name}`);
-	};
+	// A Gmail label like "Newton/Doped" becomes nested folders Newton > Doped.
+	return (name: string): Promise<string> => ensureFolderPathViaApi(mailboxId, name.split("/"));
 }
 
 function progressKey(mailboxId: string, source: TakeoutSource): string {

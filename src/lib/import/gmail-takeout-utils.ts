@@ -172,19 +172,27 @@ function isIgnoredLabel(label: string, ignore: string[]): boolean {
 	});
 }
 
-/** Decides where a message goes from its Gmail labels. */
+/**
+ * Decides where a message goes from its Gmail labels. A system label wins; in Inbox every custom
+ * label is only a label. Outside the Inbox the first custom label becomes the folder (a path with
+ * "/" becomes nested folders) and the remaining custom labels are labels.
+ */
 export function mapGmailLabels(labels: string[], options: TakeoutLabelOptions = {}): TakeoutPlacement {
 	const names = labels.map((label) => label.toLowerCase());
 	const read = !names.some((name) => UNREAD_LABELS.includes(name));
 	const starred = names.some((name) => STARRED_LABELS.includes(name));
+	const custom = labels
+		.filter((label) => !KNOWN_LABELS.has(label.toLowerCase()) && !isIgnoredLabel(label, options.ignore ?? []))
+		.map((label) => label.slice(0, MAX_FOLDER_NAME));
 	const section = SECTION_PRIORITY.find((key) => names.some((name) => SYSTEM_LABELS[key].includes(name)));
-	if (section) return { destination: { type: "system", section }, read, starred };
+	if (section) {
+		return { destination: { type: "system", section }, labels: custom, read, starred };
+	}
 
-	const folder = options.folders === false
-		? undefined
-		: labels.find((label) => !KNOWN_LABELS.has(label.toLowerCase()) && !isIgnoredLabel(label, options.ignore ?? []));
-	if (folder) return { destination: { type: "folder", name: folder.slice(0, MAX_FOLDER_NAME) }, read, starred };
-	return { destination: { type: "system", section: "archived" }, read, starred };
+	const inInbox = names.some((name) => SYSTEM_LABELS.inbox.includes(name));
+	const folder = options.folders === false || inInbox ? undefined : custom[0];
+	if (folder) return { destination: { type: "folder", name: folder }, labels: custom.slice(1), read, starred };
+	return { destination: { type: "system", section: inInbox ? "inbox" : "archived" }, labels: custom, read, starred };
 }
 
 export function takeoutDestinationKey(destination: TakeoutDestination): string {
@@ -320,7 +328,7 @@ export async function runTakeoutImport(messages: AsyncIterable<Uint8Array>, opti
 			summary.read += 1;
 			const index = summary.read;
 			if (index <= startAt) continue;
-			const { destination, read, starred } = mapGmailLabels(parseGmailLabels(raw), options.labels);
+			const { destination, read, starred, labels } = mapGmailLabels(parseGmailLabels(raw), options.labels);
 			const section = destination.type === "system" ? destination.section : null;
 			if ((options.skipSpam && section === "spam") || (options.skipTrash && section === "trash")) {
 				summary.ignored += 1;
@@ -335,7 +343,7 @@ export async function runTakeoutImport(messages: AsyncIterable<Uint8Array>, opti
 						await flush(key);
 					}
 					const group = groups.get(key) ?? { destination, messages: [], bytes: 0, first: index };
-					group.messages.push({ filename: `takeout-${index}.eml`, raw, read, starred });
+					group.messages.push({ filename: `takeout-${index}.eml`, raw, read, starred, labels });
 					group.bytes += raw.length;
 					groups.set(key, group);
 					buffered += raw.length;

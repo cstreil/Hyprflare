@@ -7,6 +7,7 @@ import { getPartyDisplayName } from "@/lib/contacts/utils";
 import { getFirstEmailAddressEntry, normalizeEmailAddress } from "@/lib/email/address";
 import { draftsVisibleTo, isOthersDraft } from "@/lib/email/draft-access";
 import { getMailboxAccessLevel } from "@/lib/mailboxes/access";
+import { labelsForRows } from "@/lib/labels/service";
 import type { SessionUser } from "@/lib/auth/types";
 import type { ThreadAnchor } from "./thread-view-types";
 
@@ -68,13 +69,16 @@ export async function getMessageThreadForAnchor(env: CloudflareEnv, message: Thr
 	const enrichmentRows = summaryOnly && !includesAnchor ? [...rows, message] : rows;
 	const ids = enrichmentRows.map((row) => row.id);
 	const attachmentQuery = ids.length ? listThreadAttachments(db, ids) : null;
-	const [attachmentRows, contactMap] = await Promise.all([
+	const [attachmentRows, contactMap, labelMap] = await Promise.all([
 		attachmentQuery ?? Promise.resolve([]),
 		getContactCardMap(
 			env,
 			message.userId,
-			enrichmentRows.flatMap((row) => [row.fromAddr, getFirstEmailAddressEntry(row.toAddr)]),
+				enrichmentRows.flatMap((row) => [row.fromAddr, getFirstEmailAddressEntry(row.toAddr)]),
 		),
+		rows.length
+			? labelsForRows(db, rows.map((row) => ({ id: row.id, mailboxId: row.mailboxId, threadMessageIds: [row.id] })))
+			: Promise.resolve(new Map<string, Array<{ id: string; name: string; color: string }>>()),
 	]);
 	const attachmentsByMessage = new Map<string, typeof attachmentRows>();
 	for (const attachment of attachmentRows) {
@@ -101,8 +105,9 @@ export async function getMessageThreadForAnchor(env: CloudflareEnv, message: Thr
 			...withoutRawKey(row),
 			// The open message's body travels in the detail portion of the response.
 			...(row.id === messageId ? { textBody: null, htmlBody: null } : {}),
-			...(summaryOnly && row.id !== messageId ? { bodyDeferred: true } : {}),
+ 			...(summaryOnly && row.id !== messageId ? { bodyDeferred: true } : {}),
 			...enrich(row),
+			labels: labelMap.get(row.id) ?? [],
 		})),
 	};
 }

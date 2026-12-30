@@ -9,6 +9,7 @@ import { getMailboxAccessLevel, getMessageWithAccess } from "@/lib/mailboxes/acc
 import { listMessageAttachments } from "@/lib/email/attachments";
 import { getMessageThreadForAnchor } from "@/lib/email/thread-view";
 import { extractUnsubscribeLinkFromBody, getUnsubscribeUrlFromRawR2Key } from "@/lib/email/unsubscribe";
+import { labelsForMessages } from "@/lib/labels/service";
 import type { SessionUser } from "@/lib/auth/types";
 import type { ProviderVerdicts } from "@/lib/spam/types";
 
@@ -72,7 +73,7 @@ export async function getMessageWithBodyForUser(env: CloudflareEnv, user: Sessio
 	const threadRequest = includeThread && message.threadId
 		? getMessageThreadForAnchor(env, { ...message, viewerId: user.id }, true)
 		: null;
-	const [scheduledJob, contactNames, attachments, unsubscribe, thread] = await Promise.all([
+	const [scheduledJob, contactNames, attachments, unsubscribe, thread, labels] = await Promise.all([
 		message.direction === "outbound" && message.status === "queued"
 			? db
 				.select({ scheduledAt: outboundJobs.scheduledAt })
@@ -84,12 +85,14 @@ export async function getMessageWithBodyForUser(env: CloudflareEnv, user: Sessio
 		threadRequest ? null : listMessageAttachments(env, messageId),
 		getUnsubscribeUrlFromRawR2Key(env, message.rawR2Key),
 		threadRequest,
+		labelsForMessages(db, [messageId]),
 	]);
 	const { rawR2Key, textBody, htmlBody, ...header } = message;
 	void rawR2Key;
 	return {
 		message: {
 			...header,
+			labels: labels.get(messageId) ?? [],
 			...(thread ? { fromContactName: thread.anchor.fromContactName, toContactName: thread.anchor.toContactName } : contactNames),
 		},
 		body: { textBody: textBody ?? null, htmlBody: htmlBody ?? null },

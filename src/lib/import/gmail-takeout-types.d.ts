@@ -6,6 +6,8 @@ export interface TakeoutPlacement {
 	destination: TakeoutDestination;
 	read: boolean;
 	starred: boolean;
+	/** Custom labels; the first one may be the folder, all others are labels. */
+	labels: string[];
 }
 
 export interface TakeoutLabelOptions {
@@ -20,6 +22,7 @@ export interface TakeoutBatchMessage {
 	raw: Uint8Array;
 	read: boolean;
 	starred: boolean;
+	labels: string[];
 }
 
 export interface TakeoutUploadResponse {

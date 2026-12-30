@@ -1,11 +1,12 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import type { z } from "zod";
-import { resolveRuleTarget } from "@/app/api/routing-rules/utils";
 import { textToHtml } from "@/components/compose/rich-text-utils";
 import { getDb } from "@/db";
-import { folders, messages, routingRules } from "@/db/schema";
+import { folders, labels, messages, routingRules } from "@/db/schema";
 import { buildSnippet } from "@/lib/email/parse";
+import { resolveRuleTarget } from "@/lib/email/routing";
 import { getMessageFollowUp, setFollowUp, updateFollowUp } from "@/lib/follow-ups/service";
+import { folderPathText } from "@/lib/folders/tree";
 import { newId } from "@/lib/ids";
 import { applyMessageActionForUser } from "@/lib/messages/actions/service";
 import type { MessageActionInput } from "@/lib/messages/actions/types";
@@ -22,9 +23,10 @@ export const CHANGE_TOOL_NAMES = Object.keys(changeToolSchemas) as AgentChangeTo
 const descriptions: Record<AgentChangeToolName, string> = {
 	star_emails: "Star or unstar up to 20 emails.",
 	snooze_emails: "Snooze up to 20 received inbox emails until a time, or end their snooze.",
-	move_to_folder: "Move up to 20 received emails into a custom folder.",
+	move_to_folder: "Move up to 20 emails into a custom folder.",
+	label_emails: "Add or remove labels on up to 20 emails. The mail stays where it is.",
 	set_follow_up: "Set or remove a reminder on a sent email that fires if nobody replies.",
-	create_inbox_rule: "Create a rule that files future mail of this mailbox into a folder, spam or trash. It cannot forward or reject.",
+	create_inbox_rule: "Create a rule that files future mail of this mailbox into a folder and/or adds labels, or moves it to spam or trash. It cannot forward or reject.",
 	unsubscribe_sender: "Unsubscribe from the mailing list that sent an email, using the list's own unsubscribe details.",
 	save_template: "Save a new email template the user can reuse in the composer.",
 	add_note: "Add a note to an email's conversation. Everyone who can read the mailbox sees it.",
@@ -36,10 +38,24 @@ async function loadEmails(context: AgentToolContext, ids: string[]) {
 	return Promise.all([...new Set(ids)].map((emailId) => ownMessage(context, emailId)));
 }
 
-async function folderName(context: AgentToolContext, folderId: string) {
-	const [folder] = await getDb(context.env).select({ name: folders.name }).from(folders).where(and(eq(folders.id, folderId), eq(folders.mailboxId, context.mailboxId))).limit(1);
-	if (!folder) throw new Error("Folder not found. Use an id from list_folders.");
-	return folder.name;
+async function folderPath(context: AgentToolContext, folderId: string) {
+	const db = getDb(context.env);
+	const rows = await db
+		.select({ id: folders.id, mailboxId: folders.mailboxId, name: folders.name, parentId: folders.parentId, sortOrder: folders.sortOrder })
+		.from(folders)
+		.where(eq(folders.mailboxId, context.mailboxId));
+	const found = rows.find((row) => row.id === folderId);
+	if (!found) throw new Error("Folder not found. Use an id from list_folders.");
+	return folderPathText(rows, found.id);
+}
+
+async function labelNames(context: AgentToolContext, labelIds: string[]) {
+	const ids = [...new Set(labelIds)];
+	if (ids.length === 0) return [];
+	const rows = await getDb(context.env).select({ id: labels.id, name: labels.name }).from(labels).where(and(eq(labels.mailboxId, context.mailboxId), inArray(labels.id, ids)));
+	if (rows.length !== ids.length) throw new Error("Label not found. Use an id from list_labels.");
+	const names = new Map(rows.map((row) => [row.id, row.name]));
+	return ids.map((id) => names.get(id)!);
 }
 
 /** Checks a request and describes it for the user, without changing anything. */
@@ -61,8 +77,17 @@ async function preview(context: AgentToolContext, name: AgentChangeToolName, inp
 		const { emailIds, folderId } = input as Input<"move_to_folder">;
 		await requireAccess(context, false, true);
 		const emails = await loadEmails(context, emailIds);
-		if (emails.some((email) => email.status === "draft")) throw new Error("Drafts cannot be moved to a folder");
-		return { changes: { folder: await folderName(context, folderId) }, emails };
+		if (emails.some((email) => email.privateDraft || !["received", "sent", "archived", "spam", "trash"].includes(email.status))) {
+			throw new Error("Drafts and unsent email cannot be moved to a folder");
+		}
+		return { changes: { folder: await folderPath(context, folderId) }, emails };
+	}
+	if (name === "label_emails") {
+		const { emailIds, add = [], remove = [] } = input as Input<"label_emails">;
+		await requireAccess(context, true);
+		if (add.length === 0 && remove.length === 0) throw new Error("Choose a label to add or remove");
+		const emails = await loadEmails(context, emailIds);
+		return { changes: { add: await labelNames(context, add), remove: await labelNames(context, remove) }, emails };
 	}
 	if (name === "set_follow_up") {
 		const { emailId, days } = input as Input<"set_follow_up">;
@@ -71,10 +96,22 @@ async function preview(context: AgentToolContext, name: AgentChangeToolName, inp
 		return { changes: { days }, emails: [email] };
 	}
 	if (name === "create_inbox_rule") {
-		const { destination, ...rule } = input as Input<"create_inbox_rule">;
+		const raw = input as Input<"create_inbox_rule">;
 		await requireAccess(context, false, true);
-		if (destination !== "spam" && destination !== "trash" && !destination.startsWith("folder:")) throw new Error('The destination must be "spam", "trash" or "folder:<id>"');
-		return { changes: { ...rule, destination: destination.startsWith("folder:") ? await folderName(context, destination.slice("folder:".length)) : destination } };
+		const rule = routingRuleSchema.parse({ ...raw, mailboxId: context.mailboxId });
+		const target = await resolveRuleTarget(getDb(context.env), context.mailboxId, rule);
+		if ("error" in target) throw new Error(target.error);
+		const changes: Record<string, unknown> = {
+			matchField: raw.matchField,
+			matchOperator: raw.matchOperator,
+			matchValue: raw.matchValue,
+		};
+		if (target.action === "spam" || target.action === "trash") changes.destination = target.action;
+		else {
+			if (target.folderId) changes.folder = await folderPath(context, target.folderId);
+			if (target.labelIds.length > 0) changes.labels = await labelNames(context, target.labelIds);
+		}
+		return { changes };
 	}
 	if (name === "unsubscribe_sender") {
 		const email = await ownMessage(context, (input as Input<"unsubscribe_sender">).emailId);
@@ -87,6 +124,25 @@ async function preview(context: AgentToolContext, name: AgentChangeToolName, inp
 	}
 	const { emailId, text } = input as Input<"add_note">;
 	return { changes: { note: text }, emails: [await ownMessage(context, emailId)] };
+}
+
+/** Validates and stores one mailbox rule; used by the approved change and the MCP tool. */
+export async function createInboxRule(context: AgentToolContext, rawInput: unknown): Promise<{ id: string; folderId: string | null; labelIds: string[] }> {
+	const input = changeToolSchemas.create_inbox_rule.parse(rawInput);
+	await preview(context, "create_inbox_rule", input);
+	const db = getDb(context.env);
+	const rule = routingRuleSchema.parse({ ...input, mailboxId: context.mailboxId });
+	const { mailbox } = await requireAccess(context, false, true);
+	const target = await resolveRuleTarget(db, mailbox.id, rule);
+	if ("error" in target) throw new Error(target.error);
+	const ruleId = newId("rule");
+	await db.insert(routingRules).values({
+		id: ruleId, userId: context.user.id, domainId: mailbox.domainId, scope: "mailbox",
+		pattern: rule.matchValue.slice(0, 200), matchField: rule.matchField, matchOperator: rule.matchOperator, matchValue: rule.matchValue,
+		action: target.action, mailboxId: mailbox.id, folderId: target.folderId, labelIds: JSON.stringify(target.labelIds), forwardTo: null, keepCopy: false, priority: 0,
+	});
+	await recordActivity(context.env, { type: "routing_rule.created", actorUserId: context.user.id, mailboxId: mailbox.id, metadata: { ruleId } });
+	return { id: ruleId, folderId: target.folderId, labelIds: target.labelIds };
 }
 
 async function runMessageAction(context: AgentToolContext, emailIds: string[], change: Omit<MessageActionInput, "messageIds">) {
@@ -111,6 +167,10 @@ export async function applyChange(context: AgentToolContext, name: AgentChangeTo
 		const { emailIds, folderId } = input as Input<"move_to_folder">;
 		return runMessageAction(context, emailIds, { action: "folder", folderId });
 	}
+	if (name === "label_emails") {
+		const { emailIds, add = [], remove = [] } = input as Input<"label_emails">;
+		return runMessageAction(context, emailIds, { action: "label", add, remove });
+	}
 	if (name === "set_follow_up") {
 		const { emailId, days } = input as Input<"set_follow_up">;
 		if (days !== null) { await setFollowUp(context.env, { messageId: emailId, userId: context.user.id, days }); return; }
@@ -119,17 +179,7 @@ export async function applyChange(context: AgentToolContext, name: AgentChangeTo
 		return;
 	}
 	if (name === "create_inbox_rule") {
-		const rule = routingRuleSchema.parse({ ...(input as Input<"create_inbox_rule">), mailboxId: context.mailboxId });
-		const { mailbox } = await requireAccess(context, false, true);
-		const target = await resolveRuleTarget(db, mailbox.id, rule);
-		if ("error" in target) throw new Error(target.error);
-		const ruleId = newId("rule");
-		await db.insert(routingRules).values({
-			id: ruleId, userId: context.user.id, domainId: mailbox.domainId, scope: "mailbox",
-			pattern: rule.matchValue.slice(0, 200), matchField: rule.matchField, matchOperator: rule.matchOperator, matchValue: rule.matchValue,
-			action: target.action, mailboxId: mailbox.id, folderId: target.folderId, labelId: target.labelId, forwardTo: null, keepCopy: false, priority: 0,
-		});
-		await recordActivity(context.env, { type: "routing_rule.created", actorUserId: context.user.id, mailboxId: mailbox.id, metadata: { ruleId } });
+		await createInboxRule(context, input);
 		return;
 	}
 	if (name === "save_template") {

@@ -43,6 +43,8 @@ export type ImapImportSpec = {
 	username: string;
 	limit: number;
 	importAll: boolean;
+	/** Folder path delimiter announced by the server's LIST, if any. */
+	delimiter?: string | null;
 	sources: ImapImportSource[];
 };
 

@@ -295,13 +295,13 @@ async function applyLabelMessageAction(
 			skipped.push({ id: row.id, reason: "not_found" });
 			continue;
 		}
+		if (labelIds.some((id) => labelMailboxes.get(id) !== row.mailboxId)) {
+			skipped.push({ id: row.id, reason: "not_applicable" });
+			continue;
+		}
 		const access = accessByMailbox.get(row.mailboxId);
 		if (!access?.canSendOnBehalf) {
 			skipped.push({ id: row.id, reason: "forbidden" });
-			continue;
-		}
-		if (labelIds.some((id) => labelMailboxes.get(id) !== row.mailboxId)) {
-			skipped.push({ id: row.id, reason: "not_applicable" });
 			continue;
 		}
 		const previous = snapshotMessageState({ ...row, labels: (previousLabels.get(row.id) ?? []).map((label) => label.id) });

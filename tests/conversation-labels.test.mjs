@@ -12,7 +12,7 @@ after(() => rmSync(outDir, { recursive: true, force: true }));
 await build({
 	stdin: {
 		contents: `
-			export { applyFolderLabel, labelsForMessages, labelsForRows, listConversationLabels, setConversationLabel, setMessageLabels } from "./src/lib/labels/service";
+			export { applyFolderLabel, labelsForMessages, labelsForRows, setMessageLabels } from "./src/lib/labels/service";
 			export { conversationForUser } from "./src/lib/notes/service";
 			export { getDb } from "./src/db";
 		`,
@@ -70,32 +70,26 @@ async function createFixture(t) {
 		id, mailboxId, `${mailboxId}@example.com`, threadId, now,
 	);
 	const db = labels.getDb({ DB: database });
-	const conversation = async (messageId) => {
-		const found = await labels.conversationForUser(db, owner, messageId);
-		assert.ok(found);
-		return found;
-	};
 	const messageRow = (id) => database.db.prepare("SELECT status, folder_id FROM messages WHERE id = ?").get(id);
-	return { db, run, addMessage, conversation, messageRow };
+	return { db, run, addMessage, messageRow };
 }
 
-test("a label marks every message of a conversation and leaves the mail in the inbox", async (t) => {
-	const { db, addMessage, conversation, messageRow } = await createFixture(t);
-	addMessage("m1");
-	addMessage("m2");
-	assert.equal(await labels.setConversationLabel(db, await conversation("m1"), "orders", true), true);
-	assert.equal(await labels.setConversationLabel(db, await conversation("m1"), "orders", true), true);
-	assert.deepEqual(await labels.listConversationLabels(db, await conversation("m2")), [{ id: "orders", name: "Orders", color: "#2563eb" }]);
-	assert.deepEqual(messageRow("m1"), { status: "received", folder_id: null });
-	assert.equal(await labels.setConversationLabel(db, await conversation("m2"), "billing", false), false);
-	assert.equal(await labels.setConversationLabel(db, await conversation("m2"), "orders", false), true);
-	assert.deepEqual(await labels.listConversationLabels(db, await conversation("m1")), []);
-});
-
-test("the old folder-label helper files the mail into the folder", async (t) => {
+test("a label stays on its message and leaves the mail in the inbox", async (t) => {
 	const { db, addMessage, messageRow } = await createFixture(t);
 	addMessage("m1");
 	addMessage("m2");
+	await labels.setMessageLabels(db, ["m1"], { add: ["orders"], remove: [] });
+	assert.deepEqual(await labels.labelsForMessages(db, ["m1"]), new Map([["m1", [{ id: "orders", name: "Orders", color: "#2563eb" }]]]));
+	assert.deepEqual(messageRow("m1"), { status: "received", folder_id: null });
+	const foreign = await labels.labelsForMessages(db, ["m2"]);
+	assert.equal(foreign.has("m2"), false);
+});
+
+test("the old folder-label helper files archived mail into the folder", async (t) => {
+	const { db, run, addMessage, messageRow } = await createFixture(t);
+	addMessage("m1");
+	addMessage("m2");
+	run("UPDATE messages SET status = 'archived' WHERE id IN ('m1', 'm2')");
 	await labels.applyFolderLabel(db, "support", "thread-1", "archive-orders");
 	assert.deepEqual(messageRow("m1"), { status: "received", folder_id: "archive-orders" });
 	assert.deepEqual(messageRow("m2"), { status: "received", folder_id: "archive-orders" });

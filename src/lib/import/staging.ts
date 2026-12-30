@@ -14,7 +14,7 @@ export function importBatchKey(jobId: string, batch: number): string {
 export function packImportMessages(items: ImportMessageInput[]): Uint8Array {
 	const header = new TextEncoder().encode(
 		JSON.stringify(
-			items.map((item) => ({ filename: item.filename, size: item.raw.byteLength, read: item.read, starred: item.starred })),
+			items.map((item) => ({ filename: item.filename, size: item.raw.byteLength, read: item.read, starred: item.starred, labels: item.labels })),
 		),
 	);
 	const bodySize = items.reduce((sum, item) => sum + item.raw.byteLength, 0);
@@ -36,12 +36,19 @@ export function unpackImportMessages(bytes: Uint8Array): ImportMessageInput[] {
 		size: number;
 		read?: boolean;
 		starred?: boolean;
+		labels?: string[];
 	}[];
 	let offset = 4 + headerLength;
-	return header.map(({ filename, size, read, starred }) => {
+	return header.map(({ filename, size, read, starred, labels }) => {
 		const raw = bytes.slice(offset, offset + size).buffer as ArrayBuffer;
 		offset += size;
-		return { filename, raw, ...(read === undefined ? {} : { read }), ...(starred === undefined ? {} : { starred }) };
+		return {
+			filename,
+			raw,
+			...(read === undefined ? {} : { read }),
+			...(starred === undefined ? {} : { starred }),
+			...(labels === undefined ? {} : { labels }),
+		};
 	});
 }
 

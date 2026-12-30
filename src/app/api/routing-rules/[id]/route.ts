@@ -6,7 +6,7 @@ import { requireUser } from "@/lib/auth/cookies";
 import { getEnv } from "@/lib/cloudflare";
 import { getMailboxAccessLevel } from "@/lib/mailboxes/access";
 import { routingRuleSchema } from "@/lib/validators";
-import { resolveRuleTarget } from "../utils";
+import { resolveRuleTarget } from "@/lib/email/routing";
 import type { RoutingRuleRouteParams } from "./types";
 import { readJsonObject } from "@/lib/http/request";
 import { getSessionTokenFromRequestHeaders } from "@/lib/auth/session";
@@ -53,7 +53,7 @@ export async function PATCH(request: Request, { params }: RoutingRuleRouteParams
 			matchValue: parsed.data.matchValue.trim(),
 			action: target.action,
 			folderId: target.folderId,
-			labelId: target.labelId,
+			labelIds: JSON.stringify(target.labelIds),
 			forwardTo: target.forwardTo,
 			keepCopy: target.keepCopy,
 			priority: parsed.data.priority,
@@ -61,7 +61,7 @@ export async function PATCH(request: Request, { params }: RoutingRuleRouteParams
 		.where(eq(routingRules.id, id));
 	await recordActivity(env, { type: "routing_rule.changed", actorUserId: user.id, mailboxId: rule.mailboxId, metadata: { ruleId: id }, request });
 
-	return NextResponse.json({ ok: true });
+	return NextResponse.json({ ok: true, folderId: target.folderId, labelIds: target.labelIds });
 }
 
 export async function DELETE(request: Request, { params }: RoutingRuleRouteParams) {

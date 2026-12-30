@@ -11,7 +11,7 @@ export function labelledMessages(columns: SQL, labelFilter?: SQL, _union: SQL = 
 }
 
 function hasLabel(labelFilter: SQL): SQL {
-	return inArray(messages.id, sql`(SELECT ${messageLabels.messageId} FROM ${messageLabels} WHERE ${messageLabels.mailboxId} = ${messages.mailboxId} AND ${labelFilter})`);
+	return inArray(messages.id, sql`(SELECT ${messageLabels.messageId} FROM ${messageLabels} WHERE ${labelFilter})`);
 }
 
 export const hasLabelId = (labelId: string) => hasLabel(sql`${messageLabels.labelId} = ${labelId}`);

@@ -1,13 +1,16 @@
-import { and, asc, count, eq, inArray, notInArray, or, sql } from "drizzle-orm";
+import { and, asc, count, eq, inArray, isNull, ne, or } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import type { AppDatabase } from "@/db";
-import { folders, labels, messageLabels, messages } from "@/db/schema";
-import { isMissingTableError } from "@/lib/database-errors";
+import { folders, labels, messageLabels, messages, routingRules } from "@/db/schema";
+import { isMissingTableError, isUniqueConstraintError } from "@/lib/database-errors";
 import { newId } from "@/lib/ids";
 import { selectInBatches } from "@/lib/db-params";
-import type { NoteConversation } from "@/lib/notes/types";
 import { inLabelView } from "./conditions";
 import { DEFAULT_FOLDER_COLOR, FOLDER_COLOR_VALUES } from "@/lib/folders/colors";
+import { folderSiblingKey } from "@/lib/folders/tree";
+import { parseRuleLabelIds } from "@/lib/folders/service";
+import type { RuleUse } from "@/lib/folders/service";
+import { migratedLabelId } from "./migrated";
 import type { Label, LabelChip, LabelCount, LabelErrorCode, LabelUpdate, NewLabel } from "./types";
 
 export class LabelError extends Error {
@@ -100,7 +103,7 @@ export async function createLabel(db: AppDatabase, input: NewLabel): Promise<Lab
 	try {
 		await db.insert(labels).values({ id, userId: input.userId, mailboxId: input.mailboxId, name, color, keyword, sortOrder });
 	} catch (error) {
-		if (isMissingTableError(error)) throw error;
+		if (isUniqueConstraintError(error)) throw new LabelError("keyword_taken", "That label keyword is already in use");
 		throw error;
 	}
 	const [created] = await db.select(selectLabel).from(labels).where(eq(labels.id, id)).limit(1);
@@ -121,15 +124,50 @@ export async function updateLabel(db: AppDatabase, id: string, patch: LabelUpdat
 		keyword = normalizeKeyword(patch.keyword);
 		if (rows.some((row) => row.id !== id && row.keyword === keyword)) throw new LabelError("keyword_taken", "That label keyword is already in use");
 	}
-	await db.update(labels).set({ name, color, keyword, sortOrder }).where(eq(labels.id, id));
+	try {
+		await db.update(labels).set({ name, color, keyword, sortOrder }).where(eq(labels.id, id));
+	} catch (error) {
+		if (isUniqueConstraintError(error)) throw new LabelError("keyword_taken", "That label keyword is already in use");
+		throw error;
+	}
 	const [updated] = await db.select(selectLabel).from(labels).where(eq(labels.id, id)).limit(1);
 	return updated;
 }
 
-export async function deleteLabel(db: AppDatabase, id: string): Promise<void> {
+/** Rules that add this label. */
+export async function rulesUsingLabel(db: AppDatabase, labelId: string): Promise<RuleUse[]> {
+	const rules = await db
+		.select({ id: routingRules.id, name: routingRules.name, labelIds: routingRules.labelIds })
+		.from(routingRules)
+		.where(ne(routingRules.labelIds, "[]"));
+	return rules.filter((rule) => parseRuleLabelIds(rule.labelIds).includes(labelId)).map(({ id, name }) => ({ id, name }));
+}
+
+/** Takes the label off every rule; store rules left without a destination are switched off. */
+export async function clearLabelFromRules(db: AppDatabase, labelId: string): Promise<{ rules: number; disabled: number }> {
+	const rules = await db
+		.select({ id: routingRules.id, action: routingRules.action, enabled: routingRules.enabled, folderId: routingRules.folderId, labelIds: routingRules.labelIds })
+		.from(routingRules)
+		.where(ne(routingRules.labelIds, "[]"));
+	let rulesChanged = 0;
+	let disabled = 0;
+	for (const rule of rules) {
+		const labelIds = parseRuleLabelIds(rule.labelIds);
+		if (!labelIds.includes(labelId)) continue;
+		const next = labelIds.filter((id) => id !== labelId);
+		const disable = rule.action === "store" && next.length === 0 && !rule.folderId;
+		await db.update(routingRules).set({ labelIds: JSON.stringify(next), ...(disable ? { enabled: false } : {}) }).where(eq(routingRules.id, rule.id));
+		rulesChanged += 1;
+		if (disable && rule.enabled) disabled += 1;
+	}
+	return { rules: rulesChanged, disabled };
+}
+
+export async function deleteLabel(db: AppDatabase, id: string): Promise<{ rules: number; disabled: number }> {
 	const [existing] = await db.select({ id: labels.id }).from(labels).where(eq(labels.id, id)).limit(1);
 	if (!existing) throw new LabelError("not_found", "Label not found");
 	await db.delete(labels).where(eq(labels.id, id));
+	return clearLabelFromRules(db, id);
 }
 
 /** Adds and removes labels on messages. Labels of another mailbox are ignored; nothing moves. */
@@ -176,8 +214,9 @@ export async function setMessageLabels(
 		const mailboxId = labelMailbox.get(labelId);
 		if (!mailboxId) continue;
 		const targetIds = ids.filter((id) => mailboxOf.get(id) === mailboxId);
-		for (let offset = 0; offset < targetIds.length; offset += 90) {
-			const rows = targetIds.slice(offset, offset + 90).map((messageId) => ({ labelId, messageId, mailboxId, createdAt: now }));
+		// 25 rows x 4 columns = exactly D1's 100 bound parameters.
+		for (let offset = 0; offset < targetIds.length; offset += 25) {
+			const rows = targetIds.slice(offset, offset + 25).map((messageId) => ({ labelId, messageId, mailboxId, createdAt: now }));
 			const inserted = await db.insert(messageLabels).values(rows).onConflictDoNothing().returning({ messageId: messageLabels.messageId });
 			added += inserted.length;
 		}
@@ -213,34 +252,16 @@ export async function labelsForMessages(db: AppDatabase, messageIds: string[]): 
 
 /**
  * The labels of each list row. A grouped row stands for all messages in
- * `threadMessageIds`, so it shows the labels of every one of them.
+ * `threadMessageIds`, so it shows the labels of every one of them; an
+ * ungrouped row shows only its own labels.
  */
 export async function labelsForRows(
 	db: AppDatabase,
-	rows: Array<{ id: string; mailboxId?: string | null; threadId?: string | null; threadMessageIds?: string[] }>,
+	rows: Array<{ id: string; mailboxId?: string | null; threadMessageIds?: string[] }>,
 ): Promise<Map<string, LabelChip[]>> {
 	const result = new Map<string, LabelChip[]>();
 	if (rows.length === 0) return result;
-	const extraMembers = new Map<number, string[]>();
-	const missingThreadRows: Array<{ index: number; mailboxId: string; threadId: string }> = [];
-	for (let index = 0; index < rows.length; index += 1) {
-		const row = rows[index];
-		if (!row.threadMessageIds && row.threadId && row.mailboxId) missingThreadRows.push({ index, mailboxId: row.mailboxId, threadId: row.threadId });
-	}
-	for (let offset = 0; offset < missingThreadRows.length; offset += 40) {
-		const batch = missingThreadRows.slice(offset, offset + 40);
-		const members = await db
-			.select({ id: messages.id, mailboxId: messages.mailboxId, threadId: messages.threadId })
-			.from(messages)
-			.where(or(...batch.map((item) => and(eq(messages.mailboxId, item.mailboxId), eq(messages.threadId, item.threadId)))));
-		for (const item of batch) {
-			const ids = members
-				.filter((member) => member.mailboxId === item.mailboxId && member.threadId === item.threadId)
-				.map((member) => member.id);
-			if (ids.length > 0) extraMembers.set(item.index, ids);
-		}
-	}
-	const rowMemberIds = rows.map((row, index) => [...new Set([row.id, ...(row.threadMessageIds ?? extraMembers.get(index) ?? [])])]);
+	const rowMemberIds = rows.map((row) => [...new Set([row.id, ...(row.threadMessageIds ?? [])])]);
 	const allIds = [...new Set(rowMemberIds.flat())];
 	let found: Array<{ messageId: string; mailboxId: string; id: string; name: string; color: string }>;
 	try {
@@ -304,49 +325,36 @@ export async function countLabels(db: AppDatabase, scope?: SQL): Promise<Record<
 // Older released plugins import this name through the SDK.
 export const countInboxLabels = countLabels;
 
-async function conversationMessageIds(db: AppDatabase, conversation: NoteConversation): Promise<string[]> {
-	const rows = await db
-		.select({ id: messages.id })
-		.from(messages)
-		.where(and(
-			eq(messages.mailboxId, conversation.mailboxId),
-			or(eq(messages.threadId, conversation.threadKey), inArray(messages.id, conversation.threadKeys)),
-		));
-	return rows.map((row) => row.id);
-}
-
-/** The labels on all messages of one conversation, without duplicates. */
-export async function listConversationLabels(db: AppDatabase, conversation: NoteConversation): Promise<LabelChip[]> {
-	const ids = await conversationMessageIds(db, conversation);
-	if (ids.length === 0) return [];
-	const byMessage = await labelsForMessages(db, ids);
-	const chips = new Map<string, LabelChip>();
-	for (const list of byMessage.values()) for (const chip of list) chips.set(chip.id, chip);
-	return [...chips.values()].sort((a, b) => a.name.localeCompare(b.name));
-}
-
-/** Puts a label on every message of a conversation or takes it off. Kept for apps still on the old call shape. */
-export async function setConversationLabel(db: AppDatabase, conversation: NoteConversation, labelId: string, applied: boolean): Promise<boolean> {
-	const [label] = await db.select({ id: labels.id, mailboxId: labels.mailboxId }).from(labels).where(eq(labels.id, labelId)).limit(1);
-	if (!label || label.mailboxId !== conversation.mailboxId) return false;
-	const ids = await conversationMessageIds(db, conversation);
-	if (ids.length === 0) return true;
-	await setMessageLabels(db, ids, applied ? { add: [labelId], remove: [] } : { add: [], remove: [labelId] });
-	return true;
-}
-
 /**
- * Files every message of the thread into a folder. Older published plugins
- * (external accounts) call this to mean "put the mail in this folder".
+ * Files mail that is waiting only in a custom folder into that folder. Older
+ * published plugins (external accounts) call this to mean "put the mail in
+ * this folder"; only archived mail without a folder qualifies, so a message
+ * that is already in the inbox, a system folder or another folder never moves.
  */
 export async function applyFolderLabel(db: AppDatabase, mailboxId: string, threadKey: string, folderId: string): Promise<void> {
 	try {
 		let [folder] = await db.select({ id: folders.id, mailboxId: folders.mailboxId }).from(folders).where(and(eq(folders.id, folderId), eq(folders.mailboxId, mailboxId))).limit(1);
 		if (!folder) {
 			// A folder of an external account from before the split has a label twin; restore it as a folder.
-			const [label] = await db.select().from(labels).where(and(eq(labels.id, folderId), eq(labels.mailboxId, mailboxId))).limit(1);
+			const candidates = await db
+				.select()
+				.from(labels)
+				.where(and(
+					inArray(labels.id, [...new Set([folderId, migratedLabelId(folderId)])]),
+					eq(labels.mailboxId, mailboxId),
+				));
+			const label = candidates.find((candidate) => candidate.id === folderId) ?? candidates[0];
 			if (!label) return;
-			await db.insert(folders).values({ id: label.id, userId: label.userId, mailboxId: label.mailboxId, name: label.name, color: label.color, parentId: null, sortOrder: 0 }).onConflictDoNothing();
+			await db.insert(folders).values({
+				id: folderId,
+				userId: label.userId,
+				mailboxId: label.mailboxId,
+				name: label.name,
+				color: label.color,
+				parentId: null,
+				siblingKey: folderSiblingKey(null, label.name),
+				sortOrder: 0,
+			}).onConflictDoNothing();
 			[folder] = await db.select({ id: folders.id, mailboxId: folders.mailboxId }).from(folders).where(eq(folders.id, folderId)).limit(1);
 			if (!folder) return;
 		}
@@ -355,16 +363,24 @@ export async function applyFolderLabel(db: AppDatabase, mailboxId: string, threa
 			.from(messages)
 			.where(and(
 				eq(messages.mailboxId, mailboxId),
-				notInArray(messages.status, ["draft", "template"]),
+				eq(messages.status, "archived"),
+				isNull(messages.folderId),
+				eq(messages.privateDraft, false),
 				or(eq(messages.threadId, threadKey), eq(messages.id, threadKey)),
 			));
 		for (const chunk of [ids.filter((row) => row.direction === "outbound"), ids.filter((row) => row.direction !== "outbound")]) {
 			if (chunk.length === 0) continue;
 			const status = chunk[0].direction === "outbound" ? "sent" : "received";
 			for (let offset = 0; offset < chunk.length; offset += 90) {
+				const chunkIds = chunk.slice(offset, offset + 90).map((row) => row.id);
 				await db.update(messages)
-					.set({ folderId: folderId, status })
-					.where(inArray(messages.id, chunk.slice(offset, offset + 90).map((row) => row.id)));
+					.set({ folderId, status })
+					.where(and(
+						inArray(messages.id, chunkIds),
+						eq(messages.mailboxId, mailboxId),
+						eq(messages.status, "archived"),
+						isNull(messages.folderId),
+					));
 			}
 		}
 	} catch (error) {

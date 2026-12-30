@@ -5,11 +5,11 @@ import { dateFromZonedFields, normalizeTimeZone } from "@/lib/time/utils";
  * Gmail-style search grammar shared by the search box and the API:
  *
  *   from:maya to:"sam okoro" subject:invoice has:attachment is:unread label:orders
- *   is:starred after:2026-09-01 before:2026-09-30 "exact phrase" -excluded word
+ *   in:inbox in:"Finanzen/Steuer" is:starred after:2026-09-01 before:2026-09-30 "exact phrase" -excluded word
  *
  * The older `title:` and bare `:unread` / `:read` forms keep working.
  */
-const OPERATOR_RE = /(?:^|\s)(from|to|subject|title|has|is|after|before|newer|older|category|label):(?:"([^"]*)"|(\S+))/gi;
+const OPERATOR_RE = /(?:^|\s)(from|to|subject|title|has|is|after|before|newer|older|category|label|in):(?:"([^"]*)"|(\S+))/gi;
 
 export function parseSearchQuery(raw: string, timeZone = "UTC"): ParsedSearchQuery {
 	const parsed: ParsedSearchQuery = { text: "", needsFullText: false };
@@ -43,6 +43,9 @@ export function parseSearchQuery(raw: string, timeZone = "UTC"): ParsedSearchQue
 				break;
 			case "label":
 				if (value) parsed.label = value;
+				break;
+			case "in":
+				if (value) parsed.in = value;
 				break;
 			case "after":
 			case "newer":

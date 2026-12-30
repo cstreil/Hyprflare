@@ -1,6 +1,6 @@
 import type { ImportJobSummary } from "@/lib/import/jobs-types";
 import { authFetch } from "@/lib/auth/client";
-import { getMailboxFolders, invalidateFolderCache } from "@/lib/folders/client";
+import { ensureFolderPathViaApi } from "@/lib/folders/client";
 import type {
 	ImapFormState,
 	ImportFolderSummary,
@@ -72,32 +72,21 @@ export function getFileImportSource(sources: ImportSourceItem[]): ImportSourceIt
 export async function ensureImportDestination(
 	mailboxId: string,
 	source: ImportSourceItem,
+	delimiter = "/",
 ): Promise<string> {
 	if (!source.folderName) return source.destination;
-	const folders = await fetchMailboxFolders(mailboxId);
-	const existing = folders.find((folder) => folder.name.toLowerCase() === source.folderName?.toLowerCase());
-	if (existing) return `folder:${existing.id}`;
-
-	const response = await authFetch("/api/folders", {
-		method: "POST",
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify({ mailboxId, name: source.folderName }),
-	});
-	const data = (await response.json()) as ImportFolderSummary & { error?: string };
-	if (!response.ok) throw new Error(data.error ?? `Unable to create folder ${source.folderName}`);
-	invalidateFolderCache();
-	return `folder:${data.id}`;
-}
-
-async function fetchMailboxFolders(mailboxId: string): Promise<ImportFolderSummary[]> {
-	const data = await getMailboxFolders<{ folders?: ImportFolderSummary[] }>(mailboxId);
-	return data.folders ?? [];
+	// IMAP servers name folders with their own delimiter; split paths into nested Mailflare folders.
+	const splitBy = delimiter && delimiter !== "" ? delimiter : "/";
+	const segments = source.folderName.split(splitBy).map((segment) => segment.trim()).filter(Boolean);
+	const folderId = await ensureFolderPathViaApi(mailboxId, segments.length > 0 ? segments : [source.folderName]);
+	return `folder:${folderId}`;
 }
 
 export async function startImapImport(
 	mailboxId: string,
 	form: ImapFormState,
 	sources: { folder: string; destination: string }[],
+	delimiter: string | null = null,
 ): Promise<ImportJobSummary> {
 	const response = await authFetch("/api/import/imap", {
 		method: "POST",
@@ -112,6 +101,7 @@ export async function startImapImport(
 			password: form.password,
 			limit: Number(form.limit),
 			importAll: form.importAll,
+			delimiter,
 		}),
 	});
 	const data = await readImportJson<{ job?: ImportJobSummary; error?: string }>(response);
@@ -154,7 +144,7 @@ async function readImportJson<T extends object>(response: Response): Promise<T> 
 	}
 }
 
-export async function fetchImapFolders(form: ImapFormState): Promise<string[]> {
+export async function fetchImapFolders(form: ImapFormState): Promise<{ folders: string[]; delimiter: string | null }> {
 	const response = await authFetch("/api/import/imap/folders", {
 		method: "POST",
 		headers: { "Content-Type": "application/json" },
@@ -166,9 +156,9 @@ export async function fetchImapFolders(form: ImapFormState): Promise<string[]> {
 			password: form.password,
 		}),
 	});
-	const data = await readImportJson<{ folders?: string[]; error?: string }>(response);
+	const data = await readImportJson<{ folders?: string[]; delimiter?: string | null; error?: string }>(response);
 	if (!response.ok) throw new Error(data.error ?? "Unable to list IMAP folders");
-	return data.folders ?? [];
+	return { folders: data.folders ?? [], delimiter: data.delimiter ?? null };
 }
 
 function findFolderMatch(folders: string[], aliases: string[]): string | null {

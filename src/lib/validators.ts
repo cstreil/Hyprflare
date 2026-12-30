@@ -491,8 +491,14 @@ export const routingRuleSchema = z.object({
 	action: z.enum(["store", "forward", "reject", "spam", "trash"]).optional(),
 	mailboxId: z.string().min(1),
 	folderId: z.string().optional(),
+	/** Labels added by a store rule; a rule may file into a folder, add labels, or both. */
+	labelIds: z.array(z.string().min(1)).max(50).optional(),
+	/** Single-label form from older clients. */
 	labelId: z.string().optional(),
-	destination: z.string().min(1).optional(),
+	destination: z.preprocess(
+		(value) => (typeof value === "string" && !value.trim() ? undefined : value),
+		z.string().min(1).optional(),
+	),
 	forwardTo: z.string().trim().email().optional(),
 	keepCopy: z.boolean().optional(),
 	priority: z.number().int().default(0),

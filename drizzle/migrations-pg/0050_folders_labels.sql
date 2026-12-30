@@ -5,9 +5,15 @@ ALTER TABLE "folders" ADD CONSTRAINT "folders_parent_id_folders_id_fk" FOREIGN K
 --> statement-breakpoint
 ALTER TABLE "folders" ADD COLUMN "sort_order" bigint DEFAULT 0 NOT NULL;
 --> statement-breakpoint
+ALTER TABLE "folders" ADD COLUMN "sibling_key" text;
+--> statement-breakpoint
 DROP INDEX "folders_mailbox_name_idx";
 --> statement-breakpoint
 CREATE INDEX "folders_parent_idx" ON "folders" USING btree ("parent_id");
+--> statement-breakpoint
+UPDATE "folders" SET "sibling_key" = COALESCE("parent_id", '') || '/' || lower(btrim("name"));
+--> statement-breakpoint
+CREATE UNIQUE INDEX "folders_mailbox_sibling_idx" ON "folders" USING btree ("mailbox_id","sibling_key");
 --> statement-breakpoint
 CREATE TABLE "labels" (
 	"id" text PRIMARY KEY NOT NULL,
@@ -48,14 +54,10 @@ CREATE INDEX "message_labels_message_idx" ON "message_labels" USING btree ("mess
 --> statement-breakpoint
 CREATE INDEX "message_labels_mailbox_idx" ON "message_labels" USING btree ("mailbox_id");
 --> statement-breakpoint
-ALTER TABLE "routing_rules" ADD COLUMN "label_id" text;
---> statement-breakpoint
-ALTER TABLE "routing_rules" ADD CONSTRAINT "routing_rules_label_id_labels_id_fk" FOREIGN KEY ("label_id") REFERENCES "public"."labels"("id") ON DELETE set null ON UPDATE no action;
---> statement-breakpoint
-CREATE INDEX "routing_rules_label_idx" ON "routing_rules" USING btree ("label_id");
+ALTER TABLE "routing_rules" ADD COLUMN "label_ids" text DEFAULT '[]' NOT NULL;
 --> statement-breakpoint
 INSERT INTO "labels" ("id", "user_id", "mailbox_id", "name", "color", "keyword", "sort_order", "created_at")
-SELECT f."id", f."user_id", f."mailbox_id", f."name", f."color",
+SELECT 'lbl_' || f."id", f."user_id", f."mailbox_id", f."name", f."color",
 	CASE WHEN s."rn" = 1 THEN s."base" ELSE s."base" || '--' || s."rn"::text END,
 	0, f."created_at"
 FROM (
@@ -69,7 +71,7 @@ FROM (
 ) s JOIN "folders" f ON f."id" = s."id";
 --> statement-breakpoint
 INSERT INTO "message_labels" ("label_id", "message_id", "mailbox_id", "created_at")
-SELECT "label_id", "message_id", "mailbox_id", MIN("created_at")
+SELECT 'lbl_' || "label_id", "message_id", "mailbox_id", MIN("created_at")
 FROM (
 	SELECT cl."folder_id" AS "label_id", m."id" AS "message_id", cl."mailbox_id" AS "mailbox_id", cl."created_at" AS "created_at"
 	FROM "conversation_labels" cl
@@ -83,7 +85,7 @@ GROUP BY "label_id", "message_id", "mailbox_id";
 --> statement-breakpoint
 DELETE FROM "conversation_labels";
 --> statement-breakpoint
-UPDATE "routing_rules" SET "label_id" = "folder_id", "folder_id" = NULL WHERE "folder_id" IS NOT NULL AND "folder_id" IN (SELECT "id" FROM "labels");
+UPDATE "routing_rules" SET "label_ids" = json_build_array('lbl_' || "folder_id")::text, "folder_id" = NULL WHERE "folder_id" IS NOT NULL AND "folder_id" IN (SELECT "id" FROM "folders");
 --> statement-breakpoint
 DO $$
 BEGIN

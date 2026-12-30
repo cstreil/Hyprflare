@@ -3,9 +3,15 @@ ALTER TABLE `folders` ADD `parent_id` text REFERENCES `folders`(`id`) ON DELETE 
 --> statement-breakpoint
 ALTER TABLE `folders` ADD `sort_order` integer DEFAULT 0 NOT NULL;
 --> statement-breakpoint
+ALTER TABLE `folders` ADD `sibling_key` text;
+--> statement-breakpoint
 DROP INDEX IF EXISTS `folders_mailbox_name_idx`;
 --> statement-breakpoint
 CREATE INDEX `folders_parent_idx` ON `folders` (`parent_id`);
+--> statement-breakpoint
+UPDATE `folders` SET `sibling_key` = COALESCE(`parent_id`, '') || '/' || lower(trim(`name`));
+--> statement-breakpoint
+CREATE UNIQUE INDEX `folders_mailbox_sibling_idx` ON `folders` (`mailbox_id`,`sibling_key`);
 --> statement-breakpoint
 CREATE TABLE `labels` (
 	`id` text PRIMARY KEY NOT NULL,
@@ -41,11 +47,9 @@ CREATE INDEX `message_labels_message_idx` ON `message_labels` (`message_id`);
 --> statement-breakpoint
 CREATE INDEX `message_labels_mailbox_idx` ON `message_labels` (`mailbox_id`);
 --> statement-breakpoint
-ALTER TABLE `routing_rules` ADD `label_id` text REFERENCES `labels`(`id`) ON DELETE set null;
+ALTER TABLE `routing_rules` ADD `label_ids` text DEFAULT '[]' NOT NULL;
 --> statement-breakpoint
-CREATE INDEX `routing_rules_label_idx` ON `routing_rules` (`label_id`);
---> statement-breakpoint
--- Every folder row was a label. Copy it with a keyword made from its name; duplicate slugs get a suffix.
+-- Every folder row was a label. Copy it with a new label id and a keyword made from its name.
 WITH RECURSIVE
 	chars(folder_id, rest, slug) AS (
 		SELECT `id`, lower(`name`), ''
@@ -70,14 +74,14 @@ WITH RECURSIVE
 		FROM slugs
 	)
 INSERT INTO `labels` (`id`, `user_id`, `mailbox_id`, `name`, `color`, `keyword`, `sort_order`, `created_at`)
-SELECT f.`id`, f.`user_id`, f.`mailbox_id`, f.`name`, f.`color`,
+SELECT 'lbl_' || f.`id`, f.`user_id`, f.`mailbox_id`, f.`name`, f.`color`,
 	CASE WHEN n.`rn` = 1 THEN n.`base` ELSE n.`base` || '--' || n.`rn` END,
 	0, f.`created_at`
 FROM numbered n JOIN `folders` f ON f.`id` = n.`folder_id`;
 --> statement-breakpoint
 -- Expand each old conversation label to every message of the thread (thread id or message id).
 INSERT INTO `message_labels` (`label_id`, `message_id`, `mailbox_id`, `created_at`)
-SELECT `label_id`, `message_id`, `mailbox_id`, MIN(`created_at`)
+SELECT 'lbl_' || `label_id`, `message_id`, `mailbox_id`, MIN(`created_at`)
 FROM (
 	SELECT cl.`folder_id` AS `label_id`, m.`id` AS `message_id`, cl.`mailbox_id` AS `mailbox_id`, cl.`created_at` AS `created_at`
 	FROM `conversation_labels` cl
@@ -92,9 +96,9 @@ GROUP BY `label_id`, `message_id`, `mailbox_id`;
 -- Rules that named a label keep naming it as a label.
 DELETE FROM `conversation_labels`;
 --> statement-breakpoint
-UPDATE `routing_rules` SET `label_id` = `folder_id`, `folder_id` = NULL WHERE `folder_id` IS NOT NULL AND `folder_id` IN (SELECT `id` FROM `labels`);
+UPDATE `routing_rules` SET `label_ids` = json_array('lbl_' || `folder_id`), `folder_id` = NULL WHERE `folder_id` IS NOT NULL AND `folder_id` IN (SELECT `id` FROM `folders`);
 --> statement-breakpoint
 -- A message still pointing at a folder keeps it as a folder. Folders of external accounts are
--- restored after the plugin migrations, when their tables exist (see finalizeFolderLabelMigration).
+-- restored after the plugin migrations, when their tables exist (see restoreExternalClientFolders).
 DELETE FROM `folders`
 WHERE NOT EXISTS (SELECT 1 FROM `messages` m WHERE m.`folder_id` = `folders`.`id`);

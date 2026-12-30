@@ -15,6 +15,9 @@ const mysqlBundle = JSON.parse(readFileSync(join(root, "src/lib/migrations/bundl
 const oldMysql = mysqlBundle.migrations.filter((m) => m.name !== "0050_folders_labels.sql");
 const newMysql = mysqlBundle.migrations.find((m) => m.name === "0050_folders_labels.sql");
 
+const pluginMigration = (dialect) => readFileSync(join(root, "extensions/plugin-app-email/migrations", dialect, "0003_jmap_message_labels.sql"), "utf8")
+	.split("--> statement-breakpoint").map((part) => part.trim()).filter(Boolean);
+
 const SEED = `
 	INSERT INTO users (id, email, password_hash, name, role, created_at) VALUES ('owner', 'owner@example.test', 'h', 'Owner', 'user', 1);
 	INSERT INTO domains (id, user_id, hostname, zone_id, status, created_at) VALUES ('d1', 'owner', 'example.test', 'z1', 'active', 1);
@@ -44,15 +47,19 @@ const SEED = `
 
 function checkLabels(labels) {
 	const byId = Object.fromEntries(labels.map((row) => [String(row.id), row]));
-	assert.equal(String(byId.f1.keyword), "rechnungen-2026");
-	assert.equal(String(byId.f2.keyword), "rechnungen-2026--2");
-	assert.equal(String(byId.f3.keyword), "rechnungen-2026");
-	assert.equal(String(byId.f4.keyword), "ext-folder");
-	assert.equal(String(byId.f5.keyword), "kept-folder");
+	assert.equal(String(byId.lbl_f1.keyword), "rechnungen-2026");
+	assert.equal(String(byId.lbl_f2.keyword), "rechnungen-2026--2");
+	assert.equal(String(byId.lbl_f3.keyword), "rechnungen-2026");
+	assert.equal(String(byId.lbl_f4.keyword), "ext-folder");
+	assert.equal(String(byId.lbl_f5.keyword), "kept-folder");
 }
 function checkLinks(links) {
 	const keys = links.map((row) => `${String(row.label_id)}:${String(row.message_id)}`).sort();
-	assert.deepEqual(keys, ["f1:m1", "f1:m2", "f1:m3", "f2:m1", "f2:m2", "f3:m6"]);
+	assert.deepEqual(keys, ["lbl_f1:m1", "lbl_f1:m2", "lbl_f1:m3", "lbl_f2:m1", "lbl_f2:m2", "lbl_f3:m6"]);
+}
+function checkRule(rule) {
+	assert.equal(rule.folder_id, null);
+	assert.deepEqual(JSON.parse(String(rule.label_ids)), ["lbl_f1"]);
 }
 
 test("PostgreSQL data migration keeps labels, rules and external account folders", async (t) => {
@@ -73,12 +80,21 @@ test("PostgreSQL data migration keeps labels, rules and external account folders
 	checkLabels((await pg.query("SELECT id, mailbox_id, keyword FROM labels")).rows);
 	checkLinks((await pg.query("SELECT label_id, message_id FROM message_labels")).rows);
 	assert.equal(Number((await pg.query("SELECT count(*)::int AS n FROM conversation_labels")).rows[0].n), 0);
-	const rule = (await pg.query("SELECT label_id, folder_id FROM routing_rules WHERE id = 'r1'")).rows[0];
-	assert.deepEqual(rule, { label_id: "f1", folder_id: null });
+	const rule = (await pg.query("SELECT label_ids, folder_id FROM routing_rules WHERE id = 'r1'")).rows[0];
+	checkRule(rule);
 	const folders = (await pg.query("SELECT id FROM folders ORDER BY id")).rows.map((row) => row.id);
 	assert.deepEqual(folders, ["f4", "f5"]);
 	const restored = (await pg.query("SELECT id, name, color, parent_id, sort_order, created_at FROM folders WHERE id = 'f4'")).rows[0];
 	assert.deepEqual(restored, { id: "f4", name: "Ext Folder", color: "#7c3aed", parent_id: null, sort_order: 0, created_at: 4 });
+	for (const statement of pluginMigration("pg")) await pg.exec(statement);
+	await pg.exec("INSERT INTO labels (id, user_id, mailbox_id, name, color, keyword, sort_order, created_at) VALUES ('lbl_new', 'owner', 'mb1', 'New', '#2563eb', 'new', 0, 1)");
+	await pg.exec("INSERT INTO message_labels (label_id, message_id, mailbox_id, created_at) VALUES ('lbl_new', 'm1', 'mb1', 1)");
+	await pg.exec("UPDATE labels SET keyword = 'renamed' WHERE id = 'lbl_new'");
+	assert.deepEqual((await pg.query("SELECT change FROM jmap_changes WHERE object_type = 'label' AND object_id = 'lbl_new' ORDER BY seq")).rows.map((row) => row.change), ["created", "updated", "updated"]);
+	await pg.exec("DELETE FROM labels WHERE id = 'lbl_new'");
+	const labelChanges = (await pg.query("SELECT change FROM jmap_changes WHERE object_type = 'label' AND object_id = 'lbl_new' ORDER BY seq")).rows.map((row) => row.change);
+	assert.equal(labelChanges.at(-1), "destroyed");
+	assert.ok((await pg.query("SELECT 1 FROM jmap_changes WHERE object_type = 'email' AND object_id = 'm1' AND change = 'updated'")).rows.length > 0);
 });
 
 test("MariaDB data migration keeps labels, rules and external account folders", { timeout: 120_000 }, async (t) => {
@@ -133,10 +149,21 @@ test("MariaDB data migration keeps labels, rules and external account folders", 
 	checkLinks(links);
 	const [[old]] = await connection.query("SELECT count(*) AS n FROM conversation_labels");
 	assert.equal(Number(old.n), 0);
-	const [[rule]] = await connection.query("SELECT label_id, folder_id FROM routing_rules WHERE id = 'r1'");
-	assert.deepEqual(rule, { label_id: "f1", folder_id: null });
+	const [[rule]] = await connection.query("SELECT label_ids, folder_id FROM routing_rules WHERE id = 'r1'");
+	checkRule(rule);
 	const [folders] = await connection.query("SELECT id FROM folders ORDER BY id");
 	assert.deepEqual(folders.map((row) => row.id), ["f4", "f5"]);
 	const [[restored]] = await connection.query("SELECT id, name, color, parent_id, sort_order, created_at FROM folders WHERE id = 'f4'");
 	assert.deepEqual({ ...restored }, { id: "f4", name: "Ext Folder", color: "#7c3aed", parent_id: null, sort_order: 0, created_at: 4 });
+	for (const statement of pluginMigration("mysql")) await connection.query(statement);
+	await connection.query("INSERT INTO labels (id, user_id, mailbox_id, name, color, keyword, sort_order, created_at) VALUES ('lbl_new', 'owner', 'mb1', 'New', '#2563eb', 'new', 0, 1)");
+	await connection.query("INSERT INTO message_labels (label_id, message_id, mailbox_id, created_at) VALUES ('lbl_new', 'm1', 'mb1', 1)");
+	await connection.query("UPDATE labels SET keyword = 'renamed' WHERE id = 'lbl_new'");
+	const [labelRows] = await connection.query("SELECT `change` FROM jmap_changes WHERE object_type = 'label' AND object_id = 'lbl_new' ORDER BY seq");
+	assert.deepEqual(labelRows.map((row) => row.change), ["created", "updated", "updated"]);
+	await connection.query("DELETE FROM labels WHERE id = 'lbl_new'");
+	const [labelDeleteRows] = await connection.query("SELECT `change` FROM jmap_changes WHERE object_type = 'label' AND object_id = 'lbl_new' ORDER BY seq");
+	assert.equal(labelDeleteRows.at(-1).change, "destroyed");
+	const [[email]] = await connection.query("SELECT count(*) AS n FROM jmap_changes WHERE object_type = 'email' AND object_id = 'm1' AND `change` = 'updated'");
+	assert.ok(Number(email.n) > 0);
 });

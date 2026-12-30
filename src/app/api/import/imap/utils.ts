@@ -34,6 +34,10 @@ export function parseImapImportRequest(input: ImapImportRequest): {
 		mailboxId: input.mailboxId,
 		password,
 		destinations,
-		spec: { host, port, secure: input.secure ?? port === 993, username, limit, importAll: input.importAll ?? false, sources },
+		spec: {
+			host, port, secure: input.secure ?? port === 993, username, limit, importAll: input.importAll ?? false,
+			delimiter: typeof input.delimiter === "string" ? input.delimiter.slice(0, 8) : null,
+			sources,
+		},
 	};
 }

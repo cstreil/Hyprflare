@@ -1,6 +1,6 @@
 # JMAP clients
 
-What a JMAP client sees on a Hyprflare server. It assumes you know JMAP (RFC 8620, 8621) and have never seen Hyprflare. Every statement below was checked with real HTTP requests against a self-hosted Hyprflare 0.7.3 instance (Email app 1.102.1) holding invented data. Answers and ids are real but shortened; ids and states vary per installation. Numbers that came from a measurement say how they were measured.
+What a JMAP client sees on a Hyprflare server. It assumes you know JMAP (RFC 8620, 8621) and have never seen Hyprflare. Every statement below was checked with real HTTP requests against a self-hosted Hyprflare 0.7.3 instance (Email app 1.200.0) holding invented data. Answers and ids are real but shortened; ids and states vary per installation. Numbers that came from a measurement say how they were measured.
 
 Hyprflare is a mail server with **folders** (JMAP Mailboxes) and **labels** (keywords on an Email, plus a small custom JMAP capability). It is not a drop-in clone of Fastmail or Stalwart; see [Differences from Fastmail and Stalwart](#11-differences-from-fastmail-and-stalwart).
 

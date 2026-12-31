@@ -394,7 +394,7 @@ export function InboxRuleDialog({ open, onOpenChange, mailboxId, rule, initialSe
 		<>
 			<Dialog open={open && mode !== "apply"} onOpenChange={handleOpenChange}>
 				<DialogContent
-					className="w-[min(620px,calc(100vw-32px))]"
+					className="w-[min(620px,calc(100vw-32px))] outline-none"
 					onOpenAutoFocus={(event) => {
 						event.preventDefault();
 						const desktopPointer = typeof window !== "undefined"
@@ -851,7 +851,8 @@ export function InboxRuleDialog({ open, onOpenChange, mailboxId, rule, initialSe
 								)}
 								{formError && <div ref={formErrorRef} className="scroll-mb-24"><Alert tone="danger" role="alert">{formError}</Alert></div>}
 
-								<div className="sticky bottom-0 z-10 flex flex-wrap items-center justify-between gap-2 border-t border-line bg-surface pt-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+								{/* The panel's own padding lies below a sticky row; `after` covers it so no content shows there. */}
+								<div className="sticky bottom-0 z-10 flex flex-wrap items-center justify-between gap-2 border-t border-line bg-surface pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] after:absolute after:inset-x-0 after:top-full after:h-6 after:bg-surface">
 									<Button type="button" variant="outline" onClick={() => void runTest()} disabled={!mailboxId || saving || testRunning}>
 										<Play className="h-4 w-4 max-sm:hidden" />
 										{testRunning ? t("rules.testing") : t("rules.test")}

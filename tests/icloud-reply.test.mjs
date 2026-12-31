@@ -58,6 +58,29 @@ test("extracts Apple's link from HTML entities, quoted-printable and plain text,
 	assert.equal(app.maskICloudSecret(`failed for ${TOKEN}@imip.me.com and ${TOKEN}`, TOKEN), "failed for [masked]@imip.me.com and [masked]");
 });
 
+test("real mails from Apple carry the uid Base64-encoded in the link", () => {
+	const uid = "0A1B2C3D4E5F60718293A4B5C6D7E8F9";
+	const encoded = Buffer.from(uid).toString("base64");
+	assert.match(encoded, /=$/);
+	const link = (value) => `https://www.icloud.com/calendar/event/#t=${TOKEN}&p=p68&uid=${value}&reply=accept`;
+	const raw = `Content-Transfer-Encoding: quoted-printable\r\n\r\n${link(encoded).replace(/=/g, "=3D").replace("&uid", "&=\r\nuid")}\r\n`;
+	for (const input of [
+		{ text: `Annehmen: ${link(encoded)}\n` },
+		{ html: `<a href="${link(encoded).replace(/&/g, "&amp;")}">Annehmen</a>` },
+		{ raw },
+		{ text: link(encodeURIComponent(encoded)) },
+		{ text: link(encoded.replace(/=+$/, "")) },
+	]) {
+		const found = app.extractICloudInvitationLink(input, uid, TOKEN);
+		assert.equal(found?.token, TOKEN, JSON.stringify(input));
+		assert.equal(new URL(app.icloudReplyLinkFor(found, "declined")).hash.endsWith("&reply=decline"), true);
+	}
+	assert.match(app.icloudReplyLinkFor(app.extractICloudInvitationLink({ text: link(encoded) }, uid, TOKEN), "accepted"), new RegExp(`uid=${encoded}&reply=accept$`));
+	const other = Buffer.from("0A1B2C3D4E5F60718293A4B5C6D7E8F0").toString("base64");
+	assert.equal(app.extractICloudInvitationLink({ text: link(other) }, uid, TOKEN), null, "the uid of another event is refused");
+	assert.equal(app.extractICloudInvitationLink({ text: link(encoded.toLowerCase()) }, uid, TOKEN), null);
+});
+
 test("only an authenticated Apple sender can use the iCloud link", () => {
 	assert.equal(app.isAppleAuthenticatedSender({ from: "noreply@email.apple.com", dmarc: "pass", dmarcDomain: "email.apple.com", signedBy: "email.apple.com" }), true);
 	assert.equal(app.isAppleAuthenticatedSender({ from: "noreply@email.apple.com", dmarc: "pass" }), true);

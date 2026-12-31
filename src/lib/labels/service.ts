@@ -8,6 +8,8 @@ import { selectInBatches } from "@/lib/db-params";
 import { inLabelView } from "./conditions";
 import { DEFAULT_FOLDER_COLOR, FOLDER_COLOR_VALUES } from "@/lib/folders/colors";
 import { parseRuleLabelIds } from "@/lib/folders/service";
+import { actionsFromRow } from "@/lib/email/rule-definition";
+import { selectRoutingRules } from "@/lib/email/routing";
 import type { RuleUse } from "@/lib/folders/service";
 import type { Label, LabelChip, LabelCount, LabelErrorCode, LabelUpdate, NewLabel } from "./types";
 
@@ -146,26 +148,27 @@ export async function updateLabel(db: AppDatabase, id: string, patch: LabelUpdat
 
 /** Rules that add this label. */
 export async function rulesUsingLabel(db: AppDatabase, labelId: string): Promise<RuleUse[]> {
-	const rules = await db
-		.select({ id: routingRules.id, name: routingRules.name, labelIds: routingRules.labelIds })
-		.from(routingRules)
-		.where(ne(routingRules.labelIds, "[]"));
+	const rules = await selectRoutingRules(db, ne(routingRules.labelIds, "[]"));
 	return rules.filter((rule) => parseRuleLabelIds(rule.labelIds).includes(labelId)).map(({ id, name }) => ({ id, name }));
 }
 
-/** Takes the label off every rule; store rules left without a destination are switched off. */
+/** Takes the label off every rule; a rule left without any action is switched off. */
 export async function clearLabelFromRules(db: AppDatabase, labelId: string): Promise<{ rules: number; disabled: number }> {
-	const rules = await db
-		.select({ id: routingRules.id, action: routingRules.action, enabled: routingRules.enabled, folderId: routingRules.folderId, labelIds: routingRules.labelIds })
-		.from(routingRules)
-		.where(ne(routingRules.labelIds, "[]"));
+	const rules = await selectRoutingRules(db, ne(routingRules.labelIds, "[]"));
 	let rulesChanged = 0;
 	let disabled = 0;
 	for (const rule of rules) {
 		const labelIds = parseRuleLabelIds(rule.labelIds);
 		if (!labelIds.includes(labelId)) continue;
 		const next = labelIds.filter((id) => id !== labelId);
-		const disable = rule.action === "store" && next.length === 0 && !rule.folderId;
+		const actions = actionsFromRow({ ...rule, labelIds: JSON.stringify(next) });
+		const hasAction = rule.action !== "store"
+			|| actions.place !== null
+			|| actions.labelIds.length > 0
+			|| actions.markRead
+			|| actions.star
+			|| actions.forwardTo !== null;
+		const disable = !hasAction;
 		await db.update(routingRules).set({ labelIds: JSON.stringify(next), ...(disable ? { enabled: false } : {}) }).where(eq(routingRules.id, rule.id));
 		rulesChanged += 1;
 		if (disable && rule.enabled) disabled += 1;

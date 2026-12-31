@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/db";
-import { routingRules } from "@/db/schema";
 import { requireSessionUser } from "@/lib/api/auth";
 import { getEnv } from "@/lib/cloudflare";
 import { newId } from "@/lib/ids";
@@ -20,6 +19,7 @@ import { authorizeSecurityChange } from "@/lib/auth/webauthn/authorize";
 import { authError } from "@/lib/http/auth-error";
 import { forwardTargetChanged, isExternalForwardTarget } from "@/lib/routing/forward-proof";
 import { recordActivity } from "@/lib/activity/record";
+import { insertRuleRowCompatible } from "@/lib/email/rule-service";
 
 export async function GET(request: Request) {
 	const env = getEnv();
@@ -80,11 +80,13 @@ export async function POST(request: Request) {
 	}
 
 	const id = newId("rule");
-	await db.insert(routingRules).values({
+	const columns = toRuleColumns(parsed.data);
+	await insertRuleRowCompatible(db, {
 		id,
 		userId: user.id,
 		domainId: parsed.data.domainId,
-		...toRuleColumns(parsed.data),
+		labelIds: "[]",
+		...columns,
 	});
 
 	await recordActivity(env, { type: "routing_rule.created", actorUserId: user.id, metadata: { ruleId: id, hostname: adminDomain.hostname }, request });

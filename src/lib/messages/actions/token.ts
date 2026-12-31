@@ -4,6 +4,8 @@ import type { MessageUndoTokenPayload } from "./types";
 // v2 binds the token to the session user and a single-use claim nonce.
 const TOKEN_VERSION = 2;
 export const MAX_UNDO_AGE_MS = 10 * 60_000;
+/** Applying a rule can run for a while and each batch has its own token; Undo stays usable for a day. */
+export const RULE_APPLY_UNDO_AGE_MS = 24 * 60 * 60_000;
 const CLOCK_SKEW_MS = 60_000;
 
 function bytesToBase64Url(bytes: Uint8Array): string {
@@ -72,7 +74,8 @@ export async function verifyUndoToken(
 	}
 	if (payload?.v !== TOKEN_VERSION || typeof payload.issuedAt !== "number" || !Array.isArray(payload.records)) return null;
 	if (typeof payload.userId !== "string" || !payload.userId || typeof payload.nonce !== "string" || !payload.nonce) return null;
-	if (payload.issuedAt > now + CLOCK_SKEW_MS || payload.issuedAt < now - MAX_UNDO_AGE_MS) return null;
+	const maxAge = payload.action === "rule-apply" ? RULE_APPLY_UNDO_AGE_MS : MAX_UNDO_AGE_MS;
+	if (payload.issuedAt > now + CLOCK_SKEW_MS || payload.issuedAt < now - maxAge) return null;
 	return payload;
 }
 

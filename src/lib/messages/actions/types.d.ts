@@ -1,3 +1,8 @@
+/** The synthetic action a rule batch carries; its records may mix place, labels, read and star. */
+export type RuleBatchMessageAction = "rule-apply";
+
+export type UndoableMessageAction = ReversibleMessageAction | RuleBatchMessageAction;
+
 /** Explicit message actions whose effect can be reverted from the undo toast. */
 export type ReversibleMessageAction =
 	| "archive"
@@ -68,7 +73,7 @@ export type MessageActionResponse = {
 
 export type UndoMessageActionResponse = {
 	ok: true;
-	action: ReversibleMessageAction;
+	action: UndoableMessageAction;
 	restored: string[];
 	skipped: MessageActionSkipped[];
 };
@@ -77,7 +82,7 @@ export type UndoMessageActionResponse = {
 export type MessageUndoTokenPayload = {
 	v: 2;
 	issuedAt: number;
-	action: ReversibleMessageAction;
+	action: UndoableMessageAction;
 	/** The session user who received the token; another user cannot redeem it. */
 	userId: string;
 	/** Single-use claim key. */

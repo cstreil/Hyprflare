@@ -1,446 +1,186 @@
 "use client";
 
-import { Skeleton } from "@/components/ui/skeleton";
-import { cn } from "@/lib/utils";
-import { useSettingsHeaderClass } from "@/components/settings/settings-heading";
-import type { FormEvent } from "react";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Folder, Forward, Pencil, Plus, ShieldAlert, Trash2 } from "@/components/icons";
 import { useLanguage } from "@/components/language-provider";
 import { useSelectedMailbox } from "@/components/mailbox-provider";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { folderPathText } from "@/lib/folders/tree";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { Panel, Table, TableAction, InfoHint } from "@/design-system";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { ClientRequestError } from "@/lib/http/client-error";
 import { useSecurityStatus } from "@/components/settings/security-status-store";
 import { StepUpDialog } from "@/components/settings/step-up-dialog";
-import { MAIL_TYPE_UNSAFE_ACTION } from "@/lib/email/mail-type-rule";
-import { RoutingRuleSelect } from "@/components/settings/domain-routing/routing-rule-select";
-import type { InboxRule, InboxRuleInput } from "./inbox-rules-types";
+import { ClientRequestError } from "@/lib/http/client-error";
+import { canManageMailbox } from "@/lib/mailboxes/permissions";
+import type { InboxRule, InboxRulesResponse } from "./inbox-rules-types";
 import {
-  createInboxRule,
-  deleteInboxRule,
-  fetchInboxRules,
-  fetchRuleFolders,
-  fetchRuleLabels,
-  getInboxRuleDestination,
-  getInboxRuleLabelIds,
-  getRuleFieldLabel,
-  getRuleOperatorLabel,
-  updateInboxRule,
+	deleteInboxRule,
+	fetchInboxRules,
+	fetchRuleFolders,
+	fetchRuleLabels,
+	reorderInboxRules,
+	setInboxRuleEnabled,
 } from "./inbox-rules-utils";
+import { isBlockRuleId, ruleErrorText } from "./inbox-rules-ui";
+import { InboxRuleDialog } from "./inbox-rule-dialog";
+import { InboxRuleApplyDialog } from "./inbox-rule-apply-dialog";
 
-/** State, queries and dialogs of the mailbox rules, shared by the Inbox rules section and the merged rules table. */
-export function useInboxRules() {
-  const { t } = useLanguage();
-  const queryClient = useQueryClient();
-  const { selectedMailbox } = useSelectedMailbox();
-  const [dialogOpen, setDialogOpen] = useState(false);
-  const [editingRule, setEditingRule] = useState<InboxRule | null>(null);
-  const [matchField, setMatchField] = useState<InboxRule["matchField"]>(
-    "email",
-  );
-  const [matchOperator, setMatchOperator] = useState<"contains" | "exact">(
-    "contains",
-  );
-  const [matchValue, setMatchValue] = useState("");
-  const [destination, setDestination] = useState("");
-  const [labelIds, setLabelIds] = useState<string[]>([]);
-  const [forwardTo, setForwardTo] = useState("");
-  const [keepCopy, setKeepCopy] = useState(false);
-  const [confirmingForward, setConfirmingForward] = useState(false);
-  const { status: securityStatus } = useSecurityStatus();
-  const isForward = destination === "forward";
-  const isMailType = matchField === "mail_type";
-  const mailboxId = selectedMailbox?.id ?? "";
+/** State, queries and dialogs of the mailbox rules, shared by the rules table and the mailbox screens. */
+export function useInboxRules(mailboxIdOverride?: string) {
+	const { t } = useLanguage();
+	const queryClient = useQueryClient();
+	const { selectedMailbox, mailboxes } = useSelectedMailbox();
+	const mailboxId = mailboxIdOverride ?? selectedMailbox?.id ?? "";
+	const permission = mailboxes.find((mailbox) => mailbox.id === mailboxId)?.permission ?? selectedMailbox?.permission;
+	const canManage = canManageMailbox(permission);
+	const [dialogOpen, setDialogOpen] = useState(false);
+	const [editingRule, setEditingRule] = useState<InboxRule | null>(null);
+	const [initialSender, setInitialSender] = useState<string | undefined>(undefined);
+	const [applyOpen, setApplyOpen] = useState(false);
+	const [applyRuleIds, setApplyRuleIds] = useState<string[] | undefined>(undefined);
+	const [pendingEnableRuleId, setPendingEnableRuleId] = useState<string | null>(null);
+	const { status: securityStatus } = useSecurityStatus();
 
-  const folders = useQuery({
-    queryKey: ["folders", mailboxId],
-    enabled: !!mailboxId,
-    queryFn: () => fetchRuleFolders(mailboxId),
-  });
-  const labels = useQuery({
-    queryKey: ["labels", mailboxId],
-    enabled: !!mailboxId,
-    queryFn: () => fetchRuleLabels(mailboxId),
-  });
-  const rules = useQuery({
-    queryKey: ["routing-rules", mailboxId],
-    enabled: !!mailboxId,
-    queryFn: () => fetchInboxRules(mailboxId),
-  });
+	const folders = useQuery({
+		queryKey: ["folders", mailboxId],
+		enabled: !!mailboxId && canManage,
+		queryFn: () => fetchRuleFolders(mailboxId),
+	});
+	const labels = useQuery({
+		queryKey: ["labels", mailboxId],
+		enabled: !!mailboxId && canManage,
+		queryFn: () => fetchRuleLabels(mailboxId),
+	});
+	const rules = useQuery({
+		queryKey: ["routing-rules", mailboxId],
+		enabled: !!mailboxId && canManage,
+		queryFn: () => fetchInboxRules(mailboxId),
+	});
 
-  const save = useMutation({
-    mutationFn: (stepUpToken?: string) => {
-      const input: InboxRuleInput = {
-        mailboxId,
-        matchField,
-        matchOperator,
-        matchValue,
-        destination,
-        ...(destination && !destination.startsWith("folder:") ? { labelIds: [] } : { labelIds }),
-        ...(isForward ? { forwardTo: forwardTo.trim(), keepCopy: keepCopy || isMailType } : {}),
-        priority: editingRule?.priority ?? 10,
-        ...(stepUpToken ? { stepUpToken } : {}),
-      };
-      return editingRule
-        ? updateInboxRule(editingRule.id, input)
-        : createInboxRule(input);
-    },
-    // A forward to an outside address asks the user to confirm it is them, then retries.
-    onError: (error) => {
-      if (error instanceof ClientRequestError && error.code === "verification_failed") setConfirmingForward(true);
-    },
-    onSuccess: () => {
-      setConfirmingForward(false);
-      setDialogOpen(false);
-      setEditingRule(null);
-      queryClient.invalidateQueries({ queryKey: ["routing-rules", mailboxId] });
-    },
-  });
-  const remove = useMutation({
-    mutationFn: deleteInboxRule,
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: ["routing-rules", mailboxId] }),
-  });
+	function invalidateRules() {
+		return queryClient.invalidateQueries({ queryKey: ["routing-rules", mailboxId] });
+	}
 
-  const folderRows = folders.data?.folders ?? [];
-  const labelRows = labels.data?.labels ?? [];
-  const folderMap = new Map(folderRows.map((folder) => [folder.id, folderPathText(folderRows, folder.id, " / ") || folder.name]));
-  const labelMap = new Map(labelRows.map((label) => [label.id, label.name]));
+	const remove = useMutation({
+		mutationFn: deleteInboxRule,
+		onSuccess: invalidateRules,
+	});
 
-  function getRuleDestinationLabel(
-    rule: Pick<InboxRule, "action" | "folderId" | "labelIds" | "forwardTo" | "keepCopy" | "enabled">,
-  ) {
-    if (rule.action === "forward") {
-      return t(rule.keepCopy ? "rules.forwardCopyTo" : "rules.forwardTo", { to: rule.forwardTo ?? "—" });
-    }
-    if (rule.action === "spam") return t("navigation.spam");
-    if (rule.action === "trash") return t("navigation.trash");
-    const parts: string[] = [];
-    if (rule.folderId) parts.push(folderMap.get(rule.folderId) ?? t("rules.unknownFolder"));
-    for (const id of getInboxRuleLabelIds(rule)) {
-      const name = labelMap.get(id);
-      if (name) parts.push(name);
-    }
-    if (parts.length === 0) return t("rules.unknownFolder");
-    return parts.join(" · ");
-  }
+	const toggle = useMutation({
+		mutationFn: (input: { ruleId: string; enabled: boolean; stepUpToken?: string }) => setInboxRuleEnabled(input.ruleId, input.enabled, input.stepUpToken),
+		onSuccess: invalidateRules,
+		onError: (error, variables) => {
+			if (variables.enabled && error instanceof ClientRequestError && error.code === "verification_failed") {
+				setPendingEnableRuleId(variables.ruleId);
+			}
+		},
+	});
 
-  function openCreateDialog() {
-    setEditingRule(null);
-    setMatchField("email");
-    setMatchOperator("contains");
-    setMatchValue("");
-    setDestination("");
-    setLabelIds([]);
-    setForwardTo("");
-    setKeepCopy(false);
-    save.reset();
-    setDialogOpen(true);
-  }
+	const reorder = useMutation({
+		mutationFn: (ruleIds: string[]) => reorderInboxRules(mailboxId, ruleIds),
+		onMutate: async (ruleIds) => {
+			await queryClient.cancelQueries({ queryKey: ["routing-rules", mailboxId] });
+			const previous = queryClient.getQueryData<InboxRulesResponse>(["routing-rules", mailboxId]);
+			if (previous) {
+				const byId = new Map(previous.rules.map((rule) => [rule.id, rule]));
+				const ordered = ruleIds.map((id) => byId.get(id)).filter((rule): rule is InboxRule => !!rule);
+				const rest = previous.rules.filter((rule) => !ruleIds.includes(rule.id));
+				queryClient.setQueryData<InboxRulesResponse>(["routing-rules", mailboxId], { ...previous, rules: [...ordered, ...rest] });
+			}
+			return { previous };
+		},
+		onError: (_error, _ruleIds, context) => {
+			if (context?.previous) queryClient.setQueryData(["routing-rules", mailboxId], context.previous);
+		},
+		onSettled: invalidateRules,
+	});
 
-  function openEditDialog(rule: InboxRule) {
-    setEditingRule(rule);
-    setMatchField(rule.matchField);
-    setMatchOperator(rule.matchOperator);
-    setMatchValue(rule.matchValue || rule.pattern);
-    setDestination(getInboxRuleDestination(rule));
-    setLabelIds(getInboxRuleLabelIds(rule));
-    setForwardTo(rule.forwardTo ?? "");
-    setKeepCopy(rule.keepCopy);
-    save.reset();
-    setDialogOpen(true);
-  }
+	function openCreateDialog(sender?: string) {
+		setEditingRule(null);
+		setInitialSender(sender);
+		setDialogOpen(true);
+	}
 
-  function onSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    save.mutate(undefined);
-  }
+	function openEditDialog(rule: InboxRule) {
+		setEditingRule(rule);
+		setInitialSender(undefined);
+		setDialogOpen(true);
+	}
 
-  const ruleList = rules.data?.rules ?? [];
+	function openApplyAll() {
+		setApplyRuleIds(undefined);
+		setApplyOpen(true);
+	}
 
-  const dialogs = (
-    <>
-      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="max-h-[calc(100vh-4rem)] overflow-y-auto sm:max-w-[560px]">
-          <DialogHeader>
-            <DialogTitle>
-              {editingRule ? t("rules.update") : t("rules.new")}
-            </DialogTitle>
-            <DialogDescription>
-              {t("rules.dialogDescription")}
-            </DialogDescription>
-          </DialogHeader>
-          <form onSubmit={onSubmit} className="space-y-4">
-            <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-2">
-              <div className="grid min-w-0 gap-2">
-                <Label htmlFor="matchField">{t("rules.fieldLabel")}</Label>
-                <RoutingRuleSelect
-                  id="matchField"
-                  value={matchField}
-                  onChange={(event) => {
-                    const next = event.target.value as InboxRule["matchField"];
-                    setMatchField(next);
-                    // "Newsletter or promotional mail" is a yes/no condition: no text to enter.
-                    if (next === "mail_type") {
-                      setMatchOperator("contains");
-                      setMatchValue("bulk");
-                      // Forwarding newsletters must keep a copy, or a misjudged message is lost.
-                      if (isForward) setKeepCopy(true);
-                    } else if (matchField === "mail_type") {
-                      setMatchValue("");
-                    }
-                    // Forwarding happens before the body is read, so it cannot match on content.
-                    if (next === "content" && isForward) setDestination("");
-                  }}
-                >
-                  <option value="email">{t("rules.field.email")}</option>
-                  <option value="content">{t("rules.field.content")}</option>
-                  <option value="title">{t("rules.field.title")}</option>
-                  <option value="mail_type">{t("rules.field.mailType")}</option>
-                </RoutingRuleSelect>
-              </div>
-              {isMailType ? (
-                <p className="text-xs leading-5 text-neutral-500">{t("rules.mailTypeHint")} <InfoHint text={t("rules.mailTypeHintInfo")} /></p>
-              ) : (
-              <div className="grid min-w-0 gap-2">
-                <Label htmlFor="matchOperator">{t("rules.matchLabel")}</Label>
-                <RoutingRuleSelect
-                  id="matchOperator"
-                  value={matchOperator}
-                  onChange={(event) =>
-                    setMatchOperator(event.target.value as "contains" | "exact")
-                  }
-                >
-                  <option value="contains">{t("rules.operatorOption.contains")}</option>
-                  <option value="exact">{t("rules.operatorOption.exact")}</option>
-                </RoutingRuleSelect>
-              </div>
-              )}
-            </div>
-            <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-2">
-              {!isMailType && (
-              <div className="grid min-w-0 gap-2">
-                <Label htmlFor="matchValue">{t("rules.valueLabel")}</Label>
-                <Input
-                  id="matchValue"
-                  value={matchValue}
-                  onChange={(event) => setMatchValue(event.target.value)}
-                  placeholder={
-                    matchField === "email" ? t("rules.valuePlaceholderEmail") : t("rules.valuePlaceholderOther")
-                  }
-                />
-              </div>
-              )}
-              <div className="grid min-w-0 gap-2">
-                <Label htmlFor="destination">{t("rules.destination")}</Label>
-                <RoutingRuleSelect
-                  id="destination"
-                  value={destination}
-                  onChange={(event) => {
-                    setDestination(event.target.value);
-                    if (event.target.value === "forward" && isMailType) setKeepCopy(true);
-                  }}
-                >
-                  <option value="">{t("rules.selectDestination")}</option>
-                  {matchField !== "content" && (
-                    <option value="forward">{t("rules.forwardOption")}</option>
-                  )}
-                  <option value="spam">{t("navigation.spam")}</option>
-                  <option value="trash">{t("navigation.trash")}</option>
-                  {[...folderRows]
-                    .sort((a, b) => (folderMap.get(a.id) ?? a.name).localeCompare(folderMap.get(b.id) ?? b.name))
-                    .map((folder) => (
-                    <option key={folder.id} value={`folder:${folder.id}`}>
-                      {folderMap.get(folder.id) ?? folder.name}
-                    </option>
-                  ))}
-                </RoutingRuleSelect>
-              </div>
-            </div>
-            {(!destination || destination.startsWith("folder:")) && (
-              <div className="grid min-w-0 gap-2">
-                <Label>{t("search.labels")}</Label>
-                {labelRows.length > 0 ? (
-                  <div role="group" aria-label={t("search.labels")} className="flex max-h-32 flex-wrap gap-1.5 overflow-y-auto rounded-field border border-line p-2">
-                    {labelRows.map((label) => {
-                      const checked = labelIds.includes(label.id);
-                      const id = `rule-label-${label.id}`;
-                      return (
-                        <label key={label.id} htmlFor={id} className={`flex cursor-pointer items-center gap-2 rounded-control px-2 py-1 text-sm text-fg transition-colors ${checked ? "bg-accent-selected" : "hover:bg-surface-muted"}`}>
-                          <Checkbox
-                            id={id}
-                            checked={checked}
-                            onChange={(event) => setLabelIds((current) => event.target.checked ? [...new Set([...current, label.id])] : current.filter((item) => item !== label.id))}
-                          />
-                          <span aria-hidden="true" className="size-2 shrink-0 rounded-full" style={{ backgroundColor: label.color }} />
-                          <span className="max-w-40 truncate">{label.name}</span>
-                        </label>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <p className="text-xs text-fg-muted">{t("navigation.noLabels")}</p>
-                )}
-              </div>
-            )}
-            {isForward && (
-              <div className="grid gap-3">
-                <div className="grid min-w-0 gap-2">
-                  <Label htmlFor="forwardTo">{t("rules.forwardAddress")}</Label>
-                  <Input
-                    id="forwardTo"
-                    type="email"
-                    autoComplete="email"
-                    value={forwardTo}
-                    onChange={(event) => setForwardTo(event.target.value)}
-                    placeholder="destination@example.com"
-                  />
-                  <p className="text-xs leading-5 text-neutral-500">{t("rules.forwardHint")} <InfoHint text={t("rules.forwardHintInfo")} /></p>
-                </div>
-                <label className="flex items-center gap-2 text-sm text-neutral-700">
-                  <Checkbox
-                    checked={keepCopy || isMailType}
-                    disabled={isMailType}
-                    onChange={(event) => setKeepCopy(event.target.checked)}
-                  />
-                  {t("rules.forwardKeepCopy")}
-                </label>
-              </div>
-            )}
-            {save.isError && !confirmingForward && (
-              <p role="alert" className="text-sm text-red-600">{save.error.message === MAIL_TYPE_UNSAFE_ACTION ? t("rules.mailTypeUnsafeAction") : save.error.message}</p>
-            )}
-            <div className="flex justify-end gap-2 border-t border-neutral-200 pt-4">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setDialogOpen(false)}
-              >
-                {t("common.cancel")}
-              </Button>
-              <Button
-                type="submit"
-                disabled={
-                  !mailboxId ||
-                  (!destination && labelIds.length === 0) ||
-                  (isForward && !forwardTo.trim()) ||
-                  !matchValue.trim() ||
-                  save.isPending
-                }
-              >
-                {save.isPending
-                  ? t("common.saving")
-                  : editingRule
-                    ? t("rules.saveChanges")
-                    : t("rules.create")}
-              </Button>
-            </div>
-          </form>
-        </DialogContent>
-      </Dialog>
-      <StepUpDialog
-        open={confirmingForward}
-        hasPassword={securityStatus?.passwordSet ?? true}
-        hasPasskey={(securityStatus?.passkeys.length ?? 0) > 0}
-        requireSecondFactor={securityStatus?.requireSecondFactor ?? false}
-        totpEnabled={securityStatus?.totpEnabled ?? false}
-        action="routing.forward"
-        onOpenChange={setConfirmingForward}
-        onAuthorized={(token) => save.mutate(token)}
-      />
-    </>
-  );
+	function openApplyRule(rule: InboxRule) {
+		setApplyRuleIds([rule.id]);
+		setApplyOpen(true);
+	}
 
-  return { mailboxId, rules, ruleList, remove, openCreateDialog, openEditDialog, getRuleDestinationLabel, dialogs };
-}
+	const ruleList = rules.data?.rules ?? [];
+	const folderRows = folders.data?.folders ?? [];
+	const labelRows = labels.data?.labels ?? [];
+	const removeError = remove.isError ? ruleErrorText(t, remove.error, "rules.error.delete") : null;
+	const toggleFailed = toggle.isError && !(toggle.error instanceof ClientRequestError && toggle.error.code === "verification_failed");
+	const toggleError = toggleFailed ? ruleErrorText(t, toggle.error, "rules.error.toggle") : null;
+	const orderError = reorder.isError ? ruleErrorText(t, reorder.error, "rules.error.order") : null;
+	const error = removeError ?? toggleError ?? orderError;
 
-export function InboxRules() {
-	const headerClass = useSettingsHeaderClass();
-  const { t } = useLanguage();
-  const { mailboxId, rules, remove, openCreateDialog, openEditDialog, getRuleDestinationLabel, dialogs } = useInboxRules();
+	const dialogs = (
+		<>
+			<InboxRuleDialog
+				open={dialogOpen}
+				onOpenChange={(next) => {
+					setDialogOpen(next);
+					if (!next) {
+						setEditingRule(null);
+						setInitialSender(undefined);
+					}
+				}}
+				mailboxId={mailboxId}
+				rule={editingRule}
+				initialSender={initialSender}
+				ruleCount={ruleList.filter((rule) => !isBlockRuleId(rule.id)).length}
+				onSaved={() => void invalidateRules()}
+			/>
+			<InboxRuleApplyDialog
+				open={applyOpen}
+				onOpenChange={(next) => {
+					setApplyOpen(next);
+					if (!next) setApplyRuleIds(undefined);
+				}}
+				mailboxId={mailboxId}
+				ruleIds={applyRuleIds}
+				title={applyRuleIds && applyRuleIds.length > 0 ? t("rules.applyTitle") : t("rules.applyAllTitle")}
+			/>
+			<StepUpDialog
+				open={pendingEnableRuleId !== null}
+				hasPassword={securityStatus?.passwordSet ?? true}
+				hasPasskey={(securityStatus?.passkeys.length ?? 0) > 0}
+				requireSecondFactor={securityStatus?.requireSecondFactor ?? false}
+				totpEnabled={securityStatus?.totpEnabled ?? false}
+				action="routing.forward"
+				onOpenChange={(next) => { if (!next) setPendingEnableRuleId(null); }}
+				onAuthorized={(token) => {
+					const ruleId = pendingEnableRuleId;
+					setPendingEnableRuleId(null);
+					if (ruleId) toggle.mutate({ ruleId, enabled: true, stepUpToken: token });
+				}}
+			/>
+		</>
+	);
 
-  return (
-    <section className="space-y-4">
-      <div className={cn("flex flex-row items-center", headerClass)}>
-        <header className="flex-1">
-          <h2 className="text-2xl font-semibold text-neutral-900">
-            {t("rules.mailboxTitle")}
-          </h2>
-          <p className="mt-1 text-sm text-neutral-500">
-            {t("rules.appliedAfterDelivery")} <InfoHint text={t("rules.appliedAfterDeliveryInfo")} />
-          </p>
-        </header>
-
-        <Button type="button" onClick={openCreateDialog} disabled={!mailboxId}>
-          <Plus className="h-4 w-4" />
-          {t("rules.new")}
-        </Button>
-      </div>
-      <Panel>
-        {rules.isLoading && <Skeleton className="h-14 w-full rounded-xl" />}
-        {!rules.isLoading && (rules.data?.rules ?? []).length === 0 && (
-          <p className="text-sm text-fg-muted">{t("rules.none")}</p>
-        )}
-        {remove.isError && (
-          <p role="alert" className="mb-2 text-sm text-danger">{remove.error.message}</p>
-        )}
-        {(rules.data?.rules ?? []).length > 0 && (
-          <Table>
-            <thead>
-              <tr>
-                <th>{t("routing.condition")}</th>
-                <th>{t("rules.destination")}</th>
-                <th><span className="sr-only">{t("common.actions")}</span></th>
-              </tr>
-            </thead>
-            <tbody>
-              {(rules.data?.rules ?? []).map((rule) => {
-                const Icon = rule.action === "forward" ? Forward : rule.action === "spam" ? ShieldAlert : rule.action === "trash" ? Trash2 : Folder;
-                const condition = rule.matchField === "mail_type"
-                  ? getRuleFieldLabel(rule.matchField, t)
-                  : `${getRuleFieldLabel(rule.matchField, t)} ${getRuleOperatorLabel(rule.matchOperator, t)} ${rule.matchValue || rule.pattern}`;
-                return (
-                  <tr key={rule.id}>
-                    <td className="break-words font-medium text-fg">{condition}</td>
-                    <td className="text-fg-muted">
-                      <span className="flex items-center gap-2">
-                        <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                        <span>{getRuleDestinationLabel(rule)}</span>
-                        {rule.enabled === false && <Badge variant="secondary">{t("routing.disabled")}</Badge>}
-                      </span>
-                    </td>
-                    <td className="whitespace-nowrap text-right">
-                      <TableAction label={t("rules.update")} name={condition} onClick={() => openEditDialog(rule)}>
-                        <Pencil className="h-4 w-4" />
-                      </TableAction>
-                      <TableAction label={t("rules.delete")} name={condition} disabled={remove.isPending} onClick={() => remove.mutate(rule.id)}>
-                        <Trash2 className="h-4 w-4" />
-                      </TableAction>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </Table>
-        )}
-      </Panel>
-
-      {dialogs}
-    </section>
-  );
+	return {
+		mailboxId,
+		canManage,
+		rules,
+		ruleList,
+		folderRows,
+		labelRows,
+		remove,
+		toggle,
+		reorder,
+		error,
+		openCreateDialog,
+		openEditDialog,
+		openApplyAll,
+		openApplyRule,
+		dialogs,
+	};
 }

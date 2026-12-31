@@ -2,16 +2,16 @@ import { and, eq, inArray } from "drizzle-orm";
 import type { z } from "zod";
 import { textToHtml } from "@/components/compose/rich-text-utils";
 import { getDb } from "@/db";
-import { folders, labels, messages, routingRules } from "@/db/schema";
+import { folders, labels, messages } from "@/db/schema";
 import { buildSnippet } from "@/lib/email/parse";
-import { resolveRuleTarget } from "@/lib/email/routing";
+import { normalizeRuleDefinition, RuleDefinitionError, toStoredRuleColumns, type RuleDefinition, type RulePlace } from "@/lib/email/rule-definition";
+import { createRuleFromDefinition, ensureRuleRoom, validateRuleTargets } from "@/lib/email/rule-service";
 import { getMessageFollowUp, setFollowUp, updateFollowUp } from "@/lib/follow-ups/service";
 import { folderPathText } from "@/lib/folders/tree";
 import { newId } from "@/lib/ids";
 import { applyMessageActionForUser } from "@/lib/messages/actions/service";
 import type { MessageActionInput } from "@/lib/messages/actions/types";
 import { addConversationNote, conversationForUser } from "@/lib/notes/service";
-import { routingRuleSchema } from "@/lib/validators";
 import { changeToolSchemas } from "./change-schema";
 import { formatAgentDraftBody } from "./draft-format";
 import { mailboxSender, ownMessage, publicMessage, requireAccess } from "./tools";
@@ -98,18 +98,31 @@ async function preview(context: AgentToolContext, name: AgentChangeToolName, inp
 	if (name === "create_inbox_rule") {
 		const raw = input as Input<"create_inbox_rule">;
 		await requireAccess(context, false, true);
-		const rule = routingRuleSchema.parse({ ...raw, mailboxId: context.mailboxId });
-		const target = await resolveRuleTarget(getDb(context.env), context.mailboxId, rule);
-		if ("error" in target) throw new Error(target.error);
-		const changes: Record<string, unknown> = {
-			matchField: raw.matchField,
-			matchOperator: raw.matchOperator,
-			matchValue: raw.matchValue,
-		};
-		if (target.action === "spam" || target.action === "trash") changes.destination = target.action;
+		const { definition, legacy } = inboxRuleDefinition(context.mailboxId, raw);
+		const changes: Record<string, unknown> = {};
+		if (legacy) {
+			changes.matchField = raw.matchField;
+			changes.matchOperator = raw.matchOperator;
+			changes.matchValue = raw.matchValue;
+		} else {
+			if (definition.name) changes.name = definition.name;
+			changes.match = definition.match;
+			changes.conditions = definition.conditions;
+			changes.continueRules = definition.continueRules;
+		}
+		const { actions } = definition;
+		if (actions.place === "spam" || actions.place === "trash") changes.destination = actions.place;
 		else {
-			if (target.folderId) changes.folder = await folderPath(context, target.folderId);
-			if (target.labelIds.length > 0) changes.labels = await labelNames(context, target.labelIds);
+			if (typeof actions.place === "string" && actions.place.startsWith("folder:")) {
+				changes.folder = await folderPath(context, actions.place.slice("folder:".length));
+			} else if (actions.place === "archive") {
+				changes.place = "archive";
+			}
+			if (actions.labelIds.length > 0) changes.labels = await labelNames(context, actions.labelIds);
+		}
+		if (!legacy) {
+			if (actions.markRead) changes.markRead = true;
+			if (actions.star) changes.star = true;
 		}
 		return { changes };
 	}
@@ -126,23 +139,90 @@ async function preview(context: AgentToolContext, name: AgentChangeToolName, inp
 	return { changes: { note: text }, emails: [await ownMessage(context, emailId)] };
 }
 
+type InboxRuleToolInput = Input<"create_inbox_rule">;
+
+/** Converts the old single-condition form or the new conditions/actions form into a definition. */
+function inboxRuleDefinition(mailboxId: string, raw: InboxRuleToolInput): { definition: RuleDefinition; legacy: boolean } {
+	const legacy = raw.conditions === undefined && raw.actions === undefined && raw.match === undefined && raw.continueRules === undefined;
+	let candidate: RuleDefinition;
+	if (legacy) {
+		if (!raw.matchField || !raw.matchValue) throw new Error("matchField and matchValue are required");
+		if (raw.destination === "forward" || raw.destination === "reject") throw new Error("Rules created here cannot forward or reject");
+		let place: RulePlace = null;
+		if (raw.destination === "spam" || raw.destination === "trash") place = raw.destination;
+		else if (typeof raw.destination === "string" && raw.destination.startsWith("folder:")) place = raw.destination as `folder:${string}`;
+		else if (raw.folderId) place = `folder:${raw.folderId}`;
+		else if (raw.destination) throw new Error("Unknown destination");
+		candidate = {
+			mailboxId,
+			name: null,
+			enabled: true,
+			match: "all",
+			conditions: [{ field: raw.matchField, operator: raw.matchOperator ?? "contains", value: raw.matchValue }],
+			actions: { place, labelIds: raw.labelIds ?? [], markRead: false, star: false, forwardTo: null, keepCopy: false },
+			continueRules: false,
+		};
+	} else {
+		if (raw.actions?.forwardTo) throw new Error("Rules created here cannot forward");
+		if (!Array.isArray(raw.conditions) || raw.conditions.length === 0) throw new Error("A rule needs at least one condition");
+		if (!raw.actions) throw new Error("A rule needs at least one action");
+		candidate = {
+			mailboxId,
+			name: raw.name ?? null,
+			enabled: true,
+			match: raw.match ?? "all",
+			conditions: raw.conditions.map((condition) => ({
+				field: condition.field as RuleDefinition["conditions"][number]["field"],
+				operator: condition.operator as RuleDefinition["conditions"][number]["operator"],
+				value: condition.value,
+			})),
+			actions: {
+				place: (raw.actions.place === undefined ? null : raw.actions.place) as RulePlace,
+				labelIds: raw.actions.labelIds ?? [],
+				markRead: raw.actions.markRead === true,
+				star: raw.actions.star === true,
+				forwardTo: null,
+				keepCopy: false,
+			},
+			continueRules: raw.continueRules === true,
+		};
+	}
+	try {
+		return { definition: normalizeRuleDefinition(candidate), legacy };
+	} catch (error) {
+		if (error instanceof RuleDefinitionError) throw new Error(error.message);
+		throw error;
+	}
+}
+
 /** Validates and stores one mailbox rule; used by the approved change and the MCP tool. */
-export async function createInboxRule(context: AgentToolContext, rawInput: unknown): Promise<{ id: string; folderId: string | null; labelIds: string[] }> {
-	const input = changeToolSchemas.create_inbox_rule.parse(rawInput);
+export async function createInboxRule(context: AgentToolContext, rawInput: unknown): Promise<{ id: string; folderId: string | null; labelIds: string[]; match: string; conditions: RuleDefinition["conditions"]; actions: RuleDefinition["actions"]; continueRules: boolean }> {
+	const input = changeToolSchemas.create_inbox_rule.parse(rawInput) as InboxRuleToolInput;
 	await preview(context, "create_inbox_rule", input);
 	const db = getDb(context.env);
-	const rule = routingRuleSchema.parse({ ...input, mailboxId: context.mailboxId });
 	const { mailbox } = await requireAccess(context, false, true);
-	const target = await resolveRuleTarget(db, mailbox.id, rule);
-	if ("error" in target) throw new Error(target.error);
-	const ruleId = newId("rule");
-	await db.insert(routingRules).values({
-		id: ruleId, userId: context.user.id, domainId: mailbox.domainId, scope: "mailbox",
-		pattern: rule.matchValue.slice(0, 200), matchField: rule.matchField, matchOperator: rule.matchOperator, matchValue: rule.matchValue,
-		action: target.action, mailboxId: mailbox.id, folderId: target.folderId, labelIds: JSON.stringify(target.labelIds), forwardTo: null, keepCopy: false, priority: 0,
+	const { definition } = inboxRuleDefinition(mailbox.id, input);
+	const invalidTarget = await validateRuleTargets(db, mailbox.id, definition);
+	if (invalidTarget) throw new Error(invalidTarget.error);
+	const room = await ensureRuleRoom(db, mailbox.id);
+	if (room) throw new Error(room.error);
+	const ruleId = await createRuleFromDefinition(db, {
+		userId: context.user.id,
+		domainId: mailbox.domainId,
+		mailboxId: mailbox.id,
+		definition,
 	});
+	const columns = toStoredRuleColumns(definition);
 	await recordActivity(context.env, { type: "routing_rule.created", actorUserId: context.user.id, mailboxId: mailbox.id, metadata: { ruleId } });
-	return { id: ruleId, folderId: target.folderId, labelIds: target.labelIds };
+	return {
+		id: ruleId,
+		folderId: columns.folderId,
+		labelIds: definition.actions.labelIds,
+		match: definition.match,
+		conditions: definition.conditions,
+		actions: definition.actions,
+		continueRules: definition.continueRules,
+	};
 }
 
 async function runMessageAction(context: AgentToolContext, emailIds: string[], change: Omit<MessageActionInput, "messageIds">) {

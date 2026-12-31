@@ -26,15 +26,17 @@ type RuleShape = {
 	matchField?: string | null;
 	matchOperator?: string | null;
 	matchValue?: string | null;
+	conditions?: string | null;
+	options?: string | null;
 	enabled?: boolean | null;
 	mailboxId?: string | null;
 };
 
 /**
  * True when the rule ends up forwarding somewhere or to something it did not before: a new or
- * different target, the same forward with different match criteria (widening "to: sales" into
- * "*" would copy far more mail to the same outside address), a disabled forward switched back on,
- * or a different copy mailbox.
+ * different target, the same forward with different match criteria or options (widening "to: sales"
+ * into "*" would copy far more mail to the same outside address), a disabled forward switched back
+ * on, or a different copy mailbox. Any change of conditions, match mode or enabling counts.
  */
 export function forwardTargetChanged(existing: RuleShape | null, next: { action: string; forwardTo?: string | null } & Omit<RuleShape, "action" | "forwardTo">): boolean {
 	if (next.action !== "forward" || !next.forwardTo) return false;
@@ -44,5 +46,7 @@ export function forwardTargetChanged(existing: RuleShape | null, next: { action:
 	if (next.mailboxId !== undefined && (existing.mailboxId ?? "") !== (next.mailboxId ?? "")) return true;
 	return (existing.matchField ?? "") !== (next.matchField ?? "")
 		|| (existing.matchOperator ?? "") !== (next.matchOperator ?? "")
-		|| (existing.matchValue ?? "").trim() !== (next.matchValue ?? "").trim();
+		|| (existing.matchValue ?? "").trim() !== (next.matchValue ?? "").trim()
+		|| (existing.conditions ?? "") !== (next.conditions ?? "")
+		|| (existing.options ?? "") !== (next.options ?? "");
 }

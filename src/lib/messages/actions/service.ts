@@ -21,7 +21,7 @@ import {
 	planUndoRecord,
 	type MessageActionTarget,
 } from "./definitions";
-import { MAX_UNDO_AGE_MS, signUndoTokenForEnv, verifyUndoTokenForEnv } from "./token";
+import { MAX_UNDO_AGE_MS, RULE_APPLY_UNDO_AGE_MS, signUndoTokenForEnv, verifyUndoTokenForEnv } from "./token";
 import type {
 	MessageActionInput,
 	MessageActionRecord,
@@ -502,16 +502,17 @@ export async function undoMessageActionForUser(
 	token: string,
 ): Promise<UndoMessageActionResponse> {
 	const payload = await verifyUndoTokenForEnv(env, token);
-	if (!payload || !isReversibleMessageAction(payload.action) || payload.userId !== user.id) {
+	if (!payload || !(payload.action === "rule-apply" || isReversibleMessageAction(payload.action)) || payload.userId !== user.id) {
 		throw new MessageActionError("This undo has expired", 410);
 	}
 	if (payload.records.length === 0) throw new MessageActionError("Nothing to undo");
 	if (payload.records.length > MAX_ACTION_MESSAGES) throw new MessageActionError("Too many messages to undo");
 
+	const undoAge = payload.action === "rule-apply" ? RULE_APPLY_UNDO_AGE_MS : MAX_UNDO_AGE_MS;
 	const claimed = await claimMessageActionUndoToken(env, {
 		nonce: payload.nonce,
 		userId: user.id,
-		expiresAt: new Date(Date.now() + MAX_UNDO_AGE_MS),
+		expiresAt: new Date(Date.now() + undoAge),
 	});
 	if (claimed === "duplicate") {
 		throw new MessageActionError("This undo has already been used", 410);
@@ -649,4 +650,124 @@ async function performUndoMessageAction(
 	}
 
 	return { ok: true, action: payload.action, restored, skipped };
+}
+
+
+export type RuleBatchChange = {
+	id: string;
+	previous: MessageStateSnapshot;
+	/** The state after the combined place/label/read/star changes. */
+	next: MessageStateSnapshot;
+};
+
+/**
+ * Applies one rule batch: one record per message holds every field the batch changed, and one
+ * signed token (action "rule-apply") undoes the whole batch through the existing undo path.
+ */
+export async function applyRuleBatchForUser(
+	env: CloudflareEnv,
+	user: SessionUser,
+	mailboxId: string,
+	changes: RuleBatchChange[],
+): Promise<{ applied: MessageActionRecord[]; undoToken?: string }> {
+	const db = getDb(env);
+	const access = await getMailboxAccessLevel(db, user, mailboxId);
+	if (!access?.canManage) throw new MessageActionError("Mailbox not found", 404);
+	if (changes.length === 0) return { applied: [] };
+	const ids = [...new Set(changes.map((change) => change.id))];
+	const rows = await loadTargets(db, ids);
+	const byId = new Map(rows.map((row) => [row.id, row]));
+	const prepared: Array<{
+		change: RuleBatchChange;
+		record: MessageActionRecord;
+		rowFields: MessageStateField[];
+		add: string[];
+		remove: string[];
+	}> = [];
+	const labelIds = new Set<string>();
+	for (const change of changes) {
+		const row = byId.get(change.id);
+		if (!row || row.mailboxId !== mailboxId || row.privateDraft || isOthersDraft(row, user.id)) continue;
+		const fields = getChangedStateFields(change.previous, change.next);
+		if (fields.length === 0) continue;
+		const rowFields = fields.filter((field) => field !== "labels");
+		const previousLabels = change.previous.labels ?? [];
+		const appliedLabels = change.next.labels ?? [];
+		const add = appliedLabels.filter((id) => !previousLabels.includes(id));
+		const remove = previousLabels.filter((id) => !appliedLabels.includes(id));
+		if (fields.includes("labels")) {
+			for (const id of [...add, ...remove]) labelIds.add(id);
+		}
+		prepared.push({
+			change,
+			record: { id: change.id, mailboxId, previous: change.previous, applied: change.next },
+			rowFields,
+			add: fields.includes("labels") ? add : [],
+			remove: fields.includes("labels") ? remove : [],
+		});
+	}
+	if (prepared.length === 0) return { applied: [] };
+
+	const labelMailboxes = await loadLabelMailboxes(db, [...labelIds]);
+	if ([...labelIds].some((id) => labelMailboxes.get(id) !== mailboxId)) throw new MessageActionError("Label not found", 404);
+
+	const plans: Array<{ plan: PlannedUpdate; record: MessageActionRecord }> = [];
+	for (const entry of prepared) {
+		if (entry.rowFields.length === 0) continue;
+		const values = pickStatePatch(entry.rowFields, entry.change.next);
+		plans.push({
+			plan: { id: entry.change.id, fields: entry.rowFields, condition: entry.change.previous, values },
+			record: entry.record,
+		});
+	}
+	const updates = await runPlannedUpdates(db, plans.map((entry) => entry.plan));
+	const labelGroups = new Map<string, { add: string[]; remove: string[]; ids: string[] }>();
+	const appliedIds = new Set<string>();
+	const skipped: MessageActionSkipped[] = [...updates.skipped];
+	for (const entry of prepared) {
+		const hasRowUpdate = entry.rowFields.length > 0;
+		if (hasRowUpdate && !updates.applied.has(entry.change.id)) continue;
+		if (entry.add.length === 0 && entry.remove.length === 0) {
+			appliedIds.add(entry.change.id);
+			continue;
+		}
+		const key = `${JSON.stringify([...entry.add].sort())}|${JSON.stringify([...entry.remove].sort())}`;
+		const group = labelGroups.get(key) ?? { add: entry.add, remove: entry.remove, ids: [] };
+		group.ids.push(entry.change.id);
+		labelGroups.set(key, group);
+	}
+	for (const group of labelGroups.values()) {
+		try {
+			await setMessageLabels(db, group.ids, { add: group.add, remove: group.remove });
+			for (const id of group.ids) appliedIds.add(id);
+		} catch {
+			for (const id of group.ids) skipped.push({ id, reason: "failed" });
+		}
+	}
+	const applied = prepared.filter((entry) => appliedIds.has(entry.change.id)).map((entry) => entry.record);
+	if (applied.length === 0 && skipped.some((item) => item.reason === "failed")) {
+		throw new MessageActionError("Could not update messages", 500);
+	}
+	if (applied.length > 0) {
+		await createAuditLogs(env, applied.map((record) => {
+			const fields = getChangedStateFields(record.previous, record.applied);
+			return {
+				actorUserId: user.id,
+				messageId: record.id,
+				action: fields.every((field) => field === "read" || field === "starred") ? "email.read" : "email.delete",
+				metadata: { messageAction: "rule-apply" },
+			};
+		}));
+	}
+	const undoToken = applied.length > 0
+		? await signUndoTokenForEnv(env, {
+			v: 2,
+			issuedAt: Date.now(),
+			action: "rule-apply",
+			userId: user.id,
+			nonce: crypto.randomUUID(),
+			records: applied,
+		})
+		: undefined;
+	return { applied, undoToken };
 }

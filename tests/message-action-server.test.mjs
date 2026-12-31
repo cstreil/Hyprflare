@@ -94,6 +94,10 @@ test("token v2 carries the user and nonce and rejects old or tampered payloads",
 	// Tokens from the previous format are not accepted.
 	const oldToken = await m.signUndoToken("secret", { ...payload, v: 1 });
 	assert.equal(await m.verifyUndoToken("secret", oldToken), null);
+	// Rule apply tokens stay valid for a day, other actions still expire after ten minutes.
+	const ruleToken = await m.signUndoToken("secret", { ...payload, action: "rule-apply" });
+	assert.ok(await m.verifyUndoToken("secret", ruleToken, payload.issuedAt + 23 * 60 * 60_000));
+	assert.equal(await m.verifyUndoToken("secret", ruleToken, payload.issuedAt + 24 * 60 * 60_000 + 60_000), null);
 });
 
 test("a claim nonce is single-use across users and can be released for a retry", async () => {

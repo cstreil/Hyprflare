@@ -1521,6 +1521,10 @@ export const routingRules = sqliteTable(
 		keepCopy: bool("keep_copy").notNull().default(false),
 		rejectReason: text("reject_reason"),
 		priority: integer("priority").notNull().default(0),
+		/** JSON conditions {"match":"all"|"any","items":[{"field","operator","value"}]}; null for rules the old columns express. */
+		conditions: text("conditions"),
+		/** JSON options {"archive":true,"markRead":true,"star":true,"continue":true}; only true values, null when none. */
+		options: text("options"),
 		lastMatchedAt: timestamp("last_matched_at"),
 		matchCount: integer("match_count").notNull().default(0),
 		createdAt: timestamp("created_at")

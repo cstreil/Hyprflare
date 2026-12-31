@@ -1,7 +1,8 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { getDb } from "@/db";
 import { selectInBatches } from "@/lib/db-params";
-import { contacts, domains, routingRules } from "@/db/schema";
+import { contacts, domains } from "@/db/schema";
+import { upsertBlockRuleRowCompatible } from "@/lib/email/rule-service";
 import { getFirstEmailAddressEntry, normalizeEmailAddress } from "@/lib/email/address";
 import type { BlockContactInput, ContactCard, ContactDisplayName, ContactInput, MessageContactNames } from "@/lib/contacts/types";
 import type { ContactSource } from "@/lib/email/address-types";
@@ -215,32 +216,31 @@ export async function blockContact(env: CloudflareEnv, input: BlockContactInput)
 	}
 
 	const blockRuleId = `block:${input.mailboxId}:${email}`;
-	const [existingRule] = await db
-		.select({ id: routingRules.id })
-		.from(routingRules)
-		.where(
-			and(
-				eq(routingRules.mailboxId, input.mailboxId),
-				eq(routingRules.matchField, "email"),
-				eq(routingRules.matchOperator, "exact"),
-				eq(routingRules.matchValue, email),
-				eq(routingRules.action, "trash"),
-			),
-		)
-		.limit(1);
-	if (!existingRule) {
-		const match = {
-			matchField: "email" as const,
-			matchOperator: "exact" as const,
-			matchValue: email,
-			action: "trash" as const,
-		};
-		// The generated rule may have been edited or disabled since; restore what makes it block, and leave who owns it alone.
-		await db
-			.insert(routingRules)
-			.values({ id: blockRuleId, userId: input.userId, domainId: input.domainId, pattern: email, mailboxId: input.mailboxId, priority: 100, ...match })
-			.onConflictDoUpdate({ target: routingRules.id, set: { ...match, enabled: true } });
-	}
+	const match = {
+		matchField: "email" as const,
+		matchOperator: "exact" as const,
+		matchValue: email,
+		action: "trash" as const,
+	};
+	// The generated rule may have been edited or disabled since; restore everything that makes it
+	// block (conditions and options too). An edit to the rule itself got its own id in PATCH, so
+	// this never overwrites the owner's rule.
+	await upsertBlockRuleRowCompatible(db, {
+		id: blockRuleId,
+		userId: input.userId,
+		domainId: input.domainId,
+		scope: "mailbox",
+		name: null,
+		enabled: true,
+		pattern: email,
+		mailboxId: input.mailboxId,
+		folderId: null,
+		labelIds: "[]",
+		forwardTo: null,
+		keepCopy: false,
+		priority: 100,
+		...match,
+	});
 
 	return { email, blocked: true };
 }
@@ -294,32 +294,25 @@ export async function blockSenderDomain(env: CloudflareEnv, input: BlockContactI
 	if (rawHost !== host && registrableDomain(rawHost)) spellings.add(registrableDomain(rawHost));
 	const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 	const matchValue = `@(?:[^@\\s.]+\\.)*(?:${[...spellings].map(escape).join("|")})$`;
-	const [existingRule] = await db
-		.select({ id: routingRules.id })
-		.from(routingRules)
-		.where(and(
-			eq(routingRules.mailboxId, input.mailboxId),
-			eq(routingRules.matchField, "sender"),
-			eq(routingRules.matchOperator, "regex"),
-			eq(routingRules.matchValue, matchValue),
-			eq(routingRules.action, "trash"),
-		))
-		.limit(1);
-	if (!existingRule) {
-		await db.insert(routingRules).values({
-			id: `block-domain:${input.mailboxId}:${domain}`,
-			userId: input.userId,
-			domainId: input.domainId,
-			name: `Block ${domain}`,
-			pattern: matchValue,
-			matchField: "sender",
-			matchOperator: "regex",
-			matchValue,
-			mailboxId: input.mailboxId,
-			action: "trash",
-			priority: 100,
-		}).onConflictDoNothing();
-	}
+	await upsertBlockRuleRowCompatible(db, {
+		id: `block-domain:${input.mailboxId}:${domain}`,
+		userId: input.userId,
+		domainId: input.domainId,
+		scope: "mailbox",
+		name: `Block ${domain}`,
+		enabled: true,
+		pattern: matchValue,
+		matchField: "sender",
+		matchOperator: "regex",
+		matchValue,
+		action: "trash",
+		mailboxId: input.mailboxId,
+		folderId: null,
+		labelIds: "[]",
+		forwardTo: null,
+		keepCopy: false,
+		priority: 100,
+	});
 	return { domain, blocked: true };
 }
 

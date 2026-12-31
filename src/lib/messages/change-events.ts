@@ -1,6 +1,6 @@
 import type { ThreadUnreadTarget } from "./field-store";
 import type { MessageMembershipFields } from "./list-membership";
-import type { ReversibleMessageAction } from "./actions/types";
+import type { ReversibleMessageAction, RuleBatchMessageAction } from "./actions/types";
 
 export const MESSAGES_CHANGED_EVENT = "mailflare:messages-changed";
 
@@ -31,7 +31,7 @@ export type MessagesChangedDetail = {
 	 * The membership mutation. Optimistic events carry the action and input so a
 	 * mounted row can derive its own target; committed events carry `states`.
 	 */
-	action?: ReversibleMessageAction | "delete";
+	action?: ReversibleMessageAction | RuleBatchMessageAction | "delete";
 	folderId?: string | null;
 	snoozedUntil?: string | null;
 	/** Applied state per message, only after the server confirmed the change. */

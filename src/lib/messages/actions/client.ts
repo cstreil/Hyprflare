@@ -54,6 +54,7 @@ import type {
 	MessageActionTransportBody,
 	MessageStateSnapshot,
 	ReversibleMessageAction,
+	UndoableMessageAction,
 	UndoMessageActionResponse,
 } from "./types";
 import type { UndoToastEntry } from "./undo-store";
@@ -245,7 +246,7 @@ function capturedMembershipStates(
 
 function removeMembership(
 	states: MessageMembershipState[],
-	action?: ReversibleMessageAction,
+	action?: UndoableMessageAction,
 	localOnly = false,
 ): void {
 	if (states.length === 0) return;

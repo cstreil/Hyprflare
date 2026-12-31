@@ -789,6 +789,13 @@
         "CREATE TRIGGER jmap_mailbox_counts_messages_ad AFTER DELETE ON messages\nFOR EACH ROW EXECUTE FUNCTION mailflare_mailbox_counts_message();",
         "CREATE TRIGGER jmap_mailbox_counts_messages_au AFTER UPDATE OF mailbox_id, folder_id, status, read, direction, thread_id, private_draft ON messages\nFOR EACH ROW EXECUTE FUNCTION mailflare_mailbox_counts_message();"
       ]
+    },
+    {
+      "name": "0051_routing_rule_conditions.sql",
+      "statements": [
+        "ALTER TABLE \"routing_rules\" ADD COLUMN \"conditions\" text;",
+        "ALTER TABLE \"routing_rules\" ADD COLUMN \"options\" text;"
+      ]
     }
   ]
 }

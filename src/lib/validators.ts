@@ -504,6 +504,33 @@ export const routingRuleSchema = z.object({
 	priority: z.number().int().default(0),
 }).superRefine(checkMailTypeRule);
 
+const ruleFieldSchema = z.enum(["email", "sender", "sender_name", "recipient", "title", "content", "attachment", "size", "mail_type"]);
+
+export const routingRuleDefinitionSchema = z.object({
+	...recoveryProofFields,
+	mailboxId: z.string().min(1).max(160),
+	name: z.string().trim().max(120).nullish(),
+	enabled: z.boolean().optional(),
+	match: z.enum(["all", "any"]),
+	conditions: z
+		.array(z.object({
+			field: ruleFieldSchema,
+			operator: z.string().min(1).max(40),
+			value: z.string().max(500),
+		}))
+		.min(1)
+		.max(10),
+	actions: z.object({
+		place: z.string().max(200).nullish(),
+		labelIds: z.array(z.string().min(1).max(160)).max(50).optional(),
+		markRead: z.boolean().optional(),
+		star: z.boolean().optional(),
+		forwardTo: z.string().trim().max(320).nullish(),
+		keepCopy: z.boolean().optional(),
+	}),
+	continueRules: z.boolean().optional(),
+});
+
 export const domainRoutingRuleSchema = z
 	.object({
 		...recoveryProofFields,

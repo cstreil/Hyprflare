@@ -2,12 +2,23 @@ import { eq, and, asc, desc, getTableColumns, inArray, type SQL } from "drizzle-
 import type { AppDatabase } from "@/db";
 import { domains, folders, labels, mailboxAliases, mailboxes, routingRules, users } from "@/db/schema";
 import { isMissingColumnError } from "@/lib/database-errors";
+import { selectInBatches } from "@/lib/db-params";
 import { getEmailAddress } from "@/lib/email/address";
 import { getMailboxDomainAddresses } from "@/lib/mailboxes/domain-addresses";
-import { isBulkMail, type MailHeaders } from "@/lib/email/bulk-mail";
+import { getMailHeader, isBulkMail, type MailHeaders } from "@/lib/email/bulk-mail";
 import { MAIL_TYPE_BULK } from "@/lib/email/mail-type-rule";
 import { normalizeRecipientLocalPart, parseRecipientAddress } from "@/lib/email/recipient-address";
 import { isBacktrackingRisk, MAX_REGEX_INPUT } from "@/lib/email/rule-regex-utils";
+import { decodeEncodedWordsWithStatus } from "@/lib/email/encoded-words";
+import {
+	actionsFromRow,
+	conditionsFromRow,
+	matchesCondition,
+	matchesConditions,
+	parseRuleOptionsColumn,
+	type RuleCondition,
+	type RuleMatchContext,
+} from "@/lib/email/rule-definition";
 
 export type ResolvedMailbox = {
 	mailboxId: string;
@@ -31,10 +42,12 @@ export type RoutingDecision = {
 };
 
 export type InboxRuleDestination = {
-	status: "received" | "spam" | "trash";
+	status: "received" | "archived" | "spam" | "trash";
 	folderId: string | null;
 	/** Labels the rule adds to the delivered message. */
 	labelIds: string[];
+	markRead?: boolean;
+	star?: boolean;
 };
 
 export type MailboxRuleTarget = {
@@ -69,12 +82,16 @@ export function parseRuleLabelIds(value: string | null | undefined): string[] {
 type RuleRow = typeof routingRules.$inferSelect;
 
 const routingRuleColumns = getTableColumns(routingRules);
-const { labelIds: _routingRuleLabelIds, ...routingRuleColumnsWithoutLabels } = routingRuleColumns;
+const { labelIds: _routingRuleLabelIds, conditions: _routingRuleConditions, options: _routingRuleOptions, ...routingRuleBaseColumns } = routingRuleColumns;
+const routingRuleColumnsWithoutNewOptions = { ...routingRuleColumns };
+delete (routingRuleColumnsWithoutNewOptions as Record<string, unknown>).conditions;
+delete (routingRuleColumnsWithoutNewOptions as Record<string, unknown>).options;
+const routingRuleColumnsWithoutLabels = routingRuleBaseColumns;
 
 /**
- * Routing-rule rows with `label_ids`, or the same rows with no labels on a database whose
- * folders/labels migration has not run yet. That one column must never skip block, forward,
- * filing or spam rules for arriving mail, or break the rule pages.
+ * Routing-rule rows with `label_ids`, `conditions` and `options`, or the same rows with
+ * empty values for whichever of those columns a database has not got yet. A missing
+ * column must never skip block, forward, filing, label or spam rules or break the rule pages.
  */
 export async function selectRoutingRules(
 	db: AppDatabase,
@@ -82,26 +99,56 @@ export async function selectRoutingRules(
 	orderBy: SQL[] = [],
 	limit?: number,
 ): Promise<RuleRow[]> {
-	try {
-		const query = db.select(routingRuleColumns).from(routingRules).where(where);
-		const ordered = orderBy.length ? query.orderBy(...orderBy) : query;
-		return await (limit === undefined ? ordered : ordered.limit(limit));
-	} catch (error) {
-		if (!isMissingColumnError(error)) throw error;
-		const query = db.select(routingRuleColumnsWithoutLabels).from(routingRules).where(where);
+	const run = async (columns: Record<string, unknown>, defaults: Partial<RuleRow>) => {
+		const query = db.select(columns as typeof routingRuleColumns).from(routingRules).where(where);
 		const ordered = orderBy.length ? query.orderBy(...orderBy) : query;
 		const rows = await (limit === undefined ? ordered : ordered.limit(limit));
-		return rows.map((row) => ({ ...row, labelIds: "[]" }));
+		return rows.map((row) => ({ ...row, ...defaults } as RuleRow));
+	};
+	const variants: Array<{ columns: Record<string, unknown>; defaults: Partial<RuleRow> }> = [
+		{ columns: routingRuleColumns, defaults: {} },
+		{ columns: routingRuleColumnsWithoutNewOptions, defaults: { conditions: null, options: null } },
+		{ columns: routingRuleColumnsWithoutLabels, defaults: { labelIds: "[]", conditions: null, options: null } },
+	];
+	for (let index = 0; index < variants.length; index += 1) {
+		try {
+			return await run(variants[index].columns, variants[index].defaults);
+		} catch (error) {
+			if (!isMissingColumnError(error) || index === variants.length - 1) throw error;
+		}
 	}
+	return [];
+}
+
+/** The running order of a mailbox's rules: priority first, then the oldest rule. */
+export const MAILBOX_RULE_ORDER = [desc(routingRules.priority), asc(routingRules.createdAt)] as const;
+
+export async function listMailboxRules(db: AppDatabase, mailboxId: string): Promise<RuleRow[]> {
+	return selectRoutingRules(
+		db,
+		and(eq(routingRules.mailboxId, mailboxId), eq(routingRules.scope, "mailbox")),
+		[...MAILBOX_RULE_ORDER],
+	);
 }
 
 export type RuleMatchInput = {
 	toAddress: string;
 	fromAddress?: string | null;
+	fromName?: string | null;
+	/** Envelope sender, when it differs from the From header. */
+	envelopeFrom?: string | null;
+	headerTo?: string | null;
+	headerCc?: string | null;
 	subject?: string | null;
 	content?: string | null;
 	/** Message headers, for rules on the `mail_type` field. Without them such a rule never matches. */
 	headers?: MailHeaders | null;
+	hasAttachment?: boolean;
+	sizeKb?: number | null;
+	includeEnvelopeSender?: boolean;
+	forwardSafe?: boolean;
+	subjectDecodeFailed?: boolean;
+	senderNameDecodeFailed?: boolean;
 };
 
 export type ResolveInboundOptions = {
@@ -149,6 +196,10 @@ export async function resolveInboundAddress(
 
 	const domainRules = await listDomainRules(db, domain.id);
 	const matchInput: RuleMatchInput = { toAddress, fromAddress, headers: options.headers };
+	if (options.headers) {
+		matchInput.headerTo = getMailHeader(options.headers, "to") || null;
+		matchInput.headerCc = getMailHeader(options.headers, "cc") || null;
+	}
 
 	// Phase 1 — block rules run before any mailbox lookup so they can block a sender
 	// even when the recipient is a real mailbox.
@@ -196,7 +247,7 @@ export async function resolveInboundAddress(
 			return {
 				action: "forward",
 				forwardTo: forward.forwardTo,
-				keepCopy: forward.keepCopy || forward.matchField === "mail_type",
+				keepCopy: forward.keepCopy || ruleConditionsIncludeMailType(forward),
 				mailbox: resolved,
 				ruleId: forward.id,
 			};
@@ -239,6 +290,18 @@ export async function resolveInboundAddress(
 	return null;
 }
 
+function ruleConditionsIncludeMailType(rule: RuleRow): boolean {
+	if (rule.conditions && rule.conditions.trim()) {
+		try {
+			const parsed = JSON.parse(rule.conditions) as { items?: Array<{ field?: unknown }> };
+			return Array.isArray(parsed.items) && parsed.items.some((item) => item?.field === "mail_type");
+		} catch {
+			return false;
+		}
+	}
+	return rule.matchField === "mail_type";
+}
+
 async function isActiveUser(db: AppDatabase, userId: string): Promise<boolean> {
 	const [user] = await db.select({ disabled: users.disabled, deletedAt: users.deletedAt }).from(users).where(eq(users.id, userId)).limit(1);
 	return !!user && !user.disabled && !user.deletedAt;
@@ -246,7 +309,8 @@ async function isActiveUser(db: AppDatabase, userId: string): Promise<boolean> {
 
 /**
  * The first enabled forward rule of a mailbox that matches, by descending priority.
- * A sender condition matches either the envelope sender or the From header.
+ * Old rules match a sender condition against either the envelope sender or the From header;
+ * new rules see both at once for `sender`/`email`.
  */
 async function findMailboxForward(
 	db: AppDatabase,
@@ -264,14 +328,47 @@ async function findMailboxForward(
 		),
 		[desc(routingRules.priority), asc(routingRules.createdAt)],
 	);
-	return rules.find((rule) => rule.forwardTo?.trim() && matchesForwardRule(rule, input, headerFrom)) ?? null;
+	// Decode encoded subjects and display names once before matching, like the MIME parser does
+	// for arrival, so both phases see the same text for every connector.
+	const decodedSubject = typeof input.subject === "string"
+		? decodeEncodedWordsWithStatus(input.subject)
+		: { value: input.subject ?? null, failed: false };
+	const decodedFrom = typeof headerFrom === "string"
+		? decodeEncodedWordsWithStatus(headerFrom)
+		: { value: headerFrom ?? null, failed: false };
+	const forwardInput: RuleMatchInput = {
+		...input,
+		subject: decodedSubject.value,
+		forwardSafe: true,
+		subjectDecodeFailed: decodedSubject.failed,
+		senderNameDecodeFailed: decodedFrom.failed,
+	};
+	return rules.find((rule) => rule.forwardTo?.trim() && matchesForwardRule(rule, forwardInput, decodedFrom.value)) ?? null;
 }
 
 function matchesForwardRule(
-	rule: MatchableRule,
+	rule: MatchableRule & { conditions?: string | null },
 	input: RuleMatchInput,
 	headerFrom?: string | null,
 ): boolean {
+	if (rule.conditions && rule.conditions.trim()) {
+		const context: RuleMatchContext = {
+			envelopeFrom: input.fromAddress ?? input.envelopeFrom ?? null,
+			fromAddress: headerFrom ?? input.fromAddress ?? null,
+			fromName: input.fromName,
+			envelopeTo: input.toAddress,
+			headerTo: input.headerTo ?? null,
+			headerCc: input.headerCc ?? null,
+			subject: input.subject,
+			content: undefined,
+			headers: input.headers ?? {},
+			includeEnvelopeSender: true,
+			forwardSafe: input.forwardSafe === true,
+			subjectDecodeFailed: input.subjectDecodeFailed === true,
+			senderNameDecodeFailed: input.senderNameDecodeFailed === true,
+		};
+		return matchesConditions(conditionsFromRow(rule), context);
+	}
 	if (matchesRule(rule, input)) return true;
 	if (!headerFrom?.trim()) return false;
 	return matchesRule(rule, { ...input, fromAddress: headerFrom });
@@ -385,6 +482,189 @@ async function resolveMailboxDomainAlias(
 	return null;
 }
 
+export type InputInboxRules = {
+	mailboxId: string;
+	toAddress: string;
+	fromAddress?: string | null;
+	fromName?: string | null;
+	envelopeFrom?: string | null;
+	headerTo?: string | null;
+	headerCc?: string | null;
+	subject?: string | null;
+	content?: string | null;
+	headers?: MailHeaders | null;
+	hasAttachment?: boolean;
+	sizeKb?: number | null;
+	/** The forward rule that kept a copy; its other actions apply to the stored copy. */
+	forwardCopyRuleId?: string | null;
+	forwardKeepCopy?: boolean;
+};
+
+export type InboxRuleEvaluation = {
+	status: "received" | "archived" | "spam" | "trash";
+	folderId: string | null;
+	labelIds: string[];
+	markRead: boolean;
+	star: boolean;
+	/** At least one rule's conditions matched, even when the rule changed nothing. */
+	matched: boolean;
+};
+
+/**
+ * Runs an ordered rule list against a match test. Spam and Trash rules come first and win;
+ * among the rest the first matching rule decides, unless it says to continue; later rules
+ * add labels and flags, and the first rule that names a place decides it.
+ */
+export async function evaluateMailboxRules(
+	rules: RuleRow[],
+	options: {
+		matches: (rule: RuleRow) => boolean | Promise<boolean>;
+		validFolderIds: Set<string>;
+		validLabelIds: Set<string>;
+		forwardCopyRuleId?: string | null;
+		forwardKeepCopy?: boolean;
+		/** Apply the other actions of every matched forward that keeps a copy (Apply to stored mail). */
+		applyForwardCopyActions?: boolean;
+	},
+): Promise<InboxRuleEvaluation> {
+	const ordered = [
+		...rules.filter((rule) => rule.action === "spam" || rule.action === "trash"),
+		...rules.filter((rule) => rule.action !== "spam" && rule.action !== "trash"),
+	];
+	let status: "received" | "archived" = "received";
+	let folderId: string | null = null;
+	let placeDecided = false;
+	const labelIds: string[] = [];
+	let markRead = false;
+	let star = false;
+	let matched = false;
+
+	for (const rule of ordered) {
+		if (!(await options.matches(rule))) continue;
+		matched = true;
+
+		if (rule.action === "spam" || rule.action === "trash") {
+			// Spam and Trash exclude every other action and outrank every other rule.
+			return { status: rule.action, folderId: null, labelIds: [], markRead: false, star: false, matched: true };
+		}
+		const actions = actionsFromRow(rule);
+		if (rule.action === "forward") {
+			const isCopyRule = options.applyForwardCopyActions === true
+				? actions.keepCopy
+				: !!options.forwardCopyRuleId
+					&& options.forwardKeepCopy === true
+					&& rule.id === options.forwardCopyRuleId;
+			// A forward without a copy has no stored copy; a forward with one applies its actions to it.
+			if (!isCopyRule) continue;
+		}
+
+		let rulePlace: { status: "received" | "archived"; folderId: string | null } | null = null;
+		if (typeof actions.place === "string" && actions.place.startsWith("folder:")) {
+			const id = actions.place.slice("folder:".length);
+			if (options.validFolderIds.has(id)) rulePlace = { status: "received", folderId: id };
+		} else if (actions.place === "archive") {
+			rulePlace = { status: "archived", folderId: null };
+		}
+		const ruleLabels = actions.labelIds.filter((id) => options.validLabelIds.has(id));
+		const contributes = rulePlace !== null || ruleLabels.length > 0 || actions.markRead || actions.star;
+		// An old-style forward copy with no other actions lets a later non-forward rule behave as today.
+		if (!contributes) continue;
+
+		if (rulePlace && !placeDecided) {
+			placeDecided = true;
+			status = rulePlace.status;
+			folderId = rulePlace.folderId;
+		}
+		for (const id of ruleLabels) if (!labelIds.includes(id)) labelIds.push(id);
+		if (actions.markRead) markRead = true;
+		if (actions.star) star = true;
+		if (!parseRuleOptionsColumn(rule.options).continue) break;
+	}
+
+	return { status, folderId, labelIds, markRead, star, matched };
+}
+
+export async function loadValidRuleTargets(db: AppDatabase, mailboxId: string, rules: RuleRow[]) {
+	const folderIds = new Set<string>();
+	const labelIds = new Set<string>();
+	for (const rule of rules) {
+		const actions = actionsFromRow(rule);
+		if (typeof actions.place === "string" && actions.place.startsWith("folder:")) {
+			folderIds.add(actions.place.slice("folder:".length));
+		}
+		for (const id of actions.labelIds) labelIds.add(id);
+	}
+	const validFolderIds = new Set<string>();
+	const validLabelIds = new Set<string>();
+	if (folderIds.size > 0) {
+		const rows = await selectInBatches([...folderIds], (batch) => db
+			.select({ id: folders.id })
+			.from(folders)
+			.where(and(eq(folders.mailboxId, mailboxId), inArray(folders.id, batch))));
+		for (const row of rows) validFolderIds.add(row.id);
+	}
+	if (labelIds.size > 0) {
+		const rows = await selectInBatches([...labelIds], (batch) => db
+			.select({ id: labels.id })
+			.from(labels)
+			.where(and(eq(labels.mailboxId, mailboxId), inArray(labels.id, batch))));
+		for (const row of rows) validLabelIds.add(row.id);
+	}
+	return { validFolderIds, validLabelIds };
+}
+
+function legacyMatchInput(input: InputInboxRules): RuleMatchInput {
+	return {
+		toAddress: input.toAddress,
+		fromAddress: input.fromAddress,
+		subject: input.subject,
+		content: input.content,
+		headers: input.headers,
+	};
+}
+
+function conditionContext(input: InputInboxRules): RuleMatchContext {
+	return {
+		envelopeFrom: input.envelopeFrom ?? null,
+		fromAddress: input.fromAddress ?? null,
+		fromName: input.fromName ?? null,
+		envelopeTo: input.toAddress,
+		headerTo: input.headerTo ?? null,
+		headerCc: input.headerCc ?? null,
+		subject: input.subject,
+		content: input.content === undefined ? undefined : input.content,
+		headers: input.headers === undefined ? undefined : (input.headers ?? {}),
+		hasAttachment: input.hasAttachment,
+		sizeKb: input.sizeKb,
+		includeEnvelopeSender: false,
+	};
+}
+
+/** The full delivery outcome of the mailbox rules, including read and star flags. */
+export async function resolveInboxRuleActions(
+	db: AppDatabase,
+	input: InputInboxRules,
+): Promise<InboxRuleEvaluation> {
+	const rules = await listMailboxRules(db, input.mailboxId);
+	const enabled = rules.filter((rule) => rule.enabled);
+	const targets = await loadValidRuleTargets(db, input.mailboxId, enabled);
+	const legacy = legacyMatchInput(input);
+	const context = conditionContext(input);
+	return await evaluateMailboxRules(enabled, {
+		// The forward rule that kept this copy already matched in the forward phase (where the
+		// envelope sender also counts); its other actions apply to the copy.
+		matches: (rule) => (input.forwardKeepCopy === true && input.forwardCopyRuleId === rule.id)
+			|| (rule.conditions && rule.conditions.trim()
+				? matchesConditions(conditionsFromRow(rule), context)
+				: matchesRule(rule, legacy)),
+		validFolderIds: targets.validFolderIds,
+		validLabelIds: targets.validLabelIds,
+		forwardCopyRuleId: input.forwardCopyRuleId,
+		forwardKeepCopy: input.forwardKeepCopy,
+	});
+}
+
+/** The old delivery answer (status, folder and labels only) for callers that do not need the flags. */
 export async function resolveInboxRuleDestination(
 	db: AppDatabase,
 	input: {
@@ -394,38 +674,18 @@ export async function resolveInboxRuleDestination(
 		subject?: string | null;
 		content?: string | null;
 		headers?: MailHeaders | null;
+		fromName?: string | null;
+		envelopeFrom?: string | null;
+		headerTo?: string | null;
+		headerCc?: string | null;
+		hasAttachment?: boolean;
+		sizeKb?: number | null;
+		forwardCopyRuleId?: string | null;
+		forwardKeepCopy?: boolean;
 	},
 ): Promise<InboxRuleDestination> {
-	const rules = await selectRoutingRules(
-		db,
-		and(
-			eq(routingRules.mailboxId, input.mailboxId),
-			eq(routingRules.scope, "mailbox"),
-			eq(routingRules.enabled, true),
-		),
-		[desc(routingRules.priority), asc(routingRules.createdAt)],
-	);
-	// Spam and trash rules outrank filing rules: a blocked sender is never filed instead.
-	const ordered = [
-		...rules.filter((rule) => rule.action === "spam" || rule.action === "trash"),
-		...rules.filter((rule) => rule.action !== "spam" && rule.action !== "trash"),
-	];
-
-	for (const rule of ordered) {
-		if (rule.action === "forward") continue;
-		if (!matchesRule(rule, input)) continue;
-
-		if (rule.action === "spam" || rule.action === "trash") {
-			return { status: rule.action, folderId: null, labelIds: [] };
-		}
-
-		const folderId = rule.folderId ? await getRuleFolderId(db, rule.folderId, input.mailboxId) : null;
-		const labelIds = await getRuleLabelIds(db, parseRuleLabelIds(rule.labelIds), input.mailboxId);
-		if (!folderId && labelIds.length === 0) continue;
-		return { status: "received", folderId, labelIds };
-	}
-
-	return { status: "received", folderId: null, labelIds: [] };
+	const result = await resolveInboxRuleActions(db, input);
+	return { status: result.status, folderId: result.folderId, labelIds: result.labelIds };
 }
 
 /**
@@ -487,9 +747,11 @@ type MatchableRule = {
 	matchField?: string | null;
 	matchOperator?: string | null;
 	matchValue?: string | null;
+	conditions?: string | null;
 };
 
 export function matchesRule(rule: MatchableRule, input: RuleMatchInput): boolean {
+	if (rule.conditions && rule.conditions.trim()) return matchesConditions(conditionsFromRow(rule), conditionContextFromInput(input));
 	// The condition is the field itself ("is bulk mail"); operator and "*" do not apply.
 	if (rule.matchField === "mail_type") {
 		return (rule.matchValue || rule.pattern).trim().toLowerCase() === MAIL_TYPE_BULK && isBulkMail(input.headers).bulk;
@@ -508,6 +770,28 @@ export function matchesRule(rule: MatchableRule, input: RuleMatchInput): boolean
 		return compareRuleValue(rule.matchOperator, normalizedValue, normalizedRuleValue, rawValue);
 	});
 }
+
+function conditionContextFromInput(input: RuleMatchInput): RuleMatchContext {
+	return {
+		envelopeFrom: input.envelopeFrom ?? (input.includeEnvelopeSender ? input.fromAddress ?? null : null),
+		fromAddress: input.fromAddress ?? null,
+		fromName: input.fromName,
+		envelopeTo: input.toAddress,
+		headerTo: input.headerTo ?? null,
+		headerCc: input.headerCc ?? null,
+		subject: input.subject,
+		content: input.content,
+		headers: input.headers === undefined ? undefined : (input.headers ?? {}),
+		hasAttachment: input.hasAttachment,
+		sizeKb: input.sizeKb,
+		includeEnvelopeSender: input.includeEnvelopeSender,
+		forwardSafe: input.forwardSafe,
+		subjectDecodeFailed: input.subjectDecodeFailed,
+		senderNameDecodeFailed: input.senderNameDecodeFailed,
+	};
+}
+
+export { matchesCondition };
 
 function compareRuleValue(
 	operator: string | null | undefined,
@@ -559,31 +843,4 @@ function getRuleFieldValues(field: string | null | undefined, input: RuleMatchIn
 	if (field === "sender") return [input.fromAddress];
 	if (field === "recipient") return [input.toAddress];
 	return [input.fromAddress, input.toAddress];
-}
-
-async function getRuleFolderId(
-	db: AppDatabase,
-	folderId: string,
-	mailboxId: string,
-): Promise<string | null> {
-	const [folder] = await db
-		.select({ id: folders.id })
-		.from(folders)
-		.where(and(eq(folders.id, folderId), eq(folders.mailboxId, mailboxId)))
-		.limit(1);
-	return folder?.id ?? null;
-}
-
-async function getRuleLabelIds(
-	db: AppDatabase,
-	labelIds: string[],
-	mailboxId: string,
-): Promise<string[]> {
-	if (labelIds.length === 0) return [];
-	const rows = await db
-		.select({ id: labels.id })
-		.from(labels)
-		.where(and(eq(labels.mailboxId, mailboxId), inArray(labels.id, labelIds)));
-	const available = new Set(rows.map((row) => row.id));
-	return labelIds.filter((id) => available.has(id));
 }

@@ -31,9 +31,13 @@ export function memoryBucket({ failPut = false, onPut } = {}) {
 				},
 			};
 		},
+		async head(key) {
+			const object = objects.get(key);
+			return object ? { size: object.bytes.byteLength } : null;
+		},
 		async get(key) {
 			const object = objects.get(key);
-			return object ? { arrayBuffer: async () => object.bytes.buffer.slice(object.bytes.byteOffset, object.bytes.byteOffset + object.bytes.byteLength) } : null;
+			return object ? { size: object.bytes.byteLength, arrayBuffer: async () => object.bytes.buffer.slice(object.bytes.byteOffset, object.bytes.byteOffset + object.bytes.byteLength) } : null;
 		},
 		async delete(key) {
 			objects.delete(key);

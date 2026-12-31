@@ -21,13 +21,18 @@ Folders and labels belong to a mailbox. Two folders in the same place cannot sha
 ## Sort mail automatically
 
 1. Open **Settings → Rules & Routing**.
-2. Select **New rule**.
-3. Choose the **Field**, **Match** (contains or exact) and **Value**.
-4. Choose a **Destination** and/or labels to add, then **Create rule**.
+2. Select **Add rule → Inbox rule**. To start from a message, open its menu and choose **Create rule**; the sender is filled in.
+3. Under **When**, pick whether **all** or **any** conditions must match, then add up to 10 conditions. A condition can look at sender, recipient, sender name, subject, body, attachments, size in KB or MB, or newsletters.
+4. Under **Then**, choose a place (Inbox, a folder, Archive, Spam or Trash), add labels, mark as read, star, forward to an address, and choose whether later rules are also checked.
+5. Select **Test** to see how many existing messages match and the first ones before saving, then **Create rule**.
 
-Rules apply to the selected mailbox. A rule can move mail into a folder and add several labels at once. Spam and Trash rules run before folder and label rules, so blocking a sender always wins. Forwarding rules can match sender, recipient or title only, and the address must be a verified Cloudflare destination. Turn on **Also keep a copy** to keep the mail.
+Rules apply to the selected mailbox and run from top to bottom. Drag a rule or use **Move up** / **Move down** to change the order. Spam and Trash rules always run first. A rule can be switched off without deleting it. Spam and Trash rules have no other actions.
 
-Deleting a folder or label that a rule uses clears it from the rule; a rule left with no destination is switched off.
+A negative operator means none of a message's addresses matches. Forwarding happens as mail arrives, so forwarding rules cannot look at the body, attachments or size; the address must be a verified Cloudflare destination. Turn on **Also keep a copy** to keep the mail: the rule's other actions apply to that copy. Without a copy, the rule only forwards.
+
+After saving a new rule you can **Apply to existing mail**, or select **Apply all rules**. Choose Inbox, Archive, all mail or a folder, preview the matches, then apply. A long run can be stopped, and finished changes can be undone.
+
+Deleting a folder or label that a rule uses clears it from the rule; a rule left with no action is switched off.
 
 To catch marketing mail, match **Newsletter or promotional mail**.
 

@@ -83,7 +83,7 @@ Nothing happens until you press **Approve**. Permissions are checked again then.
 | `move_to_folder` | Move emails into a custom folder |
 | `label_emails` | Add or remove labels on up to 20 emails; mail stays where it is. Replaces `set_conversation_label` from earlier releases |
 | `set_follow_up` | Set (1–30 days) or remove a reminder |
-| `create_inbox_rule` | File future mail into a folder and/or add labels, or move it to Spam or Trash (no forward or reject) |
+| `create_inbox_rule` | Create a rule with the old single condition or new conditions and actions (folder, archive, labels, mark read, star, continue; no forward or reject) |
 | `unsubscribe_sender` | Unsubscribe; web-page-only lists give you a link |
 | `save_template` | Save a template |
 | `add_note` | Add a conversation note, visible to all mailbox readers |
@@ -100,7 +100,7 @@ Nothing happens until you press **Approve**. Permissions are checked again then.
 | Request send | `request_send`, `get_send_request` |
 
 - Folder and label writes need the same mailbox permission as in the web app: moves need full access, labels need send-on-behalf or higher. In the chat assistant they are proposals you approve first; MCP organize tools run once called with the key's scope.
-- `list_folders` returns each folder's `path` (for example `Finanzen/Steuer`); use its `id` for `move_to_folder` and `create_inbox_rule`. `list_labels` returns label ids for `label_emails` and `create_inbox_rule`.
+- `list_folders` returns each folder's `path` (for example `Finanzen/Steuer`); use its `id` for `move_to_folder` and `create_inbox_rule`. `list_labels` returns label ids for `label_emails` and `create_inbox_rule`. `create_inbox_rule` accepts the old `matchField`/`matchOperator`/`matchValue` plus `destination`/`folderId`/`labelIds`, or `match` (`all`/`any`), `conditions`, `actions` (`place`, `labelIds`, `markRead`, `star`), `continueRules` and `name`; it never forwards or rejects.
 - Template tools return only templates saved under the key's mailboxes.
 - Use `update_draft`, then `request_send`, for immediate or scheduled delivery. Attachments are copied from emails in the allowed mailbox; add local files in the composer.
 - `list_emails` pages with a cursor. Omit `cursor` (or use `null`) first, then pass the returned `nextCursor` with the same mailbox and folder. `null` means the end. A cursor is a message ID; an invalid one returns retry instructions.

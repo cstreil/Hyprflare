@@ -128,19 +128,81 @@ function headerEnd(raw: Uint8Array): number {
 	return limit;
 }
 
-function decodeEncodedWords(value: string): string {
-	// RFC 2047 6.2: whitespace between two adjacent encoded-words is not part of the text. A long label is
-	// folded into several words, so keeping it would add a space at every fold.
-	return value.replace(/(=\?[^?]+\?[bq]\?[^?]*\?=)[ \t]+(?==\?[^?]+\?[bq]\?[^?]*\?=)/gi, "$1").replace(/=\?([^?]+)\?([bq])\?([^?]*)\?=/gi, (match, charset: string, encoding: string, text: string) => {
+export type DecodedHeaderValue = {
+	value: string;
+	/** True when an encoded word was broken and fell back to its raw text. */
+	failed: boolean;
+};
+
+function decodeEncodedBytes(bytes: Uint8Array, charset: string): string | null {
+	const name = charset.trim().split("*")[0]?.trim();
+	if (!name) return null;
+	try {
+		return new TextDecoder(name, { fatal: true }).decode(bytes);
+	} catch {
+		return null;
+	}
+}
+
+function decodeEncodedWord(charset: string, encoding: string, text: string): string | null {
+	if (encoding.toLowerCase() === "b") {
+		const clean = text.replace(/\s+/g, "");
+		if (!clean || !/^[A-Za-z0-9+/]+={0,2}$/.test(clean)) return null;
+		let binary: string;
 		try {
-			const binary = encoding.toLowerCase() === "b"
-				? atob(text)
-				: text.replace(/_/g, " ").replace(/=([0-9a-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
-			return new TextDecoder(charset).decode(Uint8Array.from(binary, (char) => char.charCodeAt(0)));
+			binary = atob(clean);
 		} catch {
+			return null;
+		}
+		return decodeEncodedBytes(Uint8Array.from(binary, (character) => character.charCodeAt(0)), charset);
+	}
+	const bytes: number[] = [];
+	for (let index = 0; index < text.length; index += 1) {
+		const character = text[index];
+		if (character === "_") {
+			bytes.push(32);
+			continue;
+		}
+		if (character === "=") {
+			const hex = text.slice(index + 1, index + 3);
+			if (!/^[0-9a-fA-F]{2}$/.test(hex)) return null;
+			bytes.push(parseInt(hex, 16));
+			index += 2;
+			continue;
+		}
+		const code = text.charCodeAt(index);
+		bytes.push(code <= 0xff ? code : 0xff);
+	}
+	return decodeEncodedBytes(Uint8Array.from(bytes), charset);
+}
+
+/** Decodes RFC 2047 encoded words (B/Q, folded lines, several charsets) and reports broken words. */
+export function decodeEncodedWordsWithStatus(value: string | null | undefined): DecodedHeaderValue {
+	if (typeof value !== "string" || !value) return { value: value ?? "", failed: false };
+	// Unfold header lines (CRLF + whitespace) first; adjacent encoded words then lose the linear
+	// whitespace between them, as RFC 2047 says.
+	const unfolded = value.replace(/\r?\n[ \t]+/g, " ");
+	const joined = unfolded.replace(
+		/(=\?[^?\s]+\?[bBqQ]\?[^?]*\?=)[ \t]+(?==\?[^?\s]+\?[bBqQ]\?[^?]*\?=)/g,
+		"$1",
+	);
+	let failed = false;
+	const decoded = joined.replace(/=\?([^?\s]+)\?([bBqQ])\?([^?]*)\?=/g, (match, charset: string, encoding: string, text: string) => {
+		const word = decodeEncodedWord(charset, encoding, text);
+		if (word === null) {
+			failed = true;
 			return match;
 		}
+		return word;
 	});
+	// A malformed encoded word the pattern could not decode stays raw and is not safe for conditions
+	// that need a complete value.
+	if (/=\?[^?\s]+\?[bBqQ]\?/i.test(decoded)) failed = true;
+	return { value: decoded, failed };
+}
+
+export function decodeEncodedWords(value: string | null | undefined): string {
+	return decodeEncodedWordsWithStatus(value).value;
 }
 
 /** Reads the X-Gmail-Labels header of a raw message. */

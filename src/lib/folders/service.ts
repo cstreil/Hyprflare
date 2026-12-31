@@ -6,6 +6,8 @@ import { isMissingTableError, isUniqueConstraintError } from "@/lib/database-err
 import { newId } from "@/lib/ids";
 import { FOLDER_COLOR_VALUES } from "./colors";
 import { folderSiblingKey, subtreeIds } from "./tree";
+import { actionsFromRow } from "@/lib/email/rule-definition";
+import { selectRoutingRules } from "@/lib/email/routing";
 import type { Folder, FolderErrorCode, FolderUpdate, NewFolder } from "./types";
 
 export const MAX_FOLDER_DEPTH = 10;
@@ -105,15 +107,15 @@ export function parseRuleLabelIds(value: unknown): string[] {
 	}
 }
 
-const selectRule = {
-	id: routingRules.id,
-	name: routingRules.name,
-	mailboxId: routingRules.mailboxId,
-	action: routingRules.action,
-	enabled: routingRules.enabled,
-	folderId: routingRules.folderId,
-	labelIds: routingRules.labelIds,
-};
+function ruleHasActionAfter(row: Parameters<typeof actionsFromRow>[0]): boolean {
+	if (row.action && row.action !== "store") return true;
+	const actions = actionsFromRow(row);
+	return actions.place !== null
+		|| actions.labelIds.length > 0
+		|| actions.markRead
+		|| actions.star
+		|| actions.forwardTo !== null;
+}
 
 /** Rules whose folder destination is this folder or one of its subfolders. */
 export async function rulesUsingFolder(db: AppDatabase, folderId: string): Promise<RuleUse[]> {
@@ -121,23 +123,22 @@ export async function rulesUsingFolder(db: AppDatabase, folderId: string): Promi
 	if (!folder) return [];
 	const rows = await mailboxFolders(db, folder.mailboxId);
 	const ids = new Set(subtreeIds(rows, folderId));
-	const rules = await db.select(selectRule).from(routingRules).where(isNotNull(routingRules.folderId));
+	const rules = await selectRoutingRules(db, isNotNull(routingRules.folderId));
 	return rules.filter((rule) => rule.folderId !== null && ids.has(rule.folderId)).map(({ id, name }) => ({ id, name }));
 }
 
-/** Clears folder destinations of this folder and its subfolders; store rules left without a destination are switched off. */
+/** Clears folder destinations of this folder and its subfolders; a rule left without any action is switched off. */
 export async function clearFolderFromRules(db: AppDatabase, folderId: string): Promise<{ rules: number; disabled: number }> {
 	const [folder] = await db.select({ id: folders.id, mailboxId: folders.mailboxId }).from(folders).where(eq(folders.id, folderId)).limit(1);
 	if (!folder) return { rules: 0, disabled: 0 };
 	const rows = await mailboxFolders(db, folder.mailboxId);
 	const ids = new Set(subtreeIds(rows, folderId));
-	const candidates = await db.select(selectRule).from(routingRules).where(isNotNull(routingRules.folderId));
+	const candidates = await selectRoutingRules(db, isNotNull(routingRules.folderId));
 	let rules = 0;
 	let disabled = 0;
 	for (const rule of candidates) {
 		if (!rule.folderId || !ids.has(rule.folderId)) continue;
-		const labels = parseRuleLabelIds(rule.labelIds);
-		const disable = rule.action === "store" && labels.length === 0;
+		const disable = !ruleHasActionAfter({ ...rule, folderId: null, labelIds: rule.labelIds ?? "[]" });
 		await db.update(routingRules).set({ folderId: null, ...(disable ? { enabled: false } : {}) }).where(eq(routingRules.id, rule.id));
 		rules += 1;
 		if (disable && rule.enabled) disabled += 1;

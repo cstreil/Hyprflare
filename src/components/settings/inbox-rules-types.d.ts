@@ -1,3 +1,5 @@
+import type { RuleActions, RuleCondition, RuleMatchMode, RuleOperator } from "@/lib/email/rule-definition";
+
 export type RuleFolder = {
 	id: string;
 	name: string;
@@ -12,22 +14,30 @@ export type RuleLabel = {
 	color: string;
 };
 
+/** A mailbox rule row with the normalized fields `GET /api/routing-rules` returns. */
 export type InboxRule = {
 	id: string;
+	/** The old columns stay for compatibility; new rules may have empty strings here. */
 	pattern: string;
-	matchField: "email" | "content" | "title" | "mail_type";
-	matchOperator: "contains" | "exact";
+	matchField: string;
+	matchOperator: RuleOperator;
 	matchValue: string;
 	action: "store" | "forward" | "reject" | "spam" | "trash";
 	folderId: string | null;
-	/** Labels a store rule adds; may be set together with folderId. */
-	labelIds?: string[];
+	labelIds: string[];
 	enabled?: boolean;
 	forwardTo: string | null;
 	keepCopy: boolean;
 	priority: number;
+	name?: string | null;
+	/** Normalized definition fields. */
+	match: RuleMatchMode;
+	conditions: RuleCondition[];
+	actions: RuleActions;
+	continueRules: boolean;
 };
 
+/** Old API body; kept so existing callers and the legacy dialog keep working. */
 export type InboxRuleInput = {
 	mailboxId: string;
 	matchField: "email" | "content" | "title" | "mail_type";

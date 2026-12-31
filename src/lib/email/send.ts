@@ -27,8 +27,9 @@ import { getMailboxDomainAddresses } from "@/lib/mailboxes/domain-addresses";
 import { findVerifiedSendAs, resolveSendAsRoute } from "@/lib/send-as/service";
 import { assertNoSuppressedRecipients, domainIdForAddress, dropSuppressedRecipients } from "@/lib/deliverability/suppression";
 import { countDelivery } from "@/lib/deliverability/delivery-stats";
-import { createOutboundFailure, OutboundRecipientError, PROVIDERS_REJECTING_LONG_LOCAL_PART, providerRecipientRefusal } from "@/lib/email/outbound-failure";
+import { createOutboundFailure, isAddressRefusal, longRecipientRefusalError, OutboundRecipientError, PROVIDERS_REJECTING_LONG_LOCAL_PART, providerRecipientRefusal, readOutboundRecipientRefusal } from "@/lib/email/outbound-failure";
 import { hasLongLocalPart } from "@/lib/email/recipient-address";
+import { sendCloudflareRawMessage } from "@/lib/email/cloudflare-raw";
 import { rollbackUnqueuedOutbound } from "@/lib/email/outbound-rollback";
 import { markOriginMessage, type MessageOrigin } from "@/lib/email/message-flags";
 
@@ -88,6 +89,15 @@ type PreparedDelivery = {
 	headers: Record<string, string>;
 	attachments: AttachmentContent[];
 };
+
+function uniqueRecipientAddresses(entries: string[]): string[] {
+	const seen = new Map<string, string>();
+	for (const entry of entries) {
+		const address = getEmailAddress(entry).trim();
+		if (address && !seen.has(address.toLowerCase())) seen.set(address.toLowerCase(), address);
+	}
+	return [...seen.values()];
+}
 
 function toRecipientList(value: string | string[] | undefined): string[] {
 	const entries = Array.isArray(value) ? value : splitEmailAddressList(value);
@@ -291,18 +301,28 @@ export async function deliverEmail(env: CloudflareEnv, delivery: PreparedDeliver
 		providerForRecord = provider.provider;
 		// Resend refuses a local part over 64 octets (HTTP 422); Cloudflare Email Sending can take it when enabled
 		// for the same sender domain. Only that case changes the provider; every other mail stays with its domain's.
-		const longLocalRecipients = [...to, ...cc, ...bcc].filter(hasLongLocalPart).map((entry) => getEmailAddress(entry).trim()).filter(Boolean);
+		// The Cloudflare path must use the raw EmailMessage binding: its object form rejects the same address.
+		const allRecipients = uniqueRecipientAddresses([...to, ...cc, ...bcc]);
+		const longLocalRecipients = allRecipients.filter(hasLongLocalPart);
+		let rawCloudflare = false;
 		if (longLocalRecipients.length && PROVIDERS_REJECTING_LONG_LOCAL_PART[provider.provider]) {
 			const fallback = await cloudflareSendingFallback(env, from);
 			if (!fallback) {
-				const hostname = getEmailAddress(from).split("@")[1] || "this domain";
-				throw new OutboundRecipientError(
-					[...new Set(longLocalRecipients)],
-					`${PROVIDER_LABELS[provider.provider] ?? provider.provider} cannot send to addresses with more than 64 characters before the @ (${[...new Set(longLocalRecipients)].join(", ")}). Enable Cloudflare Email Sending for ${hostname} to send it.`,
-				);
+				throw longRecipientRefusalError(longLocalRecipients, { provider: providerLabel(provider.provider) });
 			}
 			provider = fallback;
 			providerForRecord = provider.provider;
+		}
+		if (longLocalRecipients.length && provider.provider === "cloudflare") {
+			if (longLocalRecipients.length !== allRecipients.length) {
+				throw new OutboundRecipientError(
+					longLocalRecipients,
+					"Mailflare cannot send an address longer than 64 characters before the @ together with other recipients. Send the long address in its own message.",
+					undefined,
+					{ reference: providerLabel(provider.provider) },
+				);
+			}
+			rawCloudflare = true;
 		}
 		// Files past the provider and Gmail-safe encoded budget go out as download cards; the admin's
 		// outgoing limit still applies. Only files that can still be attached are read into memory.
@@ -348,9 +368,25 @@ export async function deliverEmail(env: CloudflareEnv, delivery: PreparedDeliver
 		providerStarted = true;
 		let response: { messageId: string };
 		try {
-			response = customSender ? await customSender(outgoing) : await sendThroughProvider(env, provider, outgoing, jobId);
+			if (rawCloudflare) {
+				const config = provider.config as { email?: unknown } | null;
+				const rawResult = await sendCloudflareRawMessage(config?.email, outgoing, messageId, allRecipients);
+				if (rawResult.failed.length) {
+					// A limit or an outage is not the address's fault: report it as it is while nothing went out yet.
+					if (!rawResult.delivered.length && !isAddressRefusal(rawResult.failed[0].error)) throw rawResult.failed[0].error;
+					throw longRecipientRefusalError(rawResult.failed.map(({ address }) => address), {
+						provider: providerLabel(provider.provider),
+						cause: rawResult.failed[0].error,
+						retrySafe: rawResult.delivered.length === 0,
+					});
+				}
+				response = { messageId: rawResult.messageId };
+			} else {
+				response = customSender ? await customSender(outgoing) : await sendThroughProvider(env, provider, outgoing, jobId);
+			}
 		} catch (error) {
 			// Published provider plugins throw plain Errors; name the refused recipients before JMAP or the web route sees it.
+			if (readOutboundRecipientRefusal(error)) throw error;
 			throw providerRecipientRefusal(error, { to, cc, bcc }) ?? error;
 		}
 		accepted = true;
@@ -437,6 +473,10 @@ export async function deliverEmail(env: CloudflareEnv, delivery: PreparedDeliver
 
 /** How a provider id is named in messages about long recipients. */
 const PROVIDER_LABELS: Record<string, string> = { cloudflare: "Cloudflare Email", resend: "Resend", ses: "Amazon SES", smtp: "SMTP" };
+
+function providerLabel(provider: string): string {
+	return PROVIDER_LABELS[provider] ?? provider;
+}
 
 export type OutboundQueueMessage = {
 	kind: "email.scheduled";

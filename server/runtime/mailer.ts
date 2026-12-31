@@ -123,6 +123,27 @@ export class Mailer {
 		await this.transporter.sendMail({ envelope: { from: envelopeFrom, to }, raw });
 		return true;
 	}
+
+	/** Send a raw RFC 5322 message to one envelope recipient, for the long-address fallback. */
+	async sendRawMessage(envelopeFrom: string, envelopeTo: string, raw: string, messageId: string): Promise<{ messageId: string }> {
+		if (this.config.kind === "smtp" && this.transporter) {
+			await this.transporter.sendMail({ envelope: { from: envelopeFrom, to: envelopeTo }, raw: Buffer.from(raw) });
+			return { messageId };
+		}
+		if (this.config.kind === "cloudflare") {
+			const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${this.config.accountId}/email/sending/send_raw`, {
+				method: "POST",
+				headers: { Authorization: `Bearer ${this.config.token}`, "Content-Type": "application/json" },
+				body: JSON.stringify({ from: envelopeFrom, recipients: [envelopeTo], mime_message: raw }),
+			});
+			if (!response.ok) {
+				const detail = await response.text().catch(() => "");
+				throw new Error(`Cloudflare Email Sending failed (${response.status}): ${detail.slice(0, 300)}`);
+			}
+			return { messageId };
+		}
+		throw new Error("Outbound mail is not configured. Set SMTP_URL, or CF_ACCOUNT_ID and CF_TOKEN.");
+	}
 }
 
 function base64(buffer: Buffer): string {

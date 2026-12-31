@@ -7,25 +7,51 @@ export const RECIPIENT_REFUSED_CODE = "RECIPIENT_REFUSED";
 /** Sending providers that reject a recipient whose local part is longer than 64 octets (Resend answers HTTP 422). */
 export const PROVIDERS_REJECTING_LONG_LOCAL_PART: Record<string, true> = { resend: true };
 
+/** Stored failure references: protocol codes, or the provider's display name for long-recipient failures. */
+const STORED_REFERENCE = /^(?:HTTP [45]\d\d|SMTP [45]\d\d|Cloudflare 10208|[A-Za-z0-9][A-Za-z0-9 ._+&()\/-]{0,63})$/;
+
+export type OutboundRecipientErrorOptions = { cause?: unknown; reference?: string; retrySafe?: boolean };
+
+/** The plain explanation for an address the mail provider does not accept. */
+export const LONG_RECIPIENT_REFUSAL_MESSAGE = "The calendar service of the sender uses an address the mail provider refuses. Answer by the link in the original mail.";
+
 /** A recipient the sending layer will not hand to the provider. The web routes answer 422 and JMAP invalidRecipients. */
 export class OutboundRecipientError extends Error {
 	readonly code = RECIPIENT_REFUSED_CODE;
-	constructor(readonly addresses: string[], message: string, readonly status?: number, options?: { cause?: unknown }) {
+	readonly reference?: string;
+	readonly retrySafe?: boolean;
+	constructor(readonly addresses: string[], message: string, readonly status?: number, options?: OutboundRecipientErrorOptions) {
 		super(message, options?.cause !== undefined ? { cause: options.cause } : undefined);
 		this.name = "OutboundRecipientError";
+		if (options?.reference) this.reference = options.reference;
+		if (options?.retrySafe !== undefined) this.retrySafe = options.retrySafe;
 	}
 }
 
-export type OutboundRecipientRefusal = { addresses: string[]; message: string; status?: number };
+export function longRecipientRefusalError(addresses: string[], options: { provider: string; cause?: unknown; retrySafe?: boolean }): OutboundRecipientError {
+	return new OutboundRecipientError([...new Set(addresses)], LONG_RECIPIENT_REFUSAL_MESSAGE, undefined, {
+		cause: options.cause,
+		reference: options.provider,
+		...(options.retrySafe !== undefined ? { retrySafe: options.retrySafe } : {}),
+	});
+}
+
+export type OutboundRecipientRefusal = { addresses: string[]; message: string; status?: number; reference?: string; retrySafe?: boolean };
 
 /** Reads our own refusal error back; works across bundles too, where instanceof would not match. */
 export function readOutboundRecipientRefusal(error: unknown): OutboundRecipientRefusal | null {
 	if (!error || typeof error !== "object") return null;
-	const candidate = error as { code?: unknown; addresses?: unknown; message?: unknown; status?: unknown };
+	const candidate = error as { code?: unknown; addresses?: unknown; message?: unknown; status?: unknown; reference?: unknown; retrySafe?: unknown };
 	if (candidate.code !== RECIPIENT_REFUSED_CODE || !Array.isArray(candidate.addresses)) return null;
 	const addresses = candidate.addresses.filter((value): value is string => typeof value === "string" && value.length > 0);
 	if (!addresses.length) return null;
-	return { addresses, message: typeof candidate.message === "string" && candidate.message ? candidate.message : `The mail provider refused these recipients: ${addresses.join(", ")}`, ...(typeof candidate.status === "number" ? { status: candidate.status } : {}) };
+	return {
+		addresses,
+		message: typeof candidate.message === "string" && candidate.message ? candidate.message : `The mail provider refused these recipients: ${addresses.join(", ")}`,
+		...(typeof candidate.status === "number" ? { status: candidate.status } : {}),
+		...(typeof candidate.reference === "string" && candidate.reference ? { reference: candidate.reference } : {}),
+		...(typeof candidate.retrySafe === "boolean" ? { retrySafe: candidate.retrySafe } : {}),
+	};
 }
 
 type RecipientFields = { to: string[]; cc?: string[]; bcc?: string[] };
@@ -67,7 +93,7 @@ function namedField(message: string, fields: RecipientFields): string[] | null {
  */
 export function providerRecipientRefusal(error: unknown, fields: RecipientFields): OutboundRecipientError | null {
 	const own = readOutboundRecipientRefusal(error);
-	if (own) return new OutboundRecipientError(own.addresses, own.message, own.status, { cause: error });
+	if (own) return new OutboundRecipientError(own.addresses, own.message, own.status, { cause: error, reference: own.reference, retrySafe: own.retrySafe });
 	if (!error || typeof error !== "object") return null;
 	const candidate = error as { message?: unknown; status?: unknown; code?: unknown; responseCode?: unknown };
 	const message = typeof candidate.message === "string" ? candidate.message : "";
@@ -130,9 +156,14 @@ export function recipientRefusedSubmissionError(error: OutboundRecipientRefusal,
 }
 
 function classifyFailure(error: unknown, providerStarted: boolean): Omit<StoredOutboundFailure, "detail" | "version"> {
-	if (!providerStarted) return { kind: "preparation", retrySafe: true };
 	const detail = error instanceof Error ? error.message : typeof error === "string" ? error : "";
-	const wrapper = error as { status?: unknown; responseCode?: unknown; code?: unknown; cause?: unknown } | null;
+	const wrapper = error as { status?: unknown; responseCode?: unknown; code?: unknown; cause?: unknown; reference?: unknown; retrySafe?: unknown } | null;
+	// Our own recipient errors carry the provider that was tried, so the stored failure says which way the
+	// address went. A partial raw delivery is never retried, because that would send it to the saved recipients again.
+	const explicitReference = typeof wrapper?.reference === "string" && STORED_REFERENCE.test(wrapper.reference) ? wrapper.reference : undefined;
+	const explicitRetrySafe = typeof wrapper?.retrySafe === "boolean" ? wrapper.retrySafe : undefined;
+	if (explicitReference) return { kind: "rejected", reference: explicitReference, retrySafe: explicitRetrySafe ?? true };
+	if (!providerStarted) return { kind: "preparation", retrySafe: true };
 	// A wrapped recipient refusal keeps the provider's original error as cause, so SMTP codes and HTTP
 	// statuses classify the same way they did before the wrapper existed.
 	const metadata = (wrapper?.cause && typeof wrapper.cause === "object" ? wrapper.cause : wrapper) as { status?: unknown; responseCode?: unknown; code?: unknown } | null;
@@ -172,8 +203,22 @@ export function createOutboundFailure(error: unknown, providerStarted: boolean):
 	return {
 		...classifyFailure(error, providerStarted),
 		version: newId("failure"),
-		detail: error instanceof Error ? error.message : "Send failed",
+		detail: failureDetail(error),
 	};
+}
+
+/** Our plain words, then what the provider really answered: without it a refusal cannot be looked into later. */
+function failureDetail(error: unknown): string {
+	if (!(error instanceof Error)) return "Send failed";
+	const cause = readOutboundRecipientRefusal(error) && error.cause instanceof Error ? error.cause.message : "";
+	return cause && !error.message.includes(cause) ? `${error.message} [${cause.slice(0, 500)}]` : error.message;
+}
+
+/** True when a raw send failed because of the address itself, not a limit, the sender or an outage. */
+export function isAddressRefusal(error: unknown): boolean {
+	const { code, message } = (error ?? {}) as { code?: unknown; message?: unknown };
+	const text = `${typeof code === "string" ? code : ""} ${typeof message === "string" ? message : ""}`;
+	return /invalid email (?:address|user)|recipient|\bRCPT\b|local.?part/i.test(text) && !/limit|10208|restricted/i.test(text);
 }
 
 /** Existing jobs store a plain error message. Only recognized rejections are safe to replay. */
@@ -189,7 +234,7 @@ export function readOutboundFailure(error: string | null, jobId: string): Stored
 					version: stored.version,
 					detail: stored.detail,
 					retrySafe: stored.retrySafe,
-					reference: stored.reference && /^(?:HTTP [45]\d\d|SMTP [45]\d\d|Cloudflare 10208)$/.test(stored.reference) ? stored.reference : undefined,
+					reference: stored.reference && STORED_REFERENCE.test(stored.reference) ? stored.reference : undefined,
 				};
 			}
 		} catch {

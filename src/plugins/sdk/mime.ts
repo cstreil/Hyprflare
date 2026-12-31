@@ -69,7 +69,28 @@ export function buildMime(message: OutboundProviderMessage, messageId: string, o
 		return `${lines.join("\r\n")}\r\nContent-Type: ${body.type}\r\n\r\n${body.content}\r\n`;
 	}
 	const mixed = boundary("mixed");
-	const first = "encoded" in body ? `Content-Type: ${body.type}\r\nContent-Transfer-Encoding: base64\r\n\r\n${body.content}` : `Content-Type: ${body.type}\r\n\r\n${body.content}`;
+	// Calendar invitations and replies carry the iCalendar data inline as an alternative, plus the .ics
+	// attachment many clients (Google, Outlook) expect. The inline part keeps the calendar method parameter.
+	const calendar = attachments.find((file) => /^text\/calendar(?:\s*;|$)/i.test((file.type || "").trim()));
+	let first: string;
+	if (calendar) {
+		const alt = boundary("alt");
+		const parts: string[] = [];
+		if (message.html !== undefined && text !== "") {
+			parts.push(part("text/plain", text), part("text/html", message.html));
+		} else if (message.html !== undefined) {
+			parts.push(part("text/html", message.html));
+		} else {
+			parts.push(part("text/plain", text));
+		}
+		const calendarType = (calendar.type || "text/calendar").trim();
+		const inlineType = /\bcharset=/i.test(calendarType) ? calendarType : `${calendarType}; charset=utf-8`;
+		parts.push(`Content-Type: ${inlineType}\r\nContent-Transfer-Encoding: base64\r\n\r\n${base64(new Uint8Array(calendar.content))}`);
+		const altContent = `${parts.map((entry) => `--${alt}\r\n${entry}`).join("\r\n")}\r\n--${alt}--`;
+		first = `Content-Type: multipart/alternative; boundary="${alt}"\r\n\r\n${altContent}`;
+	} else {
+		first = "encoded" in body ? `Content-Type: ${body.type}\r\nContent-Transfer-Encoding: base64\r\n\r\n${body.content}` : `Content-Type: ${body.type}\r\n\r\n${body.content}`;
+	}
 	const files = attachments.map((file) => {
 		const name = encodeHeaderText(file.filename).replace(/(["\\])/g, "\\$1");
 		const headers = [

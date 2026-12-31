@@ -36,6 +36,14 @@ function mailRaw({ from, to, subject, method, icsText, messageId, headers = "" }
 	return `From: ${from}\r\nTo: ${to}\r\nSubject: ${subject}\r\nMessage-ID: <${messageId}@example.test>\r\nDate: Tue, 01 Dec 2026 10:00:00 +0000\r\nMIME-Version: 1.0\r\n${headerText}Content-Type: multipart/mixed; boundary="${boundary}"\r\n\r\n${textPart}${calPart}--${boundary}--\r\n`;
 }
 
+/** The reply shape current Apple Calendar sends: text/html plus text/calendar without a method parameter. */
+function appleReplyRaw({ from, to, subject, icsText, messageId }) {
+	const boundary = `apple_${messageId.replace(/[^a-z0-9]/gi, "")}`;
+	const htmlPart = `--${boundary}\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Accepted</p>\r\n`;
+	const calPart = `--${boundary}\r\nContent-Type: text/calendar; name="iCal-Reply.ics"\r\nContent-Disposition: attachment; filename="iCal-Reply.ics"\r\nContent-Transfer-Encoding: 8bit\r\n\r\n${icsText}\r\n`;
+	return `From: ${from}\r\nTo: ${to}\r\nSubject: ${subject}\r\nMessage-ID: <${messageId}@example.test>\r\nDate: Tue, 01 Dec 2026 10:00:00 +0000\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary="${boundary}"\r\n\r\n${htmlPart}${calPart}--${boundary}--\r\n`;
+}
+
 const dmarcPass = { "authentication-results": "mx.cloudflare.net; spf=pass smtp.mailfrom=email.apple.com; dmarc=pass header.from=email.apple.com" };
 
 async function fixture(t) {
@@ -60,10 +68,10 @@ async function fixture(t) {
 		.run(key.prefix, key.hash, key.sha256);
 	delete app.__env;
 	let count = 0;
-	const deliver = async ({ from = GUEST, icsText, method, envelopeFrom = from, headers = "", verdicts, subject = "Calendar" }) => {
+	const deliver = async ({ from = GUEST, icsText, method, envelopeFrom = from, headers = "", verdicts, subject = "Calendar", raw: givenRaw }) => {
 		const messageId = `m${++count}`;
 		const rawKey = `raw/${messageId}.eml`;
-		const raw = mailRaw({ from: from.includes("<") ? from : `${from}`, to: OWNER, subject, method, icsText, messageId, headers });
+		const raw = givenRaw ?? mailRaw({ from: from.includes("<") ? from : `${from}`, to: OWNER, subject, method, icsText, messageId, headers });
 		await env.BUCKET.put(rawKey, new TextEncoder().encode(raw));
 		const payloadHeaders = typeof headers === "object" ? headers : headers ? Object.fromEntries(headers.trim().split(/\r?\n/).map((line) => { const i = line.indexOf(":"); return [line.slice(0, i).trim().toLowerCase(), line.slice(i + 1).trim()]; })) : {};
 		await app.processInboundMessage(env, { from: envelopeFrom, to: OWNER, rawR2Key: rawKey, ...(Object.keys(payloadHeaders).length ? { headers: payloadHeaders } : {}), ...(verdicts ? { verdicts } : {}) });
@@ -137,6 +145,20 @@ test("a guest reply from the guest or an Apple relay with DMARC updates the web 
 		.run(JSON.stringify([ICAL_UID, OWNER]), start, start + 3600);
 	await deliver({ from: RELAY, method: "REPLY", icsText: replyIcs({ uid: "evt_invited@mailflare", attendee: OWNER }), headers: dmarcPass, subject: "Reply to someone else's event" });
 	assert.equal(event("evt_invited").attendee_responses, null, "the event's organizer is not the user");
+});
+
+test("an Apple Calendar reply with the method only in the calendar body updates the event", async (t) => {
+	const { sqlite, deliver, event } = await fixture(t);
+	const start = Math.floor(Date.parse("2026-11-02T09:00:00Z") / 1000);
+	sqlite.prepare("INSERT INTO calendar_events (id, user_id, mailbox_id, title, description, location, attendees, color, repeat, repeat_days, excluded_occurrences, starts_at, ends_at, event_sequence, created_at, updated_at) VALUES ('evt_web', 'u1', 'mb1', 'Planning', '', '', ?, 'blue', 'none', '[]', '[]', ?, ?, 0, 1, 1)")
+		.run(JSON.stringify([GUEST]), start, start + 3600);
+	const body = replyIcs({ uid: "evt_web@mailflare", organizer: null });
+	await deliver({
+		from: GUEST,
+		subject: "Accepted: Planning",
+		raw: appleReplyRaw({ from: GUEST, to: OWNER, subject: "Accepted: Planning", icsText: body, messageId: "apple-reply-1" }),
+	});
+	assert.deepEqual(JSON.parse(event("evt_web").attendee_responses), { [GUEST]: "accepted" });
 });
 
 test("a reply to an event created by CalDAV updates the stored body and ETag", async (t) => {

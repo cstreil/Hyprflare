@@ -30,7 +30,9 @@ export type MessageActionsProps = {
 export type ReplyActionsInput = Pick<
 	MessageActionsProps,
 	"mailboxId" | "senderAddress" | "direction" | "subject" | "bodyText" | "bodyHtml" | "ownAddress" | "ownAddresses" | "message" | "messageMeta"
->;
+> & {
+	messageId?: string;
+};
 
 export type MessageSnoozeDialogProps = {
 	messageId: string;
@@ -61,6 +63,8 @@ export type ReplyRecipients = {
 };
 
 export type ReplyDraftInput = {
+	/** The message being replied to; stored on the draft so sending marks it answered. */
+	messageId?: string | null;
 	mailboxId: string | null;
 	senderAddress: string;
 	ownAddress?: string | null;
@@ -107,4 +111,6 @@ export type NewDraftPayload = {
 	references?: string | null;
 	threadId?: string | null;
 	forwardOfMessageId?: string;
+	/** The message being replied to, so sending marks it answered. */
+	replyOfMessageId?: string;
 };

@@ -10,6 +10,7 @@ import { newId } from "@/lib/ids";
 import type { SessionUser } from "@/lib/auth/types";
 import type { AgentSendSnapshot } from "./types";
 import { recordActivity } from "@/lib/activity/record";
+import { loadDraftOrigin, type MessageOrigin } from "@/lib/email/message-flags";
 
 async function sha256(value: ArrayBuffer | string) {
 	const bytes = typeof value === "string" ? new TextEncoder().encode(value) : value;
@@ -121,6 +122,12 @@ export async function confirmAgentSend(env: CloudflareEnv, user: SessionUser, ap
 	}
 	if (!claimed.length) return getAgentSendRequest(env, user, approvalId);
 	try {
+		let origin: MessageOrigin | null = null;
+		try {
+			origin = await loadDraftOrigin(db, draft.id) ?? (metadata.sourceMessageId ? { messageId: metadata.sourceMessageId, kind: "reply" as const } : null);
+		} catch (error) {
+			console.error("Agent draft origin lookup failed", error);
+		}
 		const result = await sendEmail(env, {
 			userId: user.id, mailboxId: draft.mailboxId!, from: draft.fromAddr, to: draft.toAddr,
 			cc: draft.ccAddr || undefined, bcc: draft.bccAddr || undefined,
@@ -128,6 +135,7 @@ export async function confirmAgentSend(env: CloudflareEnv, user: SessionUser, ap
 		inReplyTo: draft.inReplyTo, references: draft.references, threadId: draft.threadId,
 			attachments: await loadMessageAttachmentRefs(env, draft.id),
 			scheduledAt: metadata.scheduledAt ?? undefined,
+			origin,
 			publicOrigin,
 		});
 		// Only ever move the row out of the states this caller owns (`claimed`, or `unknown` written by

@@ -103,6 +103,8 @@
 	"message.reply": "پاسخ",
 	"message.replyAll": "پاسخ به همه",
 	"message.forward": "ارسال مجدد",
+	"message.answered": "پاسخ داده شد",
+	"message.forwarded": "ارسال شد",
 	"message.showOriginal": "نمایش اصل پیام",
 	"message.details": "جزئیات",
 	"message.detailsAuthenticationError": "بررسی احراز هویت ممکن نشد.",

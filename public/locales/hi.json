@@ -103,6 +103,8 @@
 	"message.reply": "उत्तर दें",
 	"message.replyAll": "सभी को उत्तर दें",
 	"message.forward": "अग्रेषित करें",
+	"message.answered": "उत्तर दिया गया",
+	"message.forwarded": "अग्रेषित",
 	"message.showOriginal": "मूल संदेश दिखाएँ",
 	"message.details": "विवरण",
 	"message.detailsAuthenticationError": "प्रमाणीकरण जाँचा नहीं जा सका।",

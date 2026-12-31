@@ -35,7 +35,7 @@ curl https://mail.example.com/api/v1/send \
 | `to`, `cc`, `bcc` | Comma-separated string or array; names allowed (`"Maya Chen" <maya@example.net>`). 50 recipients in total. |
 | `subject`, `text` | Message |
 | `attachments` | `[{ "filename", "type", "contentBase64" }]` |
-| `inReplyTo`, `references` | Parent Message-ID and chain, to thread replies |
+| `inReplyTo`, `references` | Parent Message-ID and chain, to thread replies. When the parent belongs to a mailbox the sender may use, sending marks it `$answered`. A forward sent from the web composer marks the source `$forwarded`. |
 
 Request body with copies and an attachment:
 
@@ -297,7 +297,7 @@ The account ID is your user ID. Each Mailflare mailbox appears as a root Mailbox
 | `Thread/get\|changes` | Yes |
 | `Email/get\|query\|set\|import\|changes` | Yes |
 | `Identity/get\|set\|changes`, `EmailSubmission/get\|query\|set\|changes` | Yes; `EmailSubmission/get\|query` answer from outbound jobs |
-| `Label/get\|changes\|set` | Yes, with the `https://streil.me/jmap/labels` capability |
+| `Label/get\|changes\|set` | Yes, with the `https://hyprflare.app/jmap/labels` capability (`https://streil.me/jmap/labels` is a deprecated alias with the same meaning) |
 | `SearchSnippet/get`, `Core/echo` | Yes |
 | `Email/copy`, `Email/parse` | No |
 
@@ -318,9 +318,9 @@ The account ID is your user ID. Each Mailflare mailbox appears as a root Mailbox
 - Moving inbound mail to or from Spam teaches the spam filter like the web app's Spam/Not spam buttons (`spam_feedback`, `spam_reputation`, audit `email.spam_feedback`): to Spam trains `spam`, from Spam to Inbox/Archive/a folder trains `ham`; Spam to Trash does not train. Setting `$junk: true` moves to Spam and trains `spam`; setting `$notjunk: true` (or `$junk: false`) moves Spam mail to Inbox and trains `ham`; neither keyword is stored.
 - Labels are keywords on the Email, not Mailboxes. A keyword is 1–255 printable ASCII characters without `( ) { ] % * " \` and is returned lowercase; at most 100 keywords per message (`tooManyKeywords`). Label keywords given over REST follow the same rule, and a mailbox holds at most 500 labels (`overQuota` in JMAP, `too_many` over REST).
 - A label's keyword is made from its name once (`Rechnungen 2026` → `rechnungen-2026`) and survives a rename. A non-`$` keyword that no label of the mailbox has creates a label of that name when it is written in `Email/set` create/update or `Email/import`; creating a new label this way needs full access to the mailbox (otherwise `forbidden`), while writers may add and remove labels that already exist. Removing a keyword keeps the label.
-- `$seen`, `$flagged`, `$draft` and `$promotion` are derived from the message or stored flags; `$answered` and `$forwarded` are accepted without an error but this schema has no column or flag table for them, so they are not stored and never returned; other unknown `$` keywords are ignored. `$junk`/`$notjunk` are the spam-training triggers above and are not stored.
+- `$seen`, `$flagged`, `$draft` and `$promotion` are derived from the message or stored flags; `$answered` and `$forwarded` are stored flags, returned in `keywords`, accepted by `Email/set` (create, whole map and patches) and `Email/import`, with the same rights as `$seen`/`$flagged`. The server also sets them on the original message when a reply or forward is handed over for sending; drafts, cancelled and failed sends mark nothing and an origin outside a mailbox the sender may use is ignored. Other unknown `$` keywords are ignored. `$junk`/`$notjunk` are the spam-training triggers above and are not stored.
 - Mail in Trash and Spam keeps its labels in the database but hides them in `keywords` and filters; they return when it leaves (a draft in Trash still shows system keyword `$draft`).
-- `hasKeyword`, `notKeyword`, `allInThreadHaveKeyword`, `someInThreadHaveKeyword` and `noneInThreadHaveKeyword` filter by system or label keywords; `Email/query` sorts by `hasKeyword`, `allInThreadHaveKeyword` and `someInThreadHaveKeyword` with a `keyword`.
+- `hasKeyword`, `notKeyword`, `allInThreadHaveKeyword`, `someInThreadHaveKeyword` and `noneInThreadHaveKeyword` filter by system or label keywords including `$answered` and `$forwarded`; `Email/query` sorts by `hasKeyword`, `allInThreadHaveKeyword` and `someInThreadHaveKeyword` with a `keyword`.
 - `Email/get` reports only the message's own labels (never its thread siblings'). `maxBodyValueBytes` truncates body values in UTF-8 octets without splitting a character. For a text-only message `htmlBody` repeats the text/plain part as RFC 8621 §4.1.4 describes; check part types.
 - `Email/set` creates drafts, sets flags and keywords (whole map or `keywords/<keyword>` patches), moves and destroys (Trash first). Updating an immutable or unknown property gives `invalidProperties` naming it and changes nothing. A missing blob in flat or structured draft creation gives `blobNotFound` with all ids and creates nothing.
 - `Email/set` create claims and removes the uploads its attachments use; `Email/import` may reuse one upload for several entries and leaves it until the 7-day raw-mail sweep. A draft with more than 10 attachments or more than the smaller of the advertised 20 MiB and the admin outgoing limit gives `tooLarge`.
@@ -328,14 +328,16 @@ The account ID is your user ID. Each Mailflare mailbox appears as a root Mailbox
 - `EmailSubmission/set` sends a draft and does not destroy it unless `onSuccessDestroyEmail` asks; `onSuccessUpdateEmail` and `onSuccessDestroyEmail` are honoured in one implicit `Email/set` response after the submission response with the same call id. Moving the draft to Sent via `onSuccessUpdateEmail` leaves one message and the draft id survives; `onSuccessDestroyEmail` deletes the draft and the sent copy id survives; `emailId` is always the submitted draft id. A future `sendAt` (`maxDelayedSend: 0`), envelope hold parameters or `hold` are refused, not ignored. `EmailSubmission/get`/`query` answer from outbound jobs; `EmailSubmission/changes` returns `cannotCalculateChanges`.
 - `Email/query` header filter supports only `Message-ID`, `In-Reply-To`, `References` (angle brackets and case ignored). Example: `["Message-ID", "<id@example.com>"]`. Others return `unsupportedFilter`. Unknown filter fields give `unsupportedFilter`; unknown operators or non-array conditions give `invalidArguments`. `inMailboxOtherThan` excludes only the listed Mailbox ids (drafts, folders and other mailboxes stay unless their place is listed). Size filters and `size` sort use the same UTF-8 bytes of text + HTML plus attachment sizes as `Email/get.size`, computed in SQL with a per-candidate attachment subquery (not cached). `maxObjectsInGet` is 200 for every `/get`, `maxObjectsInSet` is 100 (create+update+destroy) for every `/set`, and `maxSizeRequest` (10 MiB) also rejects chunked bodies.
 
-### Labels capability
+### Session identity and labels capability
 
-The account advertises `https://streil.me/jmap/labels` in session `capabilities` and `accountCapabilities`. `Label/get`, `Label/changes` and `Label/set` answer `unknownMethod` unless the request lists that capability in `using`.
+The Session advertises `https://hyprflare.app/jmap/server` with `{ "name": "Hyprflare", "version": "<version>" }`. The version is the version of the running Email app, because the JMAP server lives in that app. The server capability is also accepted in `using`.
+
+The account advertises `https://hyprflare.app/jmap/labels` in session `capabilities`, `accountCapabilities` and `primaryAccounts`. The former name `https://streil.me/jmap/labels` is a deprecated second name with the same meaning, advertised in the same places and accepted in `using`. `Label/get`, `Label/changes` and `Label/set` answer `unknownMethod` unless the request lists one of those capabilities in `using`.
 
 - A Label object is `{ id, mailboxId, name, color, keyword, sortOrder }`.
 - `Label/get` returns the labels of the key's accessible mailboxes, honours `properties` (`id` always included; unknown property `invalidArguments`); `Label/changes` reports created, updated and destroyed labels.
 - `Label/set` creates, renames/recolours/reorders/changes the keyword of and destroys labels (full access). Unknown properties on create or update give `invalidProperties` naming them. Creating without `mailboxId` uses the primary mailbox; an optional `mailboxId` selects another accessible mailbox. Destroying a label removes it from its messages and never deletes mail. Changing a label's keyword changes the keyword on every message carrying it and reaches `Email/changes`.
-- A change of labels also advances the shared JMAP state: it reaches `Email/changes`, `Label/changes` and the event source.
+- A change of labels also advances the shared JMAP state: it reaches `Email/changes`, `Label/changes` and the event source. Flag changes (`$answered`, `$forwarded` and other stored flags) reach `Email/changes` and push the same way.
 
 ### Changes and push
 

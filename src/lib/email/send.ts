@@ -29,6 +29,7 @@ import { assertNoSuppressedRecipients, domainIdForAddress, dropSuppressedRecipie
 import { countDelivery } from "@/lib/deliverability/delivery-stats";
 import { createOutboundFailure } from "@/lib/email/outbound-failure";
 import { rollbackUnqueuedOutbound } from "@/lib/email/outbound-rollback";
+import { markOriginMessage, type MessageOrigin } from "@/lib/email/message-flags";
 
 export type SendEmailInput = {
 	userId: string;
@@ -64,6 +65,10 @@ export type SendEmailInput = {
 	publicOrigin?: string;
 	/** An automatic reply: its recipient is whoever wrote in, so it earns no "previously emailed" trust. */
 	automatic?: boolean;
+	/** The message this draft replies to or forwards, when the composer stored it on the draft. */
+	origin?: MessageOrigin | null;
+	/** Mailboxes a scoped API key may use; the origin must be in one of them to be marked. */
+	allowedMailboxIds?: string[] | null;
 };
 
 /** How long a send started from the composer waits before it is delivered. */
@@ -350,6 +355,20 @@ export async function deliverEmail(env: CloudflareEnv, delivery: PreparedDeliver
 				.where(and(eq(conversationNotes.mailboxId, mailboxId), eq(conversationNotes.threadKey, messageId)));
 		}
 		await db.update(outboundJobs).set({ status: "sent", error: null, updatedAt: new Date() }).where(eq(outboundJobs.id, jobId));
+		// Mark the original message answered or forwarded only once the provider has the reply. A failure here must never fail the send.
+		if (!input.automatic) {
+			try {
+				await markOriginMessage(db, {
+					userId: input.userId,
+					sendingMailboxId: mailboxId,
+					origin: input.origin ?? null,
+					inReplyTo: input.inReplyTo ?? null,
+					allowedMailboxIds: input.allowedMailboxIds ?? null,
+				});
+			} catch (error) {
+				console.error("Message origin flag update failed", error);
+			}
+		}
 		// The copy kept on the sender's own mail server; without the tracking pixel, so reading it there counts no open.
 		if (!customSender) await saveSentCopy(env, { ...outgoing, html: prepared.html }, response.messageId);
 		await emitAfterDeliver(env, { messageId, from, to: toAddr });

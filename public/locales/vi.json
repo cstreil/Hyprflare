@@ -99,6 +99,8 @@
 	"message.reply": "Trả lời",
 	"message.replyAll": "Trả lời tất cả",
 	"message.forward": "Chuyển tiếp",
+	"message.answered": "Đã trả lời",
+	"message.forwarded": "Đã chuyển tiếp",
 	"message.showOriginal": "Hiện thư gốc",
 	"message.details": "Chi tiết",
 	"message.detailsAuthenticationError": "Không thể kiểm tra xác thực.",

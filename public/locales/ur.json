@@ -103,6 +103,8 @@
 	"message.reply": "جواب دیں",
 	"message.replyAll": "سب کو جواب دیں",
 	"message.forward": "آگے بھیجیں",
+	"message.answered": "جواب دیا گیا",
+	"message.forwarded": "آگے بھیجا گیا",
 	"message.showOriginal": "اصل دکھائیں",
 	"message.details": "تفصیلات",
 	"message.detailsAuthenticationError": "توثیق کی جانچ نہیں ہو سکی۔",

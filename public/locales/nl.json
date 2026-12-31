@@ -103,6 +103,8 @@
 	"message.reply": "Beantwoorden",
 	"message.replyAll": "Allen beantwoorden",
 	"message.forward": "Doorsturen",
+	"message.answered": "Beantwoord",
+	"message.forwarded": "Doorgestuurd",
 	"message.showOriginal": "Origineel tonen",
 	"message.details": "Details",
 	"message.detailsAuthenticationError": "Kan authenticatie niet controleren.",

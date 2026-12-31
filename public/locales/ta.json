@@ -103,6 +103,8 @@
 	"message.reply": "பதிலளி",
 	"message.replyAll": "அனைவருக்கும் பதிலளி",
 	"message.forward": "முன்னனுப்பு",
+	"message.answered": "பதிலளிக்கப்பட்டது",
+	"message.forwarded": "முன்னனுப்பப்பட்டது",
 	"message.showOriginal": "அசலைக் காட்டு",
 	"message.details": "விவரங்கள்",
 	"message.detailsAuthenticationError": "அங்கீகாரத்தைச் சரிபார்க்க முடியவில்லை.",

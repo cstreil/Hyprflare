@@ -103,6 +103,8 @@
 	"message.reply": "उत्तर द्या",
 	"message.replyAll": "सर्वांना उत्तर द्या",
 	"message.forward": "अग्रेषित करा",
+	"message.answered": "उत्तर दिले",
+	"message.forwarded": "अग्रेषित केले",
 	"message.showOriginal": "मूळ दाखवा",
 	"message.details": "तपशील",
 	"message.detailsAuthenticationError": "प्रमाणीकरण तपासता आले नाही.",

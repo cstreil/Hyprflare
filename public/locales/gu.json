@@ -103,6 +103,8 @@
 	"message.reply": "જવાબ આપો",
 	"message.replyAll": "બધાને જવાબ આપો",
 	"message.forward": "ફૉરવર્ડ કરો",
+	"message.answered": "જવાબ આપ્યો",
+	"message.forwarded": "ફૉરવર્ડ કર્યો",
 	"message.showOriginal": "મૂળ બતાવો",
 	"message.details": "વિગતો",
 	"message.detailsAuthenticationError": "પ્રમાણીકરણ ચકાસી શકાયું નહીં.",

@@ -111,6 +111,8 @@
 	"message.reply": "Reply",
 	"message.replyAll": "Reply all",
 	"message.forward": "Forward",
+	"message.answered": "Answered",
+	"message.forwarded": "Forwarded",
 	"message.showOriginal": "Show original",
 	"message.details": "Details",
 	"message.detailsAuthenticationError": "Could not check authentication.",

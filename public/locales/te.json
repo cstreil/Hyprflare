@@ -103,6 +103,8 @@
 	"message.reply": "సమాధానం ఇవ్వండి",
 	"message.replyAll": "అందరికీ సమాధానం ఇవ్వండి",
 	"message.forward": "ఫార్వర్డ్ చేయండి",
+	"message.answered": "సమాధానం ఇవ్వబడింది",
+	"message.forwarded": "ఫార్వార్డ్ చేయబడింది",
 	"message.showOriginal": "అసలు సందేశాన్ని చూపించు",
 	"message.details": "వివరాలు",
 	"message.detailsAuthenticationError": "ప్రామాణీకరణను తనిఖీ చేయలేకపోయాం.",

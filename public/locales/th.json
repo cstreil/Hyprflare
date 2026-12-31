@@ -102,6 +102,8 @@
 	"message.reply": "ตอบกลับ",
 	"message.replyAll": "ตอบกลับทั้งหมด",
 	"message.forward": "ส่งต่อ",
+	"message.answered": "ตอบแล้ว",
+	"message.forwarded": "ส่งต่อแล้ว",
 	"message.showOriginal": "แสดงต้นฉบับ",
 	"message.details": "รายละเอียด",
 	"message.detailsAuthenticationError": "ไม่สามารถตรวจสอบการรับรองความถูกต้องได้",

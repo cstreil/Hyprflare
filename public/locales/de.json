@@ -103,6 +103,8 @@
 	"message.reply": "Antworten",
 	"message.replyAll": "Allen antworten",
 	"message.forward": "Weiterleiten",
+	"message.answered": "Beantwortet",
+	"message.forwarded": "Weitergeleitet",
 	"message.showOriginal": "Original anzeigen",
 	"message.details": "Details",
 	"message.detailsAuthenticationError": "Authentifizierung konnte nicht geprüft werden.",

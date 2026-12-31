@@ -11,6 +11,8 @@ export type ComposeDraft = {
 	inReplyTo?: string | null;
 	references?: string | null;
 	threadId?: string | null;
+	/** The message this draft replies to or forwards, read from the server so the composer never guesses from the subject. */
+	origin?: { messageId: string; kind: "reply" | "forward" } | null;
 	/** Files already stored on the draft, e.g. carried over by Forward. */
 	attachments?: ComposeStoredAttachment[];
 	agent?: { revision: number; origin: "chat" | "auto" | "mcp"; scheduledAt: string | null } | null;

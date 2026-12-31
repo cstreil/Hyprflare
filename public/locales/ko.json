@@ -102,6 +102,8 @@
 	"message.reply": "답장",
 	"message.replyAll": "전체 답장",
 	"message.forward": "전달",
+	"message.answered": "답장함",
+	"message.forwarded": "전달함",
 	"message.showOriginal": "원본 보기",
 	"message.details": "세부 정보",
 	"message.detailsAuthenticationError": "인증을 확인할 수 없습니다.",

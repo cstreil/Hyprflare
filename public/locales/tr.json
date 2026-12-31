@@ -102,6 +102,8 @@
 	"message.reply": "Yanıtla",
 	"message.replyAll": "Tümünü yanıtla",
 	"message.forward": "İlet",
+	"message.answered": "Yanıtlandı",
+	"message.forwarded": "İletildi",
 	"message.showOriginal": "Orijinali göster",
 	"message.details": "Ayrıntılar",
 	"message.detailsAuthenticationError": "Kimlik doğrulama kontrol edilemedi.",

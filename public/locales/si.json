@@ -103,6 +103,8 @@
 	"message.reply": "පිළිතුරු දෙන්න",
 	"message.replyAll": "සැමට පිළිතුරු දෙන්න",
 	"message.forward": "යොමු කරන්න",
+	"message.answered": "පිළිතුරු දුන්නා",
+	"message.forwarded": "යොමු කරන ලදී",
 	"message.showOriginal": "මුල් පිටපත පෙන්වන්න",
 	"message.details": "විස්තර",
 	"message.detailsAuthenticationError": "සත්‍යාපනය පරීක්ෂා කළ නොහැකි විය.",

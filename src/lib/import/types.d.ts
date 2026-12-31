@@ -10,6 +10,8 @@ export type ImportMessageInput = {
 	/** Source read state; when omitted, only outbound mail is imported as read. */
 	read?: boolean;
 	starred?: boolean;
+	answered?: boolean;
+	forwarded?: boolean;
 	/** Source labels (Gmail Takeout or an upload form); when omitted, headers in the message are read. */
 	labels?: string[];
 };

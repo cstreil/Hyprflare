@@ -50,7 +50,7 @@ class SqlitePreparedStatement {
 	}
 
 	private isRead(): boolean {
-		return /^\s*(select|with|pragma|explain)\b/i.test(this.sql) || /\breturning\b/i.test(this.sql);
+		return this.statement().reader;
 	}
 
 	async first<T = Row>(column?: string): Promise<T | null> {

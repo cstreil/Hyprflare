@@ -99,6 +99,8 @@
 	"message.reply": "返信",
 	"message.replyAll": "全員に返信",
 	"message.forward": "転送",
+	"message.answered": "返信済み",
+	"message.forwarded": "転送済み",
 	"message.showOriginal": "元のメッセージを表示",
 	"message.details": "詳細",
 	"message.detailsAuthenticationError": "認証を確認できませんでした。",

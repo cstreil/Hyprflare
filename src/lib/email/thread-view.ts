@@ -8,6 +8,7 @@ import { getFirstEmailAddressEntry, normalizeEmailAddress } from "@/lib/email/ad
 import { draftsVisibleTo, isOthersDraft } from "@/lib/email/draft-access";
 import { getMailboxAccessLevel } from "@/lib/mailboxes/access";
 import { labelsForRows } from "@/lib/labels/service";
+import { loadMessageFlags } from "@/lib/email/message-flags";
 import type { SessionUser } from "@/lib/auth/types";
 import type { ThreadAnchor } from "./thread-view-types";
 
@@ -69,7 +70,7 @@ export async function getMessageThreadForAnchor(env: CloudflareEnv, message: Thr
 	const enrichmentRows = summaryOnly && !includesAnchor ? [...rows, message] : rows;
 	const ids = enrichmentRows.map((row) => row.id);
 	const attachmentQuery = ids.length ? listThreadAttachments(db, ids) : null;
-	const [attachmentRows, contactMap, labelMap] = await Promise.all([
+	const [attachmentRows, contactMap, labelMap, flagsMap] = await Promise.all([
 		attachmentQuery ?? Promise.resolve([]),
 		getContactCardMap(
 			env,
@@ -79,6 +80,7 @@ export async function getMessageThreadForAnchor(env: CloudflareEnv, message: Thr
 		rows.length
 			? labelsForRows(db, rows.map((row) => ({ id: row.id, mailboxId: row.mailboxId, threadMessageIds: [row.id] })))
 			: Promise.resolve(new Map<string, Array<{ id: string; name: string; color: string }>>()),
+		loadMessageFlags(db, ids),
 	]);
 	const attachmentsByMessage = new Map<string, typeof attachmentRows>();
 	for (const attachment of attachmentRows) {
@@ -95,6 +97,8 @@ export async function getMessageThreadForAnchor(env: CloudflareEnv, message: Thr
 			fromContactHasAvatar: contact?.hasAvatar ?? false,
 			toContactName: getPartyDisplayName(firstTo, contactMap.get(normalizeEmailAddress(firstTo))),
 			attachments: attachmentsByMessage.get(row.id) ?? [],
+			answered: flagsMap.get(row.id)?.answered ?? false,
+			forwarded: flagsMap.get(row.id)?.forwarded ?? false,
 		};
 	}
 

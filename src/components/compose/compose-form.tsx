@@ -232,7 +232,7 @@ export function ComposeForm({
 				: null,
 		);
 		setSubject(draft.subject ?? "");
-		setTitleKind(draft.inReplyTo ? "reply" : /^fwd?:/i.test(draft.subject ?? "") ? "forward" : null);
+		setTitleKind(draft.origin?.kind ?? (draft.inReplyTo ? "reply" : null));
 		setEditingSubject(false);
 		const stored = splitQuotedHtml(draft.htmlBody || textToHtml(draft.textBody));
 		setHtml(stored.body);

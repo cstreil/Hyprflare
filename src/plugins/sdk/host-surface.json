@@ -242,6 +242,7 @@
 	"lib/email/jmap-shared",
 	"lib/email/mail-type-rule",
 	"lib/email/message-cleanup",
+	"lib/email/message-flags",
 	"lib/email/outbound-failure",
 	"lib/email/outbound-failure-types",
 	"lib/email/outbound-provider",

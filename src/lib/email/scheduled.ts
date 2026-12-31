@@ -3,6 +3,7 @@ import type { SQL } from "drizzle-orm";
 import { getDb } from "@/db";
 import { messages, outboundJobs } from "@/db/schema";
 import { logMessageHidden } from "@/lib/email/draft-access";
+import { saveDraftOrigin } from "@/lib/email/message-flags";
 
 /** Matches outbound messages whose send job is still waiting for its scheduled time. */
 export function scheduledMessageCondition(db: ReturnType<typeof getDb>): SQL {
@@ -46,11 +47,23 @@ export async function cancelScheduledSend(db: ReturnType<typeof getDb>, messageI
 	const deleted = await db
 		.delete(outboundJobs)
 		.where(and(eq(outboundJobs.messageId, messageId), eq(outboundJobs.status, "queued"), isNotNull(outboundJobs.scheduledAt)))
-		.returning({ id: outboundJobs.id });
+		.returning({ id: outboundJobs.id, payload: outboundJobs.payload });
 	if (!deleted.length) return false;
 	const [cancelled] = await db.update(messages).set({ status: "draft", privateDraft: true }).where(and(eq(messages.id, messageId), eq(messages.status, "queued")))
 		.returning({ mailboxId: messages.mailboxId, threadId: messages.threadId });
-	// Drafts are private to their author: tell the JMAP change feeds readers of a shared mailbox lose sight of it.
-	if (cancelled) await logMessageHidden(db, { id: messageId, ...cancelled });
+	if (cancelled) {
+		// Drafts are private to their author: tell the JMAP change feeds readers of a shared mailbox lose sight of it.
+		await logMessageHidden(db, { id: messageId, ...cancelled });
+		// The old draft's origin row went with that draft; put it back on the restored draft so sending again marks the source.
+		try {
+			const payload = JSON.parse(deleted[0].payload) as { origin?: { messageId?: unknown; kind?: unknown } } | null;
+			const origin = payload?.origin;
+			if (origin && typeof origin.messageId === "string" && (origin.kind === "reply" || origin.kind === "forward")) {
+				await saveDraftOrigin(db, messageId, origin.messageId, origin.kind);
+			}
+		} catch (error) {
+			console.error("Cancelled send origin could not be restored", error);
+		}
+	}
 	return true;
 }

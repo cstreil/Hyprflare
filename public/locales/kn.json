@@ -103,6 +103,8 @@
 	"message.reply": "ಪ್ರತ್ಯುತ್ತರಿಸಿ",
 	"message.replyAll": "ಎಲ್ಲರಿಗೂ ಪ್ರತ್ಯುತ್ತರಿಸಿ",
 	"message.forward": "ಫಾರ್ವರ್ಡ್ ಮಾಡಿ",
+	"message.answered": "ಉತ್ತರಿಸಲಾಗಿದೆ",
+	"message.forwarded": "ಫಾರ್ವರ್ಡ್ ಮಾಡಲಾಗಿದೆ",
 	"message.showOriginal": "ಮೂಲವನ್ನು ತೋರಿಸಿ",
 	"message.details": "ವಿವರಗಳು",
 	"message.detailsAuthenticationError": "ದೃಢೀಕರಣವನ್ನು ಪರಿಶೀಲಿಸಲಾಗಲಿಲ್ಲ.",

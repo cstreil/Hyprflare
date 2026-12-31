@@ -103,6 +103,8 @@
 	"message.reply": "ਜਵਾਬ ਦਿਓ",
 	"message.replyAll": "ਸਭ ਨੂੰ ਜਵਾਬ ਦਿਓ",
 	"message.forward": "ਅੱਗੇ ਭੇਜੋ",
+	"message.answered": "ਜਵਾਬ ਦਿੱਤਾ",
+	"message.forwarded": "ਅੱਗੇ ਭੇਜਿਆ",
 	"message.showOriginal": "ਅਸਲ ਦਿਖਾਓ",
 	"message.details": "ਵੇਰਵੇ",
 	"message.detailsAuthenticationError": "ਪ੍ਰਮਾਣਿਕਤਾ ਦੀ ਜਾਂਚ ਨਹੀਂ ਕੀਤੀ ਜਾ ਸਕੀ।",

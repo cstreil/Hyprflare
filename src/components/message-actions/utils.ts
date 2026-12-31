@@ -320,6 +320,11 @@ function prepareDraft(payload: NewDraftPayload, needsServerDraft: boolean, failu
       inReplyTo: payload.inReplyTo,
       references: payload.references,
       threadId: payload.threadId,
+      origin: payload.forwardOfMessageId
+        ? { messageId: payload.forwardOfMessageId, kind: "forward" }
+        : payload.replyOfMessageId
+          ? { messageId: payload.replyOfMessageId, kind: "reply" }
+          : null,
     },
     created,
     needsServerDraft,
@@ -342,6 +347,7 @@ export function prepareForwardDraft({ mailboxId, ownAddress, message, bodyText, 
 }
 
 export function prepareReplyDraft({
+  messageId,
   mailboxId,
   senderAddress,
   ownAddress,
@@ -363,6 +369,7 @@ export function prepareReplyDraft({
     subject: buildReplySubject(subject),
     html,
     text: htmlToPlainText(html),
+    replyOfMessageId: messageId ?? undefined,
     ...threading,
   }, false, "Unable to create reply draft");
 }

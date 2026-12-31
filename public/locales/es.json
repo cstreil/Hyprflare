@@ -107,6 +107,8 @@
 	"message.reply": "Responder",
 	"message.replyAll": "Responder a todos",
 	"message.forward": "Reenviar",
+	"message.answered": "Respondido",
+	"message.forwarded": "Reenviado",
 	"message.showOriginal": "Mostrar original",
 	"message.details": "Detalles",
 	"message.detailsAuthenticationError": "No se pudo comprobar la autenticación.",

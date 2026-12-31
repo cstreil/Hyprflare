@@ -6,6 +6,7 @@ import { storeMessageAttachments } from "@/lib/email/attachments";
 import { deleteMessageWithObjects } from "@/lib/email/message-cleanup";
 import { buildSnippet, parseRawMime } from "@/lib/email/parse";
 import { resolveThreadId } from "@/lib/email/threading";
+import { loadMessageFlags, setMessageFlags } from "@/lib/email/message-flags";
 import { upsertContactFromAddress } from "@/lib/contacts/service";
 import { ensureFolderPath, FolderError } from "@/lib/folders/service";
 import { newId } from "@/lib/ids";
@@ -37,6 +38,8 @@ export async function importMessagesToMailbox(
 				raw: message.raw,
 				read: message.read,
 				starred: message.starred,
+				answered: message.answered,
+				forwarded: message.forwarded,
 				labels: message.labels,
 				trustHeaders: input.trustHeaders,
 			});
@@ -93,6 +96,8 @@ async function importMessageToMailbox(
 		raw: ArrayBuffer;
 		read?: boolean;
 		starred?: boolean;
+		answered?: boolean;
+		forwarded?: boolean;
 		labels?: string[];
 		trustHeaders?: boolean;
 	},
@@ -110,11 +115,18 @@ async function importMessageToMailbox(
 		.limit(1);
 	if (existing) {
 		const labelIds = await importLabelIds(db, input.mailboxId, input.userId, headerLabels);
-		// Re-imports only add read, starred and label state, so local changes are never undone.
+		// Re-imports only add read, starred, answered, forwarded and label state, so local changes are never undone.
 		const read = existing.read || input.read === true;
 		const starred = existing.starred || input.starred === true;
 		if (read !== existing.read || starred !== existing.starred) {
 			await db.update(messages).set({ read, starred }).where(eq(messages.id, existing.id));
+		}
+		const currentFlags = await loadMessageFlags(db, [existing.id]);
+		const current = currentFlags.get(existing.id) ?? { answered: false, forwarded: false };
+		const answered = current.answered || input.answered === true;
+		const forwarded = current.forwarded || input.forwarded === true;
+		if (answered !== current.answered || forwarded !== current.forwarded) {
+			await setMessageFlags(db, existing.id, { answered, forwarded }, current);
 		}
 		if (labelIds.length > 0) await setMessageLabels(db, [existing.id], { add: labelIds, remove: [] });
 		return false;
@@ -145,6 +157,8 @@ async function importMessageToMailbox(
 	const labelIds = await importLabelIds(db, input.mailboxId, input.userId, fallbackLabel ? [...headerLabels, fallbackLabel] : headerLabels);
 	const read = input.read ?? hints.read ?? placement.direction === "outbound";
 	const starred = input.starred ?? hints.starred ?? false;
+	const answered = input.answered ?? hints.answered ?? false;
+	const forwarded = input.forwarded ?? hints.forwarded ?? false;
 
 	await db.insert(messages).values({
 		id: messageId,
@@ -176,6 +190,7 @@ async function importMessageToMailbox(
 		references: parsed.references.length ? parsed.references.join(" ") : null,
 		createdAt,
 	});
+	if (answered || forwarded) await setMessageFlags(db, messageId, { answered, forwarded }, { answered: false, forwarded: false });
 
 	try {
 		await env.BUCKET.put(rawR2Key, input.raw, {

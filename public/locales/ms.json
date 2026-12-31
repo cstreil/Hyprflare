@@ -102,6 +102,8 @@
 	"message.reply": "Balas",
 	"message.replyAll": "Balas semua",
 	"message.forward": "Majukan",
+	"message.answered": "Dijawab",
+	"message.forwarded": "Diteruskan",
 	"message.showOriginal": "Tunjuk asal",
 	"message.details": "Butiran",
 	"message.detailsAuthenticationError": "Tidak dapat menyemak pengesahan.",

@@ -103,6 +103,8 @@
 	"message.reply": "Jibu",
 	"message.replyAll": "Jibu wote",
 	"message.forward": "Sambaza",
+	"message.answered": "Imelijibiwa",
+	"message.forwarded": "Imeforwardiwa",
 	"message.showOriginal": "Onyesha asili",
 	"message.details": "Maelezo",
 	"message.detailsAuthenticationError": "Imeshindwa kukagua uthibitishaji.",

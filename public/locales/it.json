@@ -107,6 +107,8 @@
 	"message.reply": "Rispondi",
 	"message.replyAll": "Rispondi a tutti",
 	"message.forward": "Inoltra",
+	"message.answered": "Risposto",
+	"message.forwarded": "Inoltrato",
 	"message.showOriginal": "Mostra originale",
 	"message.details": "Dettagli",
 	"message.detailsAuthenticationError": "Impossibile verificare l'autenticazione.",

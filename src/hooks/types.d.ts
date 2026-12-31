@@ -33,6 +33,9 @@ export type Message = {
 	deliveryFailure?: OutboundFailure;
 	read: boolean;
 	starred: boolean;
+	/** JMAP `$answered` / `$forwarded` flags on this message. */
+	answered?: boolean;
+	forwarded?: boolean;
 	snoozedUntil?: string | null;
 	hasUnsubscribe?: boolean;
 	/** `promotions` for filed bulk mail, `primary` after a manual move to Inbox, null when unclassified. */

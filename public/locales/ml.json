@@ -103,6 +103,8 @@
 	"message.reply": "മറുപടി നൽകുക",
 	"message.replyAll": "എല്ലാവർക്കും മറുപടി നൽകുക",
 	"message.forward": "ഫോർവേഡ് ചെയ്യുക",
+	"message.answered": "മറുപടി നൽകി",
+	"message.forwarded": "ഫോർവേഡ് ചെയ്തു",
 	"message.showOriginal": "യഥാർത്ഥം കാണിക്കുക",
 	"message.details": "വിശദാംശങ്ങൾ",
 	"message.detailsAuthenticationError": "പ്രാമാണീകരണം പരിശോധിക്കാനായില്ല.",

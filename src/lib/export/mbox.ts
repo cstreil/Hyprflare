@@ -1,7 +1,8 @@
 import { and, asc, eq } from "drizzle-orm";
 import { getDb } from "@/db";
-import { folders, labels, messageLabels, messages } from "@/db/schema";
+import { folders, labels, messageLabels, messageFlags, messages } from "@/db/schema";
 import { draftsVisibleTo } from "@/lib/email/draft-access";
+import { isMissingTableError } from "@/lib/database-errors";
 import { folderPathText } from "@/lib/folders/tree";
 
 function escapeHeader(value: string | null): string {
@@ -28,7 +29,7 @@ function getMboxFromLine(date: Date): string {
 /** `userId` is the exporting user: other users' drafts in a shared mailbox are left out. */
 export async function exportMailboxToMbox(env: CloudflareEnv, mailboxId: string, userId: string): Promise<string> {
 	const db = getDb(env);
-	const [rows, folderRows, labelRows] = await Promise.all([
+	const [rows, folderRows, labelRows, flagRows] = await Promise.all([
 		db
 			.select({
 				id: messages.id,
@@ -61,7 +62,20 @@ export async function exportMailboxToMbox(env: CloudflareEnv, mailboxId: string,
 			.innerJoin(labels, eq(labels.id, messageLabels.labelId))
 			.where(eq(messageLabels.mailboxId, mailboxId))
 			.orderBy(asc(labels.name)),
+		(async () => {
+			try {
+				return await db
+					.select({ messageId: messageFlags.messageId, answered: messageFlags.answered, forwarded: messageFlags.forwarded })
+					.from(messageFlags)
+					.innerJoin(messages, eq(messages.id, messageFlags.messageId))
+					.where(eq(messages.mailboxId, mailboxId));
+			} catch (error) {
+				if (isMissingTableError(error)) return [];
+				throw error;
+			}
+		})(),
 	]);
+	const flagsByMessage = new Map(flagRows.map((row) => [row.messageId, { answered: !!row.answered, forwarded: !!row.forwarded }]));
 	const labelsByMessage = new Map<string, string[]>();
 	for (const row of labelRows) {
 		const list = labelsByMessage.get(row.messageId) ?? [];
@@ -89,6 +103,8 @@ export async function exportMailboxToMbox(env: CloudflareEnv, mailboxId: string,
 			`Subject: ${escapeHeader(message.subject)}`,
 			`Status: ${message.read ? "RO" : "O"}`,
 			...(message.starred ? ["X-Hyprflare-Starred: true"] : []),
+			...(flagsByMessage.get(message.id)?.answered ? ["X-Hyprflare-Answered: true"] : []),
+			...(flagsByMessage.get(message.id)?.forwarded ? ["X-Hyprflare-Forwarded: true"] : []),
 			`X-Mailflare-Direction: ${escapeHeader(message.direction)}`,
 			`X-Mailflare-Status: ${escapeHeader(message.status)}`,
 			...(folderPath ? [`X-Hyprflare-Folder: ${escapeHeader(folderPath)}`] : []),

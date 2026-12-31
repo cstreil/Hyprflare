@@ -6,6 +6,8 @@ import type { ImportDestination, ImportSystemSection } from "./destination-types
 export type ImportMessageHints = {
 	read?: boolean;
 	starred?: boolean;
+	answered?: boolean;
+	forwarded?: boolean;
 	/** Set only when the message itself says it belongs in spam or trash. */
 	section?: "spam" | "trash";
 	/** System folder named by an exported status header. */
@@ -85,6 +87,13 @@ export function getImportMessageHints(raw: ArrayBuffer): ImportMessageHints {
 	if (statusHeader) hints.read = statusHeader[1].toUpperCase().includes("R");
 	const starredHeader = headerValue(headers, "X-Hyprflare-Starred");
 	if (starredHeader) hints.starred = /^(true|yes|1)$/i.test(starredHeader) || starredHeader.includes("$starred");
+	// mbox X-Status uses A for answered; X-Hyprflare carries both flags explicitly.
+	const xStatus = headerValue(headers, "X-Status");
+	if (xStatus) hints.answered = xStatus.toUpperCase().includes("A");
+	const answeredHeader = headerValue(headers, "X-Hyprflare-Answered");
+	if (answeredHeader) hints.answered = /^(true|yes|1)$/i.test(answeredHeader) || answeredHeader.includes("$answered");
+	const forwardedHeader = headerValue(headers, "X-Hyprflare-Forwarded");
+	if (forwardedHeader) hints.forwarded = /^(true|yes|1)$/i.test(forwardedHeader) || forwardedHeader.includes("$forwarded");
 
 	const direction = headerValue(headers, "X-Mailflare-Direction");
 	if (direction === "inbound" || direction === "outbound") hints.direction = direction;

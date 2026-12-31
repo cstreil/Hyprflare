@@ -42,6 +42,16 @@ test("Hyprflare export headers bring back folder path, labels, read and star sta
 	assert.equal(hints.status, "sent");
 });
 
+test("mbox X-Status A and X-Hyprflare headers bring back answered and forwarded", () => {
+	const fromXStatus = getImportMessageHints(raw("Status: RO\nX-Status: A\nSubject: a"));
+	assert.equal(fromXStatus.answered, true);
+	assert.equal(fromXStatus.forwarded, undefined);
+	const fromHyprflare = getImportMessageHints(raw("X-Hyprflare-Answered: true\nX-Hyprflare-Forwarded: true"));
+	assert.equal(fromHyprflare.answered, true);
+	assert.equal(fromHyprflare.forwarded, true);
+	assert.equal(getImportMessageHints(raw("X-Hyprflare-Forwarded: false")).forwarded, false);
+});
+
 test("Gmail labels in Inbox become labels and outside Inbox the first custom label is the folder", () => {
 	const inbox = getImportMessageHints(raw("X-Gmail-Labels: Inbox,Unread,Kunden,Alt"));
 	assert.deepEqual(inbox.folderPath, undefined);

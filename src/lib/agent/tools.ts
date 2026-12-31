@@ -6,6 +6,7 @@ import { getDb } from "@/db";
 import { agentDraftMetadata, domains, mailboxes, messages } from "@/db/schema";
 import { buildSnippet } from "@/lib/email/parse";
 import { getAuthorizedSenderAddress } from "@/lib/email/sender";
+import { saveDraftOrigin } from "@/lib/email/message-flags";
 import { buildReplyReferences, formatMessageIdHeader, parseMessageIdList } from "@/lib/email/threading";
 import { getMailboxAccessLevel } from "@/lib/mailboxes/access";
 import { inSystemFolder } from "@/lib/messages/place";
@@ -121,6 +122,13 @@ export async function createDraft(context: AgentToolContext, input: { to: string
 	} catch (error) {
 		await db.delete(messages).where(eq(messages.id, draftId));
 		throw error;
+	}
+	if (source) {
+		try {
+			await saveDraftOrigin(db, draftId, source.id, "reply");
+		} catch (error) {
+			console.error("Assistant draft origin could not be stored", error);
+		}
 	}
 	return { draftId, revision: 1, sourceMessageId: source?.id ?? null, status: "draft_created", composerUrl: `/drafts/${draftId}` };
 }

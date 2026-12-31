@@ -103,6 +103,8 @@
 	"message.reply": "Amsa",
 	"message.replyAll": "Amsa wa kowa",
 	"message.forward": "Tura",
+	"message.answered": "An amsa",
+	"message.forwarded": "An tura",
 	"message.showOriginal": "Nuna na asali",
 	"message.details": "Bayanai",
 	"message.detailsAuthenticationError": "Ba a iya duba tabbatarwa ba.",

@@ -409,6 +409,26 @@ export const messageLabels = sqliteTable(
 	],
 );
 
+/** JMAP `$answered` and `$forwarded` flags. A separate table keeps older databases and plugins reading `messages` working before its migration runs. */
+export const messageFlags = sqliteTable("message_flags", {
+	messageId: text("message_id")
+		.primaryKey()
+		.references(() => messages.id, { onDelete: "cascade" }),
+	answered: bool("answered").notNull().default(false),
+	forwarded: bool("forwarded").notNull().default(false),
+});
+
+/** The message a draft replies to or forwards, and which of the two it is. */
+export const messageDraftOrigins = sqliteTable("message_draft_origins", {
+	draftId: text("draft_id")
+		.primaryKey()
+		.references(() => messages.id, { onDelete: "cascade" }),
+	sourceMessageId: text("source_message_id").references(() => messages.id, { onDelete: "set null" }),
+	kind: text("kind", { enum: ["reply", "forward"] }).notNull(),
+}, (t) => [
+	index("message_draft_origins_source_idx").on(t.sourceMessageId),
+]);
+
 export const jmapMailboxRevisions = sqliteTable("jmap_mailbox_revisions", {
 	mailboxId: text("mailbox_id").primaryKey(),
 	revision: integer("revision").notNull().default(0),
@@ -2256,6 +2276,8 @@ export const schema = {
 	messageLabels,
 	apiKeys,
 	messages,
+	messageFlags,
+	messageDraftOrigins,
 	spamTokenStats,
 	spamReputation,
 	spamFeedback,

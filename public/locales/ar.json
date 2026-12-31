@@ -119,6 +119,8 @@
 	"message.reply": "ردّ",
 	"message.replyAll": "رد على الكل",
 	"message.forward": "إعادة توجيه",
+	"message.answered": "تمت الإجابة",
+	"message.forwarded": "تمت إعادة التوجيه",
 	"message.showOriginal": "عرض الأصل",
 	"message.details": "التفاصيل",
 	"message.detailsAuthenticationError": "تعذّر التحقق من المصادقة.",

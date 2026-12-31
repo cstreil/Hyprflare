@@ -37,6 +37,7 @@ export async function POST(request: Request) {
 			userId: auth.userId,
 			...fields,
 			publicOrigin: new URL(request.url).origin,
+			allowedMailboxIds: auth.mailboxIds ?? undefined,
 			attachments: attachments?.map((attachment) => ({
 				filename: attachment.filename,
 				type: attachment.type,

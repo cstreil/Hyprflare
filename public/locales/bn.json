@@ -103,6 +103,8 @@
 	"message.reply": "উত্তর দিন",
 	"message.replyAll": "সবাইকে উত্তর দিন",
 	"message.forward": "ফরোয়ার্ড করুন",
+	"message.answered": "উত্তর দেওয়া হয়েছে",
+	"message.forwarded": "ফরোয়ার্ড করা হয়েছে",
 	"message.showOriginal": "মূল বার্তা দেখান",
 	"message.details": "বিবরণ",
 	"message.detailsAuthenticationError": "প্রমাণীকরণ যাচাই করা যায়নি।",

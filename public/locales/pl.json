@@ -111,6 +111,8 @@
 	"message.reply": "Odpowiedz",
 	"message.replyAll": "Odpowiedz wszystkim",
 	"message.forward": "Przekaż dalej",
+	"message.answered": "Odpowiedziano",
+	"message.forwarded": "Przekazano",
 	"message.showOriginal": "Pokaż oryginał",
 	"message.details": "Szczegóły",
 	"message.detailsAuthenticationError": "Nie udało się sprawdzić uwierzytelnienia.",

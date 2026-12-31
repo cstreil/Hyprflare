@@ -99,6 +99,8 @@
 	"message.reply": "Balas",
 	"message.replyAll": "Balas semua",
 	"message.forward": "Teruskan",
+	"message.answered": "Dijawab",
+	"message.forwarded": "Diteruskan",
 	"message.showOriginal": "Tampilkan aslinya",
 	"message.details": "Detail",
 	"message.detailsAuthenticationError": "Tidak dapat memeriksa autentikasi.",

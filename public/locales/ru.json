@@ -111,6 +111,8 @@
 	"message.reply": "Ответить",
 	"message.replyAll": "Ответить всем",
 	"message.forward": "Переслать",
+	"message.answered": "Отвечено",
+	"message.forwarded": "Переслано",
 	"message.showOriginal": "Показать оригинал",
 	"message.details": "Сведения",
 	"message.detailsAuthenticationError": "Не удалось проверить аутентификацию.",

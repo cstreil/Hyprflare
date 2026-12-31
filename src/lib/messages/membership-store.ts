@@ -367,6 +367,14 @@ function mergeRestoredRows(
 	return { messages, added, membersAdded };
 }
 
+function membershipContextForList(key: string) {
+	const params = new URLSearchParams(key);
+	const query = params.get("q");
+	// An `in:` search returns mail from other places; the open page's folder must not filter it out.
+	if (query && /(?:^|\s)in:/i.test(query)) return null;
+	return getListMembershipContext(key);
+}
+
 /**
  * Derives the membership-adjusted view of a raw list response. The cache keeps
  * the server totals, so repeated ingress is idempotent: hidden rows are counted
@@ -378,7 +386,7 @@ export function applyMembershipToList<T extends {
 	offset?: number;
 }>(response: T, key: string, now = Date.now()): T {
 	if (!response.messages) return response;
-	const context = getListMembershipContext(key);
+	const context = membershipContextForList(key);
 	const source = response.messages;
 	const kept: Message[] = [];
 	let hiddenRows = 0;

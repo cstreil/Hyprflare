@@ -7,7 +7,7 @@ import { requireUser } from "@/lib/auth/cookies";
 import { newId } from "@/lib/ids";
 import { getMailboxAccessLevel } from "@/lib/mailboxes/access";
 import { routingRuleSchema } from "@/lib/validators";
-import { parseRuleLabelIds, resolveRuleTarget } from "@/lib/email/routing";
+import { parseRuleLabelIds, resolveRuleTarget, selectRoutingRules } from "@/lib/email/routing";
 import { readJsonObject } from "@/lib/http/request";
 import { getSessionTokenFromRequestHeaders } from "@/lib/auth/session";
 import { authorizeSecurityChange } from "@/lib/auth/webauthn/authorize";
@@ -30,10 +30,7 @@ export async function GET(request: Request) {
 		return NextResponse.json({ error: "Mailbox not found" }, { status: 404 });
 	}
 
-	const rows = await db
-		.select()
-		.from(routingRules)
-		.where(and(eq(routingRules.mailboxId, mailboxId), eq(routingRules.scope, "mailbox")));
+	const rows = await selectRoutingRules(db, and(eq(routingRules.mailboxId, mailboxId), eq(routingRules.scope, "mailbox")));
 	return NextResponse.json({
 		rules: rows.map((row) => ({ ...row, labelIds: parseRuleLabelIds(row.labelIds) })),
 	});

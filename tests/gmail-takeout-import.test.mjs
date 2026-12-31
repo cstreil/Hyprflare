@@ -113,6 +113,27 @@ test("failing batches are split, a single bad message is skipped, startAt resume
 	assert.match(summary.errors[0], /takeout-3\.eml/);
 });
 
+test("a label whose folder cannot be created goes to the archive with the path as a label", async () => {
+	const text = [message(1, "Work"), message(2, "Other/Deeper")].join("");
+	const uploads = [];
+	const summary = await runTakeoutImport(splitMbox(chunked(text)), {
+		resolveFolder: async () => {
+			throw Object.assign(new Error("A mailbox can have at most 250 folders"), { code: "too_many" });
+		},
+		upload: async (destination, messages) => {
+			uploads.push({ destination, items: messages.map((item) => [item.filename, item.labels]) });
+			return { status: 200, data: { imported: messages.length, skipped: 0, errors: [] } };
+		},
+	});
+	assert.equal(summary.imported, 2);
+	assert.equal(summary.errors.length, 0);
+	assert.deepEqual(uploads.map((upload) => upload.destination), ["system:archived", "system:archived"]);
+	assert.deepEqual(uploads.flatMap((upload) => upload.items).sort(), [
+		["takeout-1.eml", ["Work"]],
+		["takeout-2.eml", ["Other/Deeper"]],
+	]);
+});
+
 test("an aborted import stops and keeps the committed position", async () => {
 	const controller = new AbortController();
 	const text = [1, 2, 3].map((index) => message(index, "Inbox")).join("");

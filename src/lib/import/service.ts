@@ -7,7 +7,7 @@ import { deleteMessageWithObjects } from "@/lib/email/message-cleanup";
 import { buildSnippet, parseRawMime } from "@/lib/email/parse";
 import { resolveThreadId } from "@/lib/email/threading";
 import { upsertContactFromAddress } from "@/lib/contacts/service";
-import { ensureFolderPath } from "@/lib/folders/service";
+import { ensureFolderPath, FolderError } from "@/lib/folders/service";
 import { newId } from "@/lib/ids";
 import { createLabel, LabelError, listLabels, setMessageLabels } from "@/lib/labels/service";
 import { getImportMessagePlacement } from "./destination";
@@ -22,6 +22,8 @@ export async function importMessagesToMailbox(
 		mailboxId: string;
 		destination: ImportDestination;
 		messages: ImportMessageInput[];
+		/** Uploaded export files carry trusted folder, label and state headers; connectors and IMAP imports do not. */
+		trustHeaders?: boolean;
 	},
 ): Promise<ImportMailboxResult> {
 	const result: ImportMailboxResult = { imported: 0, skipped: 0, errors: [] };
@@ -36,6 +38,7 @@ export async function importMessagesToMailbox(
 				read: message.read,
 				starred: message.starred,
 				labels: message.labels,
+				trustHeaders: input.trustHeaders,
 			});
 			if (imported) {
 				result.imported += 1;
@@ -70,7 +73,7 @@ async function importLabelIds(db: AppDatabase, mailboxId: string, userId: string
 					const again = await listLabels(db, mailboxId);
 					id = again.find((label) => label.name.toLowerCase() === key)?.id;
 					if (id) byName.set(key, id);
-				} else if (!(error instanceof LabelError && error.code === "name_invalid")) {
+				} else if (!(error instanceof LabelError && (error.code === "name_invalid" || error.code === "too_many"))) {
 					throw error;
 				}
 			}
@@ -91,13 +94,14 @@ async function importMessageToMailbox(
 		read?: boolean;
 		starred?: boolean;
 		labels?: string[];
+		trustHeaders?: boolean;
 	},
 ): Promise<boolean> {
 	const parsed = await parseRawMime(input.raw);
 	const db = getDb(env);
 	const providerMessageId = parsed.messageId ?? `import:${input.filename}:${input.raw.byteLength}`;
-	const hints = getImportMessageHints(input.raw);
-	const labelIds = await importLabelIds(db, input.mailboxId, input.userId, input.labels ?? hints.labels ?? []);
+	const hints = input.trustHeaders === false ? {} : getImportMessageHints(input.raw);
+	const headerLabels = input.labels ?? hints.labels ?? [];
 
 	const [existing] = await db
 		.select({ id: messages.id, read: messages.read, starred: messages.starred })
@@ -105,6 +109,7 @@ async function importMessageToMailbox(
 		.where(and(eq(messages.mailboxId, input.mailboxId), eq(messages.providerMessageId, providerMessageId)))
 		.limit(1);
 	if (existing) {
+		const labelIds = await importLabelIds(db, input.mailboxId, input.userId, headerLabels);
 		// Re-imports only add read, starred and label state, so local changes are never undone.
 		const read = existing.read || input.read === true;
 		const starred = existing.starred || input.starred === true;
@@ -121,14 +126,23 @@ async function importMessageToMailbox(
 	const toAddr = parsed.toAddr ?? "";
 	const createdAt = parsed.date ?? new Date();
 	let placement: ImportMessagePlacement;
+	let fallbackLabel: string | null = null;
 	const defaultInbox = input.destination.type === "system" && input.destination.section === "inbox";
 	if (defaultInbox && hints.folderPath && hints.folderPath.length > 0) {
-		const folder = await ensureFolderPath(db, input.mailboxId, hints.folderPath);
 		const direction = hints.direction === "outbound" ? "outbound" : "inbound";
-		placement = { direction, status: direction === "outbound" ? "sent" : "received", folderId: folder.id };
+		try {
+			const folder = await ensureFolderPath(db, input.mailboxId, hints.folderPath);
+			placement = { direction, status: direction === "outbound" ? "sent" : "received", folderId: folder.id };
+		} catch (error) {
+			if (!(error instanceof FolderError)) throw error;
+			// Limits or an invalid name must not lose the message: keep it in the archive and keep the path as a label.
+			placement = { direction, status: "archived", folderId: null };
+			fallbackLabel = hints.folderPath.join("/").slice(0, 80);
+		}
 	} else {
 		placement = getImportMessagePlacement(applyImportHints(input.destination, hints));
 	}
+	const labelIds = await importLabelIds(db, input.mailboxId, input.userId, fallbackLabel ? [...headerLabels, fallbackLabel] : headerLabels);
 	const read = input.read ?? hints.read ?? placement.direction === "outbound";
 	const starred = input.starred ?? hints.starred ?? false;
 

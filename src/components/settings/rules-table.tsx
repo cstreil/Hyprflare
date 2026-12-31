@@ -11,8 +11,8 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Panel, Select, Table, TableAction, Tooltip } from "@/design-system";
-import { useDomainRouting } from "./domain-routing/domain-routing";
-import { describeRule, formatLastMatched } from "./domain-routing/utils";
+import { useDomainRouting } from "@/components/settings/domain-routing/domain-routing";
+import { describeRule, formatLastMatched } from "@/components/settings/domain-routing/utils";
 import { useCurrentUser } from "@/hooks/use-current-user";
 import { canManageDomains } from "@/lib/auth/admin";
 import { fetchAdminRoutingDomains } from "@/app/(admin)/routing/utils";
@@ -83,9 +83,10 @@ export function RulesTable({ crumbs }: { crumbs: SettingsCrumb[] }) {
 		return {
 			key: `inbox:${rule.id}`,
 			icon: rule.action === "forward" ? Forward : rule.action === "spam" ? ShieldAlert : rule.action === "trash" ? Trash2 : Folder,
-			name: condition,
+			name: rule.enabled === false ? `${condition} · ${t("routing.disabled")}` : condition,
 			when: t("rules.whenAfter"),
 			action: inbox.getRuleDestinationLabel(rule),
+			disabled: rule.enabled === false,
 			onEdit: () => inbox.openEditDialog(rule),
 			onDelete: () => inbox.remove.mutate(rule.id),
 		};

@@ -9,7 +9,13 @@ DROP INDEX IF EXISTS `folders_mailbox_name_idx`;
 --> statement-breakpoint
 CREATE INDEX `folders_parent_idx` ON `folders` (`parent_id`);
 --> statement-breakpoint
-UPDATE `folders` SET `sibling_key` = COALESCE(`parent_id`, '') || '/' || lower(trim(`name`));
+UPDATE `folders` SET `sibling_key` = COALESCE(`parent_id`, '') || '/' || lower(trim(`name`))
+WHERE `id` IN (
+	SELECT `id` FROM (
+		SELECT `id`, row_number() OVER (PARTITION BY `mailbox_id`, COALESCE(`parent_id`, '') || '/' || lower(trim(`name`)) ORDER BY `created_at`, `id`) AS `rn`
+		FROM `folders`
+	) ranked WHERE `rn` = 1
+);
 --> statement-breakpoint
 CREATE UNIQUE INDEX `folders_mailbox_sibling_idx` ON `folders` (`mailbox_id`,`sibling_key`);
 --> statement-breakpoint
@@ -102,3 +108,101 @@ UPDATE `routing_rules` SET `label_ids` = json_array('lbl_' || `folder_id`), `fol
 -- restored after the plugin migrations, when their tables exist (see restoreExternalClientFolders).
 DELETE FROM `folders`
 WHERE NOT EXISTS (SELECT 1 FROM `messages` m WHERE m.`folder_id` = `folders`.`id`);
+--> statement-breakpoint
+-- Mailbox counts change with every message insert, delete, place move, flag or visibility change.
+-- Each row names one affected JMAP mailbox (`mailbox`, `mailbox~role` or `mailbox~f~folder`).
+CREATE TRIGGER `jmap_mailbox_counts_messages_ai` AFTER INSERT ON `messages`
+WHEN NEW.`mailbox_id` IS NOT NULL BEGIN
+	INSERT INTO jmap_changes (mailbox_id, object_type, object_id, thread_id, change)
+	VALUES (NEW.`mailbox_id`, 'mailboxCount', NEW.`mailbox_id`, NEW.`id`, 'updated');
+	INSERT INTO jmap_changes (mailbox_id, object_type, object_id, thread_id, change)
+	SELECT NEW.`mailbox_id`, 'mailboxCount',
+		CASE
+			WHEN NEW.`folder_id` IS NOT NULL THEN NEW.`mailbox_id` || '~f~' || NEW.`folder_id`
+			WHEN NEW.`status` IN ('sent', 'queued', 'failed') THEN NEW.`mailbox_id` || '~sent'
+			WHEN NEW.`status` IN ('draft', 'template') THEN NEW.`mailbox_id` || '~drafts'
+			WHEN NEW.`status` = 'received' THEN NEW.`mailbox_id` || '~inbox'
+			WHEN NEW.`status` = 'archived' THEN NEW.`mailbox_id` || '~archive'
+			WHEN NEW.`status` = 'spam' THEN NEW.`mailbox_id` || '~junk'
+			WHEN NEW.`status` = 'trash' THEN NEW.`mailbox_id` || '~trash'
+		END,
+		NEW.`id`, 'updated'
+	WHERE NEW.`folder_id` IS NOT NULL OR NEW.`status` IN ('sent', 'queued', 'failed', 'draft', 'template', 'received', 'archived', 'spam', 'trash');
+END;
+--> statement-breakpoint
+CREATE TRIGGER `jmap_mailbox_counts_messages_ad` AFTER DELETE ON `messages`
+WHEN OLD.`mailbox_id` IS NOT NULL BEGIN
+	INSERT INTO jmap_changes (mailbox_id, object_type, object_id, thread_id, change)
+	VALUES (OLD.`mailbox_id`, 'mailboxCount', OLD.`mailbox_id`, OLD.`id`, 'updated');
+	INSERT INTO jmap_changes (mailbox_id, object_type, object_id, thread_id, change)
+	SELECT OLD.`mailbox_id`, 'mailboxCount',
+		CASE
+			WHEN OLD.`folder_id` IS NOT NULL THEN OLD.`mailbox_id` || '~f~' || OLD.`folder_id`
+			WHEN OLD.`status` IN ('sent', 'queued', 'failed') THEN OLD.`mailbox_id` || '~sent'
+			WHEN OLD.`status` IN ('draft', 'template') THEN OLD.`mailbox_id` || '~drafts'
+			WHEN OLD.`status` = 'received' THEN OLD.`mailbox_id` || '~inbox'
+			WHEN OLD.`status` = 'archived' THEN OLD.`mailbox_id` || '~archive'
+			WHEN OLD.`status` = 'spam' THEN OLD.`mailbox_id` || '~junk'
+			WHEN OLD.`status` = 'trash' THEN OLD.`mailbox_id` || '~trash'
+		END,
+		OLD.`id`, 'updated'
+	WHERE OLD.`folder_id` IS NOT NULL OR OLD.`status` IN ('sent', 'queued', 'failed', 'draft', 'template', 'received', 'archived', 'spam', 'trash');
+END;
+--> statement-breakpoint
+CREATE TRIGGER `jmap_mailbox_counts_messages_au` AFTER UPDATE OF `mailbox_id`, `folder_id`, `status`, `read`, `direction`, `thread_id`, `private_draft` ON `messages`
+WHEN OLD.`mailbox_id` IS NOT NULL OR NEW.`mailbox_id` IS NOT NULL BEGIN
+	INSERT INTO jmap_changes (mailbox_id, object_type, object_id, thread_id, change)
+	SELECT OLD.`mailbox_id`, 'mailboxCount', OLD.`mailbox_id`, OLD.`id`, 'updated'
+	WHERE OLD.`mailbox_id` IS NOT NULL AND OLD.`mailbox_id` IS NOT NEW.`mailbox_id`;
+	INSERT INTO jmap_changes (mailbox_id, object_type, object_id, thread_id, change)
+	SELECT NEW.`mailbox_id`, 'mailboxCount', NEW.`mailbox_id`, NEW.`id`, 'updated'
+	WHERE NEW.`mailbox_id` IS NOT NULL;
+	INSERT INTO jmap_changes (mailbox_id, object_type, object_id, thread_id, change)
+	SELECT OLD.`mailbox_id`, 'mailboxCount',
+		CASE
+			WHEN OLD.`folder_id` IS NOT NULL THEN OLD.`mailbox_id` || '~f~' || OLD.`folder_id`
+			WHEN OLD.`status` IN ('sent', 'queued', 'failed') THEN OLD.`mailbox_id` || '~sent'
+			WHEN OLD.`status` IN ('draft', 'template') THEN OLD.`mailbox_id` || '~drafts'
+			WHEN OLD.`status` = 'received' THEN OLD.`mailbox_id` || '~inbox'
+			WHEN OLD.`status` = 'archived' THEN OLD.`mailbox_id` || '~archive'
+			WHEN OLD.`status` = 'spam' THEN OLD.`mailbox_id` || '~junk'
+			WHEN OLD.`status` = 'trash' THEN OLD.`mailbox_id` || '~trash'
+		END,
+		OLD.`id`, 'updated'
+	WHERE OLD.`mailbox_id` IS NOT NULL
+		AND (OLD.`folder_id` IS NOT NULL OR OLD.`status` IN ('sent', 'queued', 'failed', 'draft', 'template', 'received', 'archived', 'spam', 'trash'));
+	INSERT INTO jmap_changes (mailbox_id, object_type, object_id, thread_id, change)
+	SELECT NEW.`mailbox_id`, 'mailboxCount',
+		CASE
+			WHEN NEW.`folder_id` IS NOT NULL THEN NEW.`mailbox_id` || '~f~' || NEW.`folder_id`
+			WHEN NEW.`status` IN ('sent', 'queued', 'failed') THEN NEW.`mailbox_id` || '~sent'
+			WHEN NEW.`status` IN ('draft', 'template') THEN NEW.`mailbox_id` || '~drafts'
+			WHEN NEW.`status` = 'received' THEN NEW.`mailbox_id` || '~inbox'
+			WHEN NEW.`status` = 'archived' THEN NEW.`mailbox_id` || '~archive'
+			WHEN NEW.`status` = 'spam' THEN NEW.`mailbox_id` || '~junk'
+			WHEN NEW.`status` = 'trash' THEN NEW.`mailbox_id` || '~trash'
+		END,
+		NEW.`id`, 'updated'
+	WHERE NEW.`mailbox_id` IS NOT NULL
+		AND (NEW.`folder_id` IS NOT NULL OR NEW.`status` IN ('sent', 'queued', 'failed', 'draft', 'template', 'received', 'archived', 'spam', 'trash'))
+		AND (
+			OLD.`mailbox_id` IS NOT NEW.`mailbox_id`
+			OR (CASE
+				WHEN OLD.`folder_id` IS NOT NULL THEN OLD.`mailbox_id` || '~f~' || OLD.`folder_id`
+				WHEN OLD.`status` IN ('sent', 'queued', 'failed') THEN OLD.`mailbox_id` || '~sent'
+				WHEN OLD.`status` IN ('draft', 'template') THEN OLD.`mailbox_id` || '~drafts'
+				WHEN OLD.`status` = 'received' THEN OLD.`mailbox_id` || '~inbox'
+				WHEN OLD.`status` = 'archived' THEN OLD.`mailbox_id` || '~archive'
+				WHEN OLD.`status` = 'spam' THEN OLD.`mailbox_id` || '~junk'
+				WHEN OLD.`status` = 'trash' THEN OLD.`mailbox_id` || '~trash'
+			END) IS NOT (CASE
+				WHEN NEW.`folder_id` IS NOT NULL THEN NEW.`mailbox_id` || '~f~' || NEW.`folder_id`
+				WHEN NEW.`status` IN ('sent', 'queued', 'failed') THEN NEW.`mailbox_id` || '~sent'
+				WHEN NEW.`status` IN ('draft', 'template') THEN NEW.`mailbox_id` || '~drafts'
+				WHEN NEW.`status` = 'received' THEN NEW.`mailbox_id` || '~inbox'
+				WHEN NEW.`status` = 'archived' THEN NEW.`mailbox_id` || '~archive'
+				WHEN NEW.`status` = 'spam' THEN NEW.`mailbox_id` || '~junk'
+				WHEN NEW.`status` = 'trash' THEN NEW.`mailbox_id` || '~trash'
+			END)
+		);
+END;

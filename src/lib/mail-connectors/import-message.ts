@@ -1,4 +1,4 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import type { ConnectorProvider, MailHost } from "@mailflare/plugin-sdk/mail";
 import { getDb } from "@/db";
 import { domains, mailboxes, messages } from "@/db/schema";
@@ -8,8 +8,9 @@ import { parseRawMime } from "@/lib/email/parse";
 import { readHeaderMap } from "@/lib/email/provider-trace";
 import { importMessagesToMailbox } from "@/lib/import/service";
 import type { ImportDestination } from "@/lib/import/destination-types";
-import { ensureFolderPath } from "@/lib/folders/service";
-import { applyFolderLabel } from "@/lib/labels/service";
+import { ensureFolderPath, FolderError } from "@/lib/folders/service";
+import type { Folder } from "@/lib/folders/types";
+import { createLabel, LabelError, listLabels, setMessageLabels } from "@/lib/labels/service";
 import { getMailboxDomainAddresses } from "@/lib/mailboxes/domain-addresses";
 
 type Input = Parameters<MailHost["importMessage"]>[0];
@@ -70,6 +71,7 @@ export async function importProviderMessage(env: CloudflareEnv, provider: Connec
 		mailboxId: mailbox.id,
 		destination,
 		messages: [{ filename: `${input.folder}.eml`, raw: input.raw, read: input.read, starred: input.starred }],
+		trustHeaders: false,
 	});
 	if (result.errors.length) console.warn(`Importing from ${input.folder} failed`, result.errors.join("; "));
 	if (!result.imported) return false;
@@ -84,9 +86,36 @@ async function labelImported(env: CloudflareEnv, mailbox: { id: string; ownerId:
 	// A provider folder path becomes nested folders; invalid names leave the message archived.
 	const segments = name.split("/").map((segment) => segment.trim().slice(0, 80)).filter(Boolean);
 	if (segments.length === 0) return;
-	const folder = await ensureFolderPath(db, mailbox.id, segments).catch(() => null);
-	const [message] = await db.select({ id: messages.id, threadId: messages.threadId }).from(messages)
+	let folder: Folder | null = null;
+	try {
+		folder = await ensureFolderPath(db, mailbox.id, segments);
+	} catch (error) {
+		if (!(error instanceof FolderError)) throw error;
+	}
+	const [message] = await db.select({ id: messages.id, direction: messages.direction, status: messages.status, folderId: messages.folderId }).from(messages)
 		.where(and(eq(messages.mailboxId, mailbox.id), eq(messages.providerMessageId, providerMessageId)))
 		.limit(1);
-	if (folder && message) await applyFolderLabel(db, mailbox.id, message.threadId || message.id, folder.id);
+	if (!message) return;
+	if (folder) {
+		// The connector import lands in Archive with no folder; file that row into the provider's folder
+		// directly. Mail already in Sent, Inbox or another folder stays where it is.
+		if (message.status === "archived" && !message.folderId) {
+			await db.update(messages)
+				.set({ folderId: folder.id, status: message.direction === "outbound" ? "sent" : "received" })
+				.where(and(eq(messages.id, message.id), eq(messages.status, "archived"), isNull(messages.folderId)));
+		}
+		return;
+	}
+	// Too many or too deep folders: keep the message in the archive and add the path as a label.
+	const labelName = name.trim().slice(0, 80);
+	if (!labelName) return;
+	let labelId = (await listLabels(db, mailbox.id)).find((label) => label.name.toLowerCase() === labelName.toLowerCase())?.id;
+	if (!labelId) {
+		try {
+			labelId = (await createLabel(db, { mailboxId: mailbox.id, userId: mailbox.ownerId, name: labelName })).id;
+		} catch (error) {
+			if (!(error instanceof LabelError)) throw error;
+		}
+	}
+	if (labelId) await setMessageLabels(db, [message.id], { add: [labelId], remove: [] });
 }

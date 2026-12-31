@@ -118,6 +118,28 @@ test("the data migration copies folders to labels, expands conversation labels a
 	database.db.close();
 });
 
+test("the data migration allows folder names that differ only in case and keeps the first sibling key", () => {
+	const database = oldDatabase(`
+		INSERT INTO folders (id, user_id, mailbox_id, name, color, created_at) VALUES
+			('f6', 'owner', 'mb1', 'Work', '#2563eb', 6),
+			('f7', 'owner', 'mb1', 'work ', '#dc2626', 7);
+		INSERT INTO messages (id, user_id, mailbox_id, direction, from_addr, to_addr, status, folder_id, created_at) VALUES
+			('m7', 'owner', 'mb1', 'inbound', 'a@b.test', 'one@example.test', 'received', 'f6', 7),
+			('m8', 'owner', 'mb1', 'inbound', 'a@b.test', 'one@example.test', 'received', 'f7', 8);
+	`);
+	applyNewRaw(database);
+	const db = database.db;
+	assert.deepEqual(db.prepare("SELECT id, sibling_key FROM folders WHERE id IN ('f6', 'f7') ORDER BY created_at").all(), [
+		{ id: "f6", sibling_key: "/work" },
+		{ id: "f7", sibling_key: null },
+	]);
+	assert.deepEqual(db.prepare("SELECT id, keyword FROM labels WHERE id IN ('lbl_f6', 'lbl_f7') ORDER BY id").all(), [
+		{ id: "lbl_f6", keyword: "work" },
+		{ id: "lbl_f7", keyword: "work--2" },
+	]);
+	db.close();
+});
+
 test("the data migration on an empty database creates no rows", () => {
 	const database = new app.SqliteDatabase(":memory:");
 	const db = database.db;
@@ -173,6 +195,19 @@ test("the migration service restores an external account folder when the core mi
 	const result = await app.applyPendingMigrations(d1Over(db));
 	assert.equal(result.pending.includes("0126_folders_labels.sql"), false);
 	assert.deepEqual({ ...db.prepare("SELECT id, name, color FROM folders WHERE id = 'f4'").get() }, { id: "f4", name: "Ext Folder", color: "#7c3aed" });
+	db.close();
+});
+
+test("a deleted external account folder is not restored by a later migration check", async () => {
+	const database = oldDatabase();
+	await app.applyMigrations(database, join(root, "drizzle", "migrations"));
+	const db = database.db;
+	// What deleteFolder does: remove the folder and clear the plugin's reference to it.
+	db.exec("UPDATE email_client_folders SET folder_id = NULL WHERE folder_id = 'f4'; UPDATE email_client_messages SET folder_id = NULL WHERE folder_id = 'f4'; DELETE FROM folders WHERE id = 'f4';");
+	const ran = await app.applyMigrations(database, join(root, "drizzle", "migrations"));
+	assert.deepEqual(ran, []);
+	assert.equal(db.prepare("SELECT id FROM folders WHERE id = 'f4'").get(), undefined);
+	assert.ok(db.prepare("SELECT id FROM labels WHERE id = 'lbl_f4'").get());
 	db.close();
 });
 

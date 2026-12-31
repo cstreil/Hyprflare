@@ -226,6 +226,12 @@ interface PendingGroup {
 	first: number;
 }
 
+/** The folder could not be created: the server's folder error code says which limit refused it. */
+function isFolderLimitError(error: unknown): boolean {
+	if (!error || typeof error !== "object" || !("code" in error) || typeof error.code !== "string") return false;
+	return ["too_many", "too_deep", "name_invalid", "loop"].includes(error.code);
+}
+
 /**
  * Reads messages from an mbox stream and uploads them in batches per destination. Batches that are too large
  * or keep failing on the server are split; a single message that still fails is counted and skipped. Only
@@ -249,7 +255,7 @@ export async function runTakeoutImport(messages: AsyncIterable<Uint8Array>, opti
 		aborted: false,
 	};
 	const groups = new Map<string, PendingGroup>();
-	const folderIds = new Map<string, string>();
+	const folderDestinations = new Map<string, { value: string; label: string | null }>();
 	let buffered = 0;
 	/** Consecutive single messages the server kept failing on; a few in a row means the server, not the mail. */
 	let singleFailures = 0;
@@ -265,14 +271,21 @@ export async function runTakeoutImport(messages: AsyncIterable<Uint8Array>, opti
 		summary.committed = Math.max(summary.committed, lowest - 1);
 	}
 
-	async function destinationValue(destination: TakeoutDestination): Promise<string> {
-		if (destination.type === "system") return `system:${destination.section}`;
-		let id = folderIds.get(destination.name.toLowerCase());
-		if (!id) {
-			id = await resolveFolder!(destination.name);
-			folderIds.set(destination.name.toLowerCase(), id);
+	async function destinationValue(destination: TakeoutDestination): Promise<{ value: string; label: string | null }> {
+		if (destination.type === "system") return { value: `system:${destination.section}`, label: null };
+		const key = destination.name.toLowerCase();
+		let resolved = folderDestinations.get(key);
+		if (!resolved) {
+			try {
+				resolved = { value: `folder:${await resolveFolder!(destination.name)}`, label: null };
+			} catch (error) {
+				if (!isFolderLimitError(error)) throw error;
+				// The folder cannot be created (limits or a bad name): keep the message in the archive and its path as a label.
+				resolved = { value: "system:archived", label: destination.name.slice(0, 80) };
+			}
+			folderDestinations.set(key, resolved);
 		}
-		return `folder:${id}`;
+		return resolved;
 	}
 
 	async function send(destination: string, batch: TakeoutBatchMessage[]): Promise<void> {
@@ -315,7 +328,11 @@ export async function runTakeoutImport(messages: AsyncIterable<Uint8Array>, opti
 	async function flush(key: string): Promise<void> {
 		const group = groups.get(key);
 		if (!group) return;
-		await send(await destinationValue(group.destination), group.messages);
+		const resolved = await destinationValue(group.destination);
+		const messages = resolved.label
+			? group.messages.map((message) => ({ ...message, labels: [...message.labels, resolved.label!] }))
+			: group.messages;
+		await send(resolved.value, messages);
 		groups.delete(key);
 		buffered -= group.bytes;
 		updateCommitted();

@@ -6,7 +6,7 @@ import { requireUser } from "@/lib/auth/cookies";
 import { getEnv } from "@/lib/cloudflare";
 import { getMailboxAccessLevel } from "@/lib/mailboxes/access";
 import { routingRuleSchema } from "@/lib/validators";
-import { resolveRuleTarget } from "@/lib/email/routing";
+import { resolveRuleTarget, selectRoutingRules } from "@/lib/email/routing";
 import type { RoutingRuleRouteParams } from "./types";
 import { readJsonObject } from "@/lib/http/request";
 import { getSessionTokenFromRequestHeaders } from "@/lib/auth/session";
@@ -25,7 +25,7 @@ export async function PATCH(request: Request, { params }: RoutingRuleRouteParams
 	}
 
 	const db = getDb(env);
-	const [rule] = await db.select().from(routingRules).where(eq(routingRules.id, id)).limit(1);
+	const [rule] = await selectRoutingRules(db, eq(routingRules.id, id), [], 1);
 	if (rule?.scope !== "mailbox" || !rule.mailboxId || rule.mailboxId !== parsed.data.mailboxId) {
 		return NextResponse.json({ error: "Rule not found" }, { status: 404 });
 	}
@@ -69,7 +69,7 @@ export async function DELETE(request: Request, { params }: RoutingRuleRouteParam
 	const env = getEnv();
 	const user = await requireUser(env, request);
 	const db = getDb(env);
-	const [rule] = await db.select().from(routingRules).where(eq(routingRules.id, id)).limit(1);
+	const [rule] = await selectRoutingRules(db, eq(routingRules.id, id), [], 1);
 	if (rule?.scope !== "mailbox" || !rule.mailboxId) {
 		return NextResponse.json({ error: "Rule not found" }, { status: 404 });
 	}

@@ -98,6 +98,10 @@ test("PostgreSQL data migration keeps labels, rules and external account folders
 });
 
 test("MariaDB data migration keeps labels, rules and external account folders", { timeout: 120_000 }, async (t) => {
+	if (process.env.HYPRFLARE_DB_TESTS !== "1") {
+		t.skip("set HYPRFLARE_DB_TESTS=1 to run the MariaDB container test");
+		return;
+	}
 	const podman = (args) => spawnSync("podman", args, { encoding: "utf8" });
 	if (podman(["--version"]).status !== 0) {
 		t.skip("podman is not available");

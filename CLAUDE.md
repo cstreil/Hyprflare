@@ -37,7 +37,7 @@ npm run preview                # build and preview the vinext Worker locally
 npm run cf-typegen             # regenerate cloudflare-env.d.ts from wrangler.jsonc
 ```
 
-`npm test` runs the checks under `tests/` and each downloaded plugin's `tests/`. They are `node:test` files; one folder runs with `node --test tests/*.test.mjs` (pass the glob — on Node 24 a bare `tests/` is read as a module path). They must not need Workers bindings, so anything that reaches D1 or R2 belongs in a script under `scripts/` run against `npm run dev` instead.
+`npm test` runs the checks under `tests/` and each downloaded plugin's `tests/`. They are `node:test` files; one folder runs with `node --test tests/*.test.mjs` (pass the glob — on Node 24 a bare `tests/` is read as a module path). They must not need Workers bindings, so anything that reaches D1 or R2 belongs in a script under `scripts/` run against `npm run dev` instead. The MariaDB and MySQL container tests (`folders-labels-dialects.test.mjs`, `folders-labels-mysql.test.mjs`) run only with `HYPRFLARE_DB_TESTS=1` plus podman and the images; `npm test` skips them. The PGlite tests run without the flag.
 
 `next.config.ts` sets `typescript.ignoreBuildErrors: true` and `tsconfig.json` sets `noImplicitAny: false`, so the build will not catch type errors. Run `npx tsc --noEmit` if you want real type checking.
 

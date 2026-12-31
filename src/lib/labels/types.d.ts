@@ -13,7 +13,7 @@ export type Label = {
 /** A label on a row or an open message. */
 export type LabelChip = { id: string; name: string; color: string };
 
-export type LabelErrorCode = "name_taken" | "name_invalid" | "keyword_taken" | "not_found";
+export type LabelErrorCode = "name_taken" | "name_invalid" | "keyword_taken" | "not_found" | "too_many";
 
 export type NewLabel = {
 	mailboxId: string;

@@ -1,8 +1,8 @@
-import { and, eq, exists, gte, inArray, isNull, lt, ne, not, or, sql } from "drizzle-orm";
+import { and, eq, exists, gte, isNull, lt, ne, not, or, sql } from "drizzle-orm";
 import type { AnyColumn, SQL } from "drizzle-orm";
 import type { AppDatabase } from "@/db";
 import { folders, messageAttachments, messages } from "@/db/schema";
-import { matchNothing } from "@/db/sql";
+import { inList, matchNothing } from "@/db/sql";
 import { hasLabelNamed } from "@/lib/labels/conditions";
 import { folderPathText, subtreeIds } from "@/lib/folders/tree";
 import { inSystemFolder, type SystemFolder } from "@/lib/messages/place";
@@ -105,11 +105,11 @@ async function folderPathCondition(db: AppDatabase, value: string, mailboxIds: s
 			sortOrder: folders.sortOrder,
 		})
 		.from(folders)
-		.where(inArray(folders.mailboxId, mailboxIds));
+		.where(inList(folders.mailboxId, mailboxIds));
 	const wanted = value.trim().toLowerCase();
 	const matched = rows.filter((row) => folderPathText(rows, row.id).toLowerCase() === wanted);
 	const ids = [...new Set(matched.flatMap((row) => subtreeIds(rows, row.id)))];
-	return ids.length > 0 ? inArray(messages.folderId, ids) : matchNothing;
+	return ids.length > 0 ? inList(messages.folderId, ids) : matchNothing;
 }
 
 /**

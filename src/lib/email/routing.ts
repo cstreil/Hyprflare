@@ -1,6 +1,7 @@
-import { eq, and, asc, desc, inArray } from "drizzle-orm";
+import { eq, and, asc, desc, getTableColumns, inArray, type SQL } from "drizzle-orm";
 import type { AppDatabase } from "@/db";
 import { domains, folders, labels, mailboxAliases, mailboxes, routingRules, users } from "@/db/schema";
+import { isMissingColumnError } from "@/lib/database-errors";
 import { getEmailAddress } from "@/lib/email/address";
 import { getMailboxDomainAddresses } from "@/lib/mailboxes/domain-addresses";
 import { isBulkMail, type MailHeaders } from "@/lib/email/bulk-mail";
@@ -66,6 +67,33 @@ export function parseRuleLabelIds(value: string | null | undefined): string[] {
 }
 
 type RuleRow = typeof routingRules.$inferSelect;
+
+const routingRuleColumns = getTableColumns(routingRules);
+const { labelIds: _routingRuleLabelIds, ...routingRuleColumnsWithoutLabels } = routingRuleColumns;
+
+/**
+ * Routing-rule rows with `label_ids`, or the same rows with no labels on a database whose
+ * folders/labels migration has not run yet. That one column must never skip block, forward,
+ * filing or spam rules for arriving mail, or break the rule pages.
+ */
+export async function selectRoutingRules(
+	db: AppDatabase,
+	where: SQL | undefined,
+	orderBy: SQL[] = [],
+	limit?: number,
+): Promise<RuleRow[]> {
+	try {
+		const query = db.select(routingRuleColumns).from(routingRules).where(where);
+		const ordered = orderBy.length ? query.orderBy(...orderBy) : query;
+		return await (limit === undefined ? ordered : ordered.limit(limit));
+	} catch (error) {
+		if (!isMissingColumnError(error)) throw error;
+		const query = db.select(routingRuleColumnsWithoutLabels).from(routingRules).where(where);
+		const ordered = orderBy.length ? query.orderBy(...orderBy) : query;
+		const rows = await (limit === undefined ? ordered : ordered.limit(limit));
+		return rows.map((row) => ({ ...row, labelIds: "[]" }));
+	}
+}
 
 export type RuleMatchInput = {
 	toAddress: string;
@@ -226,18 +254,16 @@ async function findMailboxForward(
 	input: RuleMatchInput,
 	headerFrom?: string | null,
 ): Promise<RuleRow | null> {
-	const rules = await db
-		.select()
-		.from(routingRules)
-		.where(
-			and(
-				eq(routingRules.mailboxId, mailboxId),
-				eq(routingRules.scope, "mailbox"),
-				eq(routingRules.action, "forward"),
-				eq(routingRules.enabled, true),
-			),
-		)
-		.orderBy(desc(routingRules.priority), asc(routingRules.createdAt));
+	const rules = await selectRoutingRules(
+		db,
+		and(
+			eq(routingRules.mailboxId, mailboxId),
+			eq(routingRules.scope, "mailbox"),
+			eq(routingRules.action, "forward"),
+			eq(routingRules.enabled, true),
+		),
+		[desc(routingRules.priority), asc(routingRules.createdAt)],
+	);
 	return rules.find((rule) => rule.forwardTo?.trim() && matchesForwardRule(rule, input, headerFrom)) ?? null;
 }
 
@@ -252,17 +278,15 @@ function matchesForwardRule(
 }
 
 async function listDomainRules(db: AppDatabase, domainId: string): Promise<RuleRow[]> {
-	return db
-		.select()
-		.from(routingRules)
-		.where(
-			and(
-				eq(routingRules.domainId, domainId),
-				eq(routingRules.scope, "domain"),
-				eq(routingRules.enabled, true),
-			),
-		)
-		.orderBy(desc(routingRules.priority), asc(routingRules.createdAt));
+	return selectRoutingRules(
+		db,
+		and(
+			eq(routingRules.domainId, domainId),
+			eq(routingRules.scope, "domain"),
+			eq(routingRules.enabled, true),
+		),
+		[desc(routingRules.priority), asc(routingRules.createdAt)],
+	);
 }
 
 async function getRuleMailbox(
@@ -372,17 +396,15 @@ export async function resolveInboxRuleDestination(
 		headers?: MailHeaders | null;
 	},
 ): Promise<InboxRuleDestination> {
-	const rules = await db
-		.select()
-		.from(routingRules)
-		.where(
-			and(
-				eq(routingRules.mailboxId, input.mailboxId),
-				eq(routingRules.scope, "mailbox"),
-				eq(routingRules.enabled, true),
-			),
-		)
-		.orderBy(desc(routingRules.priority), asc(routingRules.createdAt));
+	const rules = await selectRoutingRules(
+		db,
+		and(
+			eq(routingRules.mailboxId, input.mailboxId),
+			eq(routingRules.scope, "mailbox"),
+			eq(routingRules.enabled, true),
+		),
+		[desc(routingRules.priority), asc(routingRules.createdAt)],
+	);
 	// Spam and trash rules outrank filing rules: a blocked sender is never filed instead.
 	const ordered = [
 		...rules.filter((rule) => rule.action === "spam" || rule.action === "trash"),

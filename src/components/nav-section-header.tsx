@@ -27,8 +27,8 @@ export function useSectionOpen(storageKey: string): [boolean, () => void] {
 export function NavSectionHeader({ label, open, onToggle, children }: { label: string; open: boolean; onToggle: () => void; children?: ReactNode }) {
 	return (
 		<div className="mt-4 flex h-8 shrink-0 items-center justify-between gap-1 px-2.5">
-			<button type="button" onClick={onToggle} aria-expanded={open} className="flex h-8 min-w-0 flex-1 items-center gap-1 text-left text-[13px] font-medium tracking-normal text-fg-secondary transition-colors hover:text-fg max-md:h-11 max-md:text-sm">
-				<ChevronRight className={cn("h-3.5 w-3.5 shrink-0 text-fg-muted transition-transform", open && "rotate-90")} />
+			<button type="button" onClick={onToggle} aria-expanded={open} className="flex h-8 min-w-0 flex-1 items-center gap-1 text-start text-[13px] font-medium tracking-normal text-fg-secondary transition-colors hover:text-fg max-md:h-11 max-md:text-sm">
+				<ChevronRight className={cn("h-3.5 w-3.5 shrink-0 text-fg-muted transition-transform rtl:-scale-x-100", open && "rotate-90")} />
 				<span className="truncate">{label}</span>
 			</button>
 			{children}

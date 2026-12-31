@@ -42,7 +42,7 @@ export function SidebarAside({ children, className }: { children: ReactNode; cla
 				className={clsx(
 					"fixed inset-y-0 start-0 z-[110] w-[min(84vw,296px)] bg-canvas pb-[env(safe-area-inset-bottom)] md:pb-0 min-h-0 min-w-0 transition-transform duration-200 ease-out motion-reduce:transition-none",
 					"md:relative md:z-30 md:w-[var(--sidebar-width)] md:translate-x-0 md:overflow-hidden md:shadow-none",
-					mobileOpen ? "translate-x-0 shadow-flyout" : "-translate-x-full rtl:translate-x-full",
+					mobileOpen ? "translate-x-0 shadow-flyout" : "max-md:-translate-x-full max-md:rtl:translate-x-full",
 					collapsed && "md:pointer-events-none md:opacity-0",
 					className,
 				)}

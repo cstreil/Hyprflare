@@ -426,7 +426,7 @@ export const jmapChanges = sqliteTable(
 	{
 		seq: autoId("seq"),
 		mailboxId: text("mailbox_id").notNull(),
-		objectType: text("object_type", { enum: ["email", "mailbox", "label"] }).notNull(),
+		objectType: text("object_type", { enum: ["email", "mailbox", "label", "mailboxCount"] }).notNull(),
 		objectId: text("object_id").notNull(),
 		threadId: text("thread_id"),
 		// "hidden" marks a message that stopped being visible to everyone but its author (a scheduled send

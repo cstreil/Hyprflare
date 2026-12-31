@@ -70,9 +70,11 @@ export function ComposeForm({
 	const router = useRouter();
 	const { showNotice, openDraftComposer, isCurrentNotice } = useCompose();
 	const { selectedMailbox: activeMailbox, setSelectedMailbox, mailboxes: mailboxOptions } = useSelectedMailbox();
-	const mailboxes = useMailboxSenderOptions(mailboxOptions, mailboxOptions.length > 0);
+	const senderMailboxes = useMailboxSenderOptions(mailboxOptions, mailboxOptions.length > 0);
+	// A read-only shared mailbox cannot send: write from a mailbox that can.
+	const mailboxes = useMemo(() => senderMailboxes.filter((mailbox) => mailbox.permission !== "read_only"), [senderMailboxes]);
 	// With all inboxes shown there is no active one: write from the primary inbox.
-	const selectedMailbox = mailboxes.find((mailbox) => mailbox.id === activeMailbox?.id) ?? activeMailbox ?? mailboxes.find((mailbox) => mailbox.isPrimary) ?? mailboxes[0] ?? null;
+	const selectedMailbox = mailboxes.find((mailbox) => mailbox.id === activeMailbox?.id) ?? mailboxes.find((mailbox) => mailbox.isPrimary) ?? mailboxes[0] ?? null;
 	const [draftId, setDraftId] = useState<string | null>(null);
 	const [saveFailed, setSaveFailed] = useState(false);
 	const [agentRevision, setAgentRevision] = useState<number | null>(null);

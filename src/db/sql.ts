@@ -49,6 +49,20 @@ export function concatText(...parts: Array<SQL | string>): SQL {
 export const matchNothing: SQL = sql`1 = 0`;
 export const matchEverything: SQL = sql`1 = 1`;
 
+/**
+ * `column IN (values)` without binding one parameter per value on SQLite/D1, where a
+ * statement may bind at most 100 parameters. Short lists and MySQL use plain
+ * placeholders; SQLite passes one JSON array to `json_each`, PostgreSQL one JSON
+ * array to `jsonb_array_elements_text`.
+ */
+export function inList(column: AnyColumn | SQL, values: readonly string[]): SQL {
+	if (values.length === 0) return matchNothing;
+	if (values.length <= 80) return sql`${column} IN (${sql.join(values.map((value) => sql`${value}`), sql`, `)})`;
+	if (dialect === "sqlite") return sql`${column} IN (SELECT value FROM json_each(${JSON.stringify(values)}))`;
+	if (dialect === "postgres") return sql`${column} IN (SELECT jsonb_array_elements_text(${JSON.stringify(values)}::jsonb))`;
+	return sql`${column} IN (${sql.join(values.map((value) => sql`${value}`), sql`, `)})`;
+}
+
 /** `ESCAPE` character for `LIKE`: a backslash is an escape inside MySQL string literals, `!` is not. */
 export const LIKE_ESCAPE = "!";
 export const escapeLike = (value: string) => value.replace(/[!%_]/g, "!$&");

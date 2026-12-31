@@ -41,6 +41,8 @@ export type MessageActionTarget = {
 	starred: boolean;
 	folderId: string | null;
 	snoozedUntil: Date | string | null;
+	/** Never-sent draft: it stays private to its author and cannot become sent mail. */
+	privateDraft?: boolean;
 	labels?: string[];
 };
 
@@ -68,10 +70,10 @@ export function snapshotMessageState(message: MessageActionTarget): MessageState
 
 export function getChangedStateFields(previous: MessageStateSnapshot, applied: MessageStateSnapshot): MessageStateField[] {
 	const fields: MessageStateField[] = [];
-	if (previous.status !== applied.status) fields.push("status");
+	// Status and folder together say where a message is: checking or restoring one alone could leave it in two places.
+	if (previous.status !== applied.status || previous.folderId !== applied.folderId) fields.push("status", "folderId");
 	if (previous.read !== applied.read) fields.push("read");
 	if (previous.starred !== applied.starred) fields.push("starred");
-	if (previous.folderId !== applied.folderId) fields.push("folderId");
 	if (previous.snoozedUntil !== applied.snoozedUntil) fields.push("snoozedUntil");
 	if (labelsKey(previous.labels) !== labelsKey(applied.labels)) fields.push("labels");
 	return fields;
@@ -101,6 +103,9 @@ export function getMessageActionPatch(
 				? { patch: { status: "spam", folderId: null } }
 				: { reason: "not_applicable" };
 		case "inbox":
+			// A never-sent draft returns to Drafts; queued (scheduled) mail stays queued.
+			if (message.privateDraft) return { patch: { status: "draft", folderId: null, snoozedUntil: null } };
+			if (message.status === "queued") return { patch: { status: "queued", folderId: null, snoozedUntil: null } };
 			// Outbound mail returns to Sent; marking it received would hide it from every list.
 			return { patch: { status: message.direction === "outbound" ? "sent" : "received", folderId: null, snoozedUntil: null } };
 		case "folder": {
@@ -108,7 +113,7 @@ export function getMessageActionPatch(
 			// Drafts are not mail yet; archive, spam and trash can be filed again. The status
 			// follows the message's direction so sent mail does not land in the Inbox, and a
 			// snooze is kept, as the folder action always did.
-			if (message.status === "draft" || message.status === "template" || !["received", "sent", "archived", "spam", "trash"].includes(message.status)) {
+			if (message.privateDraft || message.status === "draft" || message.status === "template" || !["received", "sent", "archived", "spam", "trash"].includes(message.status)) {
 				return { reason: "not_applicable" };
 			}
 			return { patch: { status: message.direction === "outbound" ? "sent" : "received", folderId: input.folderId } };

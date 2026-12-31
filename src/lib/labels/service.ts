@@ -1,17 +1,20 @@
-import { and, asc, count, eq, inArray, isNull, ne, or } from "drizzle-orm";
+import { and, asc, count, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import type { AppDatabase } from "@/db";
-import { folders, labels, messageLabels, messages, routingRules } from "@/db/schema";
+import { emailClientAccounts, emailClientFolders, emailClientMessages, folders, labels, messageLabels, messages, routingRules } from "@/db/schema";
 import { isMissingTableError, isUniqueConstraintError } from "@/lib/database-errors";
 import { newId } from "@/lib/ids";
 import { selectInBatches } from "@/lib/db-params";
 import { inLabelView } from "./conditions";
 import { DEFAULT_FOLDER_COLOR, FOLDER_COLOR_VALUES } from "@/lib/folders/colors";
-import { folderSiblingKey } from "@/lib/folders/tree";
 import { parseRuleLabelIds } from "@/lib/folders/service";
 import type { RuleUse } from "@/lib/folders/service";
-import { migratedLabelId } from "./migrated";
 import type { Label, LabelChip, LabelCount, LabelErrorCode, LabelUpdate, NewLabel } from "./types";
+
+export const MAX_LABEL_COUNT = 500;
+const MAX_LABEL_NAME = 80;
+const MAX_KEYWORD_LENGTH = 255;
+const FORBIDDEN_KEYWORD_CHARS = /[()\{\]%*"\\]/;
 
 export class LabelError extends Error {
 	constructor(
@@ -44,7 +47,7 @@ export function labelKeyword(name: string): string {
 function normalizeLabelName(value: unknown): string {
 	if (typeof value !== "string") throw new LabelError("name_invalid", "Label name is required");
 	const name = value.trim();
-	if (!name || name.length > 80) throw new LabelError("name_invalid", "Label name must be 1 to 80 characters");
+	if (!name || name.length > MAX_LABEL_NAME) throw new LabelError("name_invalid", `Label name must be 1 to ${MAX_LABEL_NAME} characters`);
 	return name;
 }
 
@@ -58,8 +61,14 @@ function normalizeColor(value: unknown): string {
 
 function normalizeKeyword(value: unknown): string {
 	if (typeof value !== "string") throw new LabelError("name_invalid", "Label keyword is required");
-	const keyword = value.trim();
-	if (!keyword || keyword.startsWith("$") || keyword.length > 191) throw new LabelError("name_invalid", "Invalid label keyword");
+	const keyword = value.trim().toLowerCase();
+	if (!keyword || keyword.startsWith("$") || keyword.length > MAX_KEYWORD_LENGTH || FORBIDDEN_KEYWORD_CHARS.test(keyword)) {
+		throw new LabelError("name_invalid", "Invalid label keyword");
+	}
+	for (let index = 0; index < keyword.length; index += 1) {
+		const code = keyword.charCodeAt(index);
+		if (code < 0x21 || code > 0x7e) throw new LabelError("name_invalid", "Invalid label keyword");
+	}
 	return keyword;
 }
 
@@ -76,7 +85,7 @@ function uniqueKeyword(base: string, taken: Set<string>): string {
 	for (let index = 2; ; index += 1) {
 		const candidate = `${base}-${index}`;
 		if (!taken.has(candidate)) return candidate;
-		if (candidate.length > 191) throw new LabelError("name_invalid", "Label keyword is too long");
+		if (candidate.length > MAX_KEYWORD_LENGTH) throw new LabelError("name_invalid", "Label keyword is too long");
 	}
 }
 
@@ -89,6 +98,7 @@ export async function createLabel(db: AppDatabase, input: NewLabel): Promise<Lab
 	const name = normalizeLabelName(input.name);
 	const color = normalizeColor(input.color);
 	const rows = await mailboxLabels(db, input.mailboxId);
+	if (rows.length >= MAX_LABEL_COUNT) throw new LabelError("too_many", `A mailbox can have at most ${MAX_LABEL_COUNT} labels`);
 	if (rows.some((row) => sameName(row.name, name))) throw new LabelError("name_taken", "A label with that name already exists");
 	const takenKeywords = new Set(rows.map((row) => row.keyword));
 	let keyword: string;
@@ -330,58 +340,57 @@ export const countInboxLabels = countLabels;
  * published plugins (external accounts) call this to mean "put the mail in
  * this folder"; only archived mail without a folder qualifies, so a message
  * that is already in the inbox, a system folder or another folder never moves.
+ *
+ * Only messages the external accounts plugin itself filed into this folder's
+ * IMAP path are touched, and they always become `received` in the folder. The
+ * published push code sends `sent` mail to the server's Sent folder, so keeping
+ * an outbound message `sent` here would move it away from its folder on the
+ * server. A deleted folder is never recreated.
  */
 export async function applyFolderLabel(db: AppDatabase, mailboxId: string, threadKey: string, folderId: string): Promise<void> {
 	try {
-		let [folder] = await db.select({ id: folders.id, mailboxId: folders.mailboxId }).from(folders).where(and(eq(folders.id, folderId), eq(folders.mailboxId, mailboxId))).limit(1);
-		if (!folder) {
-			// A folder of an external account from before the split has a label twin; restore it as a folder.
-			const candidates = await db
-				.select()
-				.from(labels)
-				.where(and(
-					inArray(labels.id, [...new Set([folderId, migratedLabelId(folderId)])]),
-					eq(labels.mailboxId, mailboxId),
-				));
-			const label = candidates.find((candidate) => candidate.id === folderId) ?? candidates[0];
-			if (!label) return;
-			await db.insert(folders).values({
-				id: folderId,
-				userId: label.userId,
-				mailboxId: label.mailboxId,
-				name: label.name,
-				color: label.color,
-				parentId: null,
-				siblingKey: folderSiblingKey(null, label.name),
-				sortOrder: 0,
-			}).onConflictDoNothing();
-			[folder] = await db.select({ id: folders.id, mailboxId: folders.mailboxId }).from(folders).where(eq(folders.id, folderId)).limit(1);
-			if (!folder) return;
+		const [folder] = await db.select({ id: folders.id }).from(folders).where(and(eq(folders.id, folderId), eq(folders.mailboxId, mailboxId))).limit(1);
+		if (!folder) return;
+		let folderPath: string | null = null;
+		let pluginTables = false;
+		try {
+			const [mapping] = await db
+				.select({ path: emailClientFolders.path })
+				.from(emailClientFolders)
+				.innerJoin(emailClientAccounts, eq(emailClientAccounts.id, emailClientFolders.accountId))
+				.where(and(eq(emailClientFolders.folderId, folderId), eq(emailClientAccounts.mailboxId, mailboxId)))
+				.limit(1);
+			pluginTables = true;
+			if (!mapping) return;
+			folderPath = mapping.path;
+		} catch (error) {
+			if (!isMissingTableError(error)) throw error;
 		}
-		const ids = await db
-			.select({ id: messages.id, direction: messages.direction })
-			.from(messages)
-			.where(and(
-				eq(messages.mailboxId, mailboxId),
-				eq(messages.status, "archived"),
-				isNull(messages.folderId),
-				eq(messages.privateDraft, false),
-				or(eq(messages.threadId, threadKey), eq(messages.id, threadKey)),
-			));
-		for (const chunk of [ids.filter((row) => row.direction === "outbound"), ids.filter((row) => row.direction !== "outbound")]) {
-			if (chunk.length === 0) continue;
-			const status = chunk[0].direction === "outbound" ? "sent" : "received";
-			for (let offset = 0; offset < chunk.length; offset += 90) {
-				const chunkIds = chunk.slice(offset, offset + 90).map((row) => row.id);
-				await db.update(messages)
-					.set({ folderId, status })
-					.where(and(
-						inArray(messages.id, chunkIds),
-						eq(messages.mailboxId, mailboxId),
-						eq(messages.status, "archived"),
-						isNull(messages.folderId),
-					));
-			}
+		const conditions = [
+			eq(messages.mailboxId, mailboxId),
+			eq(messages.status, "archived"),
+			isNull(messages.folderId),
+			eq(messages.privateDraft, false),
+			or(eq(messages.threadId, threadKey), eq(messages.id, threadKey))!,
+		];
+		if (pluginTables && folderPath !== null) {
+			conditions.push(sql`exists (
+				select 1 from ${emailClientMessages} em
+				inner join ${emailClientAccounts} ea on ea.id = em.account_id
+				where em.message_id = ${messages.id} and em.folder_path = ${folderPath} and ea.mailbox_id = ${mailboxId}
+			)`);
+		}
+		const ids = await db.select({ id: messages.id }).from(messages).where(and(...conditions));
+		for (let offset = 0; offset < ids.length; offset += 90) {
+			const chunkIds = ids.slice(offset, offset + 90).map((row) => row.id);
+			await db.update(messages)
+				.set({ folderId, status: "received" })
+				.where(and(
+					inArray(messages.id, chunkIds),
+					eq(messages.mailboxId, mailboxId),
+					eq(messages.status, "archived"),
+					isNull(messages.folderId),
+				));
 		}
 	} catch (error) {
 		if (isMissingTableError(error)) return;

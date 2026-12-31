@@ -1,9 +1,10 @@
-import { eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import type { AppDatabase } from "@/db";
-import { folders, mailboxes, messages, routingRules } from "@/db/schema";
-import { isUniqueConstraintError } from "@/lib/database-errors";
+import { schemaDialect } from "@/db/dialect";
+import { emailClientFolders, emailClientMessages, folders, mailboxes, messages, routingRules } from "@/db/schema";
+import { isMissingTableError, isUniqueConstraintError } from "@/lib/database-errors";
 import { newId } from "@/lib/ids";
-import { DEFAULT_FOLDER_COLOR, FOLDER_COLOR_VALUES } from "./colors";
+import { FOLDER_COLOR_VALUES } from "./colors";
 import { folderSiblingKey, subtreeIds } from "./tree";
 import type { Folder, FolderErrorCode, FolderUpdate, NewFolder } from "./types";
 
@@ -43,8 +44,9 @@ function normalizeName(value: unknown): string {
 	return name;
 }
 
+/** A folder colour is optional: empty means the person chose none, so the icon keeps the navigation colour. */
 function normalizeColor(value: unknown): string {
-	if (value === undefined || value === null || value === "") return DEFAULT_FOLDER_COLOR;
+	if (value === undefined || value === null || value === "") return "";
 	if (typeof value !== "string" || !FOLDER_COLOR_VALUES.includes(value as (typeof FOLDER_COLOR_VALUES)[number])) {
 		throw new FolderError("name_invalid", "Invalid folder color");
 	}
@@ -197,6 +199,53 @@ async function updateFolderRow(
 ): Promise<boolean> {
 	const { name, color, parentId, siblingKey, sortOrder } = values;
 	const depthCap = MAX_FOLDER_DEPTH + 1;
+	if (schemaDialect() === "mysql") {
+		// MySQL rejects a subquery that reads the updated table directly (error 1093), so every
+		// read of `folders` goes through a derived table. MariaDB has the same syntax.
+		const siblings = sql`NOT EXISTS (SELECT 1 FROM (SELECT id, mailbox_id, sibling_key FROM folders) f WHERE f.mailbox_id = ${mailboxId} AND f.id <> ${id} AND f.sibling_key = ${siblingKey})`;
+		const parentExists = parentId === null ? sql`` : sql`AND EXISTS (SELECT 1 FROM (SELECT id, mailbox_id FROM folders) p WHERE p.id = ${parentId} AND p.mailbox_id = ${mailboxId})`;
+		const checks = sql`EXISTS (
+			SELECT 1 FROM (
+				WITH RECURSIVE
+					snap AS (SELECT id, parent_id, mailbox_id FROM folders),
+					ancestors(id, depth) AS (
+						SELECT id, 1 FROM snap WHERE id = ${parentId} AND mailbox_id = ${mailboxId}
+						UNION ALL
+						SELECT p.id, ancestors.depth + 1 FROM snap p JOIN ancestors ON p.id = (SELECT parent_id FROM snap WHERE id = ancestors.id)
+						WHERE p.mailbox_id = ${mailboxId} AND ancestors.depth < ${depthCap}
+					),
+					descendants(id, depth) AS (
+						SELECT id, 1 FROM snap WHERE id = ${id}
+						UNION ALL
+						SELECT c.id, descendants.depth + 1 FROM snap c JOIN descendants ON c.parent_id = descendants.id
+						WHERE c.mailbox_id = ${mailboxId} AND descendants.depth < ${depthCap}
+					)
+				SELECT 1 AS ok
+				WHERE NOT EXISTS (SELECT 1 FROM ancestors WHERE id = ${id})
+					AND (SELECT COALESCE(MAX(depth), 0) FROM ancestors) + (SELECT COALESCE(MAX(depth), 1) FROM descendants) <= ${MAX_FOLDER_DEPTH}
+			) checks WHERE checks.ok = 1
+		)`;
+		const mysqlQuery = parentId === null
+			? sql`
+				UPDATE folders SET parent_id = NULL, name = ${name}, color = ${color}, sibling_key = ${siblingKey}, sort_order = ${sortOrder}
+				WHERE id = ${id} AND mailbox_id = ${mailboxId}
+					AND ${checks}
+					AND ${siblings}
+			`
+			: sql`
+				UPDATE folders SET parent_id = ${parentId}, name = ${name}, color = ${color}, sibling_key = ${siblingKey}, sort_order = ${sortOrder}
+				WHERE id = ${id} AND mailbox_id = ${mailboxId}
+					${parentExists}
+					AND ${checks}
+					AND ${siblings}
+			`;
+		const mysqlResult: unknown = await db.run(mysqlQuery);
+		if (mysqlResult && typeof mysqlResult === "object") {
+			if ("meta" in mysqlResult && mysqlResult.meta && typeof mysqlResult.meta === "object" && "changes" in mysqlResult.meta) return Number(mysqlResult.meta.changes) > 0;
+			if ("rowsAffected" in mysqlResult) return Number(mysqlResult.rowsAffected) > 0;
+		}
+		return false;
+	}
 	const siblings = sql`NOT EXISTS (SELECT 1 FROM folders f WHERE f.mailbox_id = ${mailboxId} AND f.id <> ${id} AND f.sibling_key = ${siblingKey})`;
 	const query = parentId === null
 		? sql`
@@ -295,13 +344,14 @@ export async function updateFolder(db: AppDatabase, id: string, patch: FolderUpd
 	if (rows.some((row) => row.id !== id && (row.parentId ?? null) === parentId && sameName(row.name, name))) {
 		throw new FolderError("name_taken", "A folder with that name already exists here");
 	}
+	const siblingKey = folderSiblingKey(parentId, name);
 	let changed: boolean;
 	try {
 		changed = await updateFolderRow(db, id, existing.mailboxId, {
 			name,
 			color,
 			parentId,
-			siblingKey: folderSiblingKey(parentId, name),
+			siblingKey,
 			sortOrder,
 		});
 	} catch (error) {
@@ -309,6 +359,46 @@ export async function updateFolder(db: AppDatabase, id: string, patch: FolderUpd
 		throw error;
 	}
 	if (!changed) throw await folderUpdateError(db, id, parentId, name);
+	if (schemaDialect() === "postgres") {
+		// Under read committed two moving statements can each see the old tree. Re-read after
+		// the write and undo our move when the other transaction closed a loop or a path got too deep.
+		const fresh = await mailboxFolders(db, existing.mailboxId);
+		const seen = new Set<string>([id]);
+		let parentCursor = fresh.find((row) => row.id === id)?.parentId ?? null;
+		let ancestors = 0;
+		let loop = false;
+		while (parentCursor) {
+			if (seen.has(parentCursor)) {
+				loop = true;
+				break;
+			}
+			const row = fresh.find((candidate) => candidate.id === parentCursor);
+			if (!row) break;
+			seen.add(row.id);
+			ancestors += 1;
+			parentCursor = row.parentId ?? null;
+		}
+		const problem = loop ? "loop" : ancestors + subtreeDepth(fresh, id) > MAX_FOLDER_DEPTH ? "too_deep" : null;
+		if (problem) {
+			await db.update(folders)
+				.set({
+					name: existing.name,
+					color: existing.color,
+					parentId: existing.parentId,
+					siblingKey: folderSiblingKey(existing.parentId, existing.name),
+					sortOrder: existing.sortOrder,
+				})
+				.where(and(
+					eq(folders.id, id),
+					eq(folders.mailboxId, existing.mailboxId),
+					parentId === null ? isNull(folders.parentId) : eq(folders.parentId, parentId),
+					eq(folders.siblingKey, siblingKey),
+				));
+			throw problem === "loop"
+				? new FolderError("loop", "A folder cannot be moved into its own subtree")
+				: new FolderError("too_deep", `Folders can be nested at most ${MAX_FOLDER_DEPTH} levels deep`);
+		}
+	}
 	const [updated] = await db.select(selectFolder).from(folders).where(eq(folders.id, id)).limit(1);
 	if (!updated) throw new FolderError("not_found", "Folder not found");
 	return updated;
@@ -339,6 +429,16 @@ export async function deleteFolder(db: AppDatabase, id: string, options: { mailT
 	let moved = 0;
 	for (let offset = 0; offset < ids.length; offset += 90) {
 		const chunk = ids.slice(offset, offset + 90);
+		try {
+			await db.update(emailClientFolders).set({ folderId: null }).where(inArray(emailClientFolders.folderId, chunk));
+		} catch (error) {
+			if (!isMissingTableError(error)) throw error;
+		}
+		try {
+			await db.update(emailClientMessages).set({ folderId: null }).where(inArray(emailClientMessages.folderId, chunk));
+		} catch (error) {
+			if (!isMissingTableError(error)) throw error;
+		}
 		const updated = await db
 			.update(messages)
 			.set({ status, folderId: null })

@@ -138,10 +138,43 @@ test("Takeout Gmail labels in Inbox stay labels; outside Inbox the first custom 
 	assert.equal(labelRows.find((row) => row.name === "Rechnungen").message_id, sqlite.prepare("SELECT id FROM messages WHERE subject = 'Archived'").get().id);
 });
 
+test("import keeps mail in the archive with the path as a label when its folder cannot be created", async (t) => {
+	const { sqlite } = await setup(t);
+	const deep = Array.from({ length: 11 }, (_, index) => `L${index}`).join("/");
+	const longName = "L".repeat(81);
+	const tooMany = "Over limit";
+	const insertFolder = sqlite.prepare("INSERT INTO folders (id, user_id, mailbox_id, name, color, parent_id, sort_order, sibling_key, created_at) VALUES (?, 'owner', 'mb2', ?, '#2563eb', NULL, 0, ?, ?)");
+	for (let index = 0; index < 250; index += 1) insertFolder.run(`limit-${index}`, `Folder ${index}`, `limit-${index}`, index + 1);
+	const files = [
+		["deep.eml", rawEml(["From: a@example.test", "To: owner@example.test", "Subject: Deep", "Message-ID: <deep@example.test>", `X-Hyprflare-Folder: ${deep}`])],
+		["long.eml", rawEml(["From: a@example.test", "To: owner@example.test", "Subject: Long", "Message-ID: <long@example.test>", `X-Hyprflare-Folder: ${longName}`])],
+		["limit.eml", rawEml(["From: a@example.test", "To: owner@example.test", "Subject: Limit", "Message-ID: <limit@example.test>", `X-Hyprflare-Folder: ${tooMany}`])],
+	];
+	for (const [name, bytes] of files) {
+		const mailbox = name === "limit.eml" ? "mb2" : "mb";
+		const result = await upload(mailbox, [[name, bytes]]);
+		assert.equal(result.status, 200, name);
+		assert.equal(result.body.errors.length, 0, `${name}: ${JSON.stringify(result.body)}`);
+		assert.equal(result.body.imported, 1, name);
+		const row = sqlite.prepare("SELECT id, status, folder_id FROM messages WHERE subject = ?").get(name.replace(".eml", "").replace(/^./, (c) => c.toUpperCase()));
+		assert.deepEqual({ status: row.status, folder_id: row.folder_id }, { status: "archived", folder_id: null }, name);
+		const labels = sqlite.prepare("SELECT l.name FROM labels l JOIN message_labels ml ON ml.label_id = l.id WHERE ml.message_id = ?").all(row.id).map((label) => label.name);
+		if (name === "long.eml") assert.deepEqual(labels, ["L".repeat(80)], "a long path is kept as a truncated label");
+		else assert.ok(labels.length > 0, `${name} keeps its path as a label`);
+	}
+});
+
 test("IMAP and provider folder paths create nested folders and file mail into them", async (t) => {
 	const { env, db, sqlite } = await setup(t);
 	const eml = rawEml(["From: c@example.test", "To: owner@example.test", "Subject: Provider", "Message-ID: <provider@example.test>"]);
 	sqlite.exec("UPDATE domains SET receiving_provider = 'imap' WHERE id = 'd1'");
+	// An external-accounts install has its plugin tables, but the folder created by this import has no
+	// email_client_folders mapping; the imported row must still be filed into it directly.
+	sqlite.exec(`
+		CREATE TABLE email_client_accounts (id text PRIMARY KEY, mailbox_id text) ;
+		CREATE TABLE email_client_folders (id text PRIMARY KEY, account_id text, path text, folder_id text);
+		INSERT INTO email_client_accounts VALUES ('acct-1', 'mb');
+	`);
 	const imported = await app.importProviderMessage(env, "imap", {
 		raw: eml.buffer,
 		folder: "Projects/2026",
@@ -157,6 +190,7 @@ test("IMAP and provider folder paths create nested folders and file mail into th
 	assert.equal(year.parent_id, projects.id);
 	const message = sqlite.prepare("SELECT status, folder_id, direction FROM messages WHERE provider_message_id = '<provider@example.test>'").get();
 	assert.equal(message.folder_id, year.id);
+	assert.equal(message.status, "received");
 	assert.equal(message.direction, "inbound");
 	assert.deepEqual(app.placeOf({ status: message.status, folderId: message.folder_id }), { kind: "folder", folderId: year.id });
 

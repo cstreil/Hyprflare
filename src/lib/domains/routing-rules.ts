@@ -5,6 +5,7 @@ import { domains, mailboxes, routingRules } from "@/db/schema";
 import type { SessionUser } from "@/lib/auth/types";
 import { getMailboxAccessLevel, listAccessibleMailboxes } from "@/lib/mailboxes/access";
 import { canManageDomains } from "@/lib/auth/admin";
+import { selectRoutingRules } from "@/lib/email/routing";
 
 export type DomainRuleInput = {
 	domainId: string;
@@ -22,11 +23,11 @@ export type DomainRuleInput = {
 };
 
 export async function listDomainRules(db: AppDatabase, domainId: string) {
-	return db
-		.select()
-		.from(routingRules)
-		.where(and(eq(routingRules.domainId, domainId), eq(routingRules.scope, "domain")))
-		.orderBy(desc(routingRules.priority), asc(routingRules.createdAt));
+	return selectRoutingRules(
+		db,
+		and(eq(routingRules.domainId, domainId), eq(routingRules.scope, "domain")),
+		[desc(routingRules.priority), asc(routingRules.createdAt)],
+	);
 }
 
 export async function getManagedDomainMailbox(

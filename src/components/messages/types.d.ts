@@ -15,6 +15,12 @@ export type MessageFolderConfig = {
 	folderId?: string;
 	/** When set, the list is all mail of the conversations carrying this label, except Trash, Spam and drafts. */
 	labelId?: string;
+	/** On a folder page: the parent folder, for the link back up the tree. */
+	parentId?: string | null;
+	/** Full path of the parent folder, shown in the parent link. */
+	parentPath?: string;
+	/** On a folder page: the direct subfolders, listed as links when the folder is empty. */
+	subfolders?: Array<{ id: string; name: string }>;
 	icon: LucideIcon;
 	/** Colour of the icon beside the title; labels only. */
 	iconColor?: string;
@@ -47,6 +53,16 @@ export type MessageListRowProps = {
 	selecting?: boolean;
 	/** The Alle / Ungelesen / Markiert filter of the list, kept in detail hrefs. */
 	filter?: MessageListFilter;
+	/** Folder name or path shown on this row where mail can be in several folders (search, label, starred). */
+	folderPlace?: string;
+	/** Opens the move dialog for the messages the row stands for. */
+	onMoveTo?: (messageIds: string[]) => void;
+	/** Opens the labels dialog for the messages the row stands for. */
+	onOpenLabels?: (messageIds: string[]) => void;
+	/** Full access to the mailbox: move, archive, trash, snooze and delete. Defaults to true. */
+	canManage?: boolean;
+	/** send_on_behalf or more: labels and star. Defaults to true. */
+	canLabel?: boolean;
 };
 
 export type RowMessageAction = "archive" | "trash" | "read" | "unread" | "inbox" | "delete";
@@ -63,6 +79,10 @@ export type MessageListRowActionsProps = {
 	/** Where "Move to ..." would send this message; undefined hides the action (Promotions off, no full access, wrong folder). */
 	promotionTarget?: "promotions" | "inbox";
 	onPromotionMove?: () => void;
+	/** Opens the move dialog for this row's messages. */
+	onMoveTo?: (messageIds: string[]) => void;
+	/** Opens the labels dialog for this row's messages. */
+	onOpenLabels?: (messageIds: string[]) => void;
 };
 
 export type MessageFolderPageProps = {
@@ -96,6 +116,12 @@ export type BulkMessageToolbarProps = {
 	pending: boolean;
 	/** Folder being listed; archived, spam and trash offer a way back instead of the same move. */
 	folder?: MessageFolder;
+	/** The messages the selection stands for; the move and label dialogs act on them. */
+	selectedIds?: string[];
+	/** Opens the move dialog instead of a plain folder submenu. */
+	onOpenMove?: (messageIds: string[]) => void;
+	/** Opens the labels dialog for the selection. */
+	onOpenLabels?: (messageIds: string[]) => void;
 };
 
 export type SelectedMessage = Pick<Message, "id" | "read" | "threadMessageIds" | "inboundMessageIds">;

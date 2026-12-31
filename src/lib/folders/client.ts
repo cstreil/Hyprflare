@@ -11,7 +11,15 @@ let epoch = 0;
 let sessionEpoch = 0;
 let listenersInstalled = false;
 
-export type FolderListResponse = { folders?: unknown[]; error?: string };
+export type FolderListResponse = { folders?: unknown[]; error?: string; code?: string };
+
+/** The folder API refused a folder; `code` is the service's error code (`too_many`, `too_deep`, `name_invalid`, ...). */
+export class FolderRequestError extends Error {
+	constructor(message: string, readonly code?: string) {
+		super(message);
+		this.name = "FolderRequestError";
+	}
+}
 
 export type ClientFolder = {
 	id: string;
@@ -59,7 +67,7 @@ export async function ensureFolderPathViaApi(mailboxId: string, segments: string
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ mailboxId, name, parentId }),
 			});
-			const body = (await response.json().catch(() => ({}))) as Partial<ClientFolder> & { error?: unknown };
+			const body = (await response.json().catch(() => ({}))) as Partial<ClientFolder> & { error?: unknown; code?: unknown };
 			if (!response.ok || !body.id) {
 				if (response.status === 409) {
 					invalidateFolderCache();
@@ -71,7 +79,10 @@ export async function ensureFolderPathViaApi(mailboxId: string, segments: string
 						continue;
 					}
 				}
-				throw new Error(typeof body.error === "string" ? body.error : `Unable to create folder ${name}`);
+				throw new FolderRequestError(
+					typeof body.error === "string" ? body.error : `Unable to create folder ${name}`,
+					typeof body.code === "string" ? body.code : undefined,
+				);
 			}
 			found = { id: body.id, name: body.name ?? name, parentId, color: body.color };
 			folders = [...folders, found];

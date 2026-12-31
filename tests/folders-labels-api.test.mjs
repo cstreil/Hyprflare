@@ -154,6 +154,12 @@ test("labels API creates unique keywords, updates, deletes and reports rules it 
 	const conflict = await json(app.label, "PATCH", `/api/labels/${second.body.id}`, { keyword: first.body.keyword }, second.body.id);
 	assert.equal(conflict.status, 409);
 	assert.equal(conflict.body.code, "keyword_taken");
+	const invalidKeyword = await json(app.label, "PATCH", `/api/labels/${second.body.id}`, { keyword: "Bad Keyword" }, second.body.id);
+	assert.equal(invalidKeyword.status, 400);
+	assert.equal(invalidKeyword.body.code, "name_invalid");
+	const mixedCase = await json(app.label, "PATCH", `/api/labels/${second.body.id}`, { keyword: "MiXeD" }, second.body.id);
+	assert.equal(mixedCase.status, 200);
+	assert.equal(mixedCase.body.keyword, "mixed");
 	const renamed = await json(app.label, "PATCH", `/api/labels/${first.body.id}`, { name: "Rechnungen Juli", sortOrder: 3 }, first.body.id);
 	assert.equal(renamed.status, 200);
 	assert.equal(renamed.body.name, "Rechnungen Juli");
@@ -241,6 +247,19 @@ test("send-on-behalf can add and remove labels and undo restores them, without m
 	assert.equal(unknown.status, 404);
 	const tooMany = await json(app.messageLabels, "POST", "/api/messages/labels", { messageIds: Array.from({ length: 101 }, (_, index) => `m${index}`), add: ["l1"] });
 	assert.equal(tooMany.status, 400);
+});
+
+test("bulk move to the inbox restores private drafts to Drafts and leaves scheduled mail queued", async (t) => {
+	const { sqlite } = await setup(t, { permission: "full_access", user: "admin" });
+	sqlite.exec(`
+		INSERT INTO messages (id, user_id, mailbox_id, direction, from_addr, to_addr, subject, status, private_draft, created_at) VALUES
+			('i-draft', 'admin', 'mb-team', 'outbound', 'team@example.com', 'a@example.net', 'Draft', 'trash', 1, 1),
+			('i-scheduled', 'admin', 'mb-team', 'outbound', 'team@example.com', 'a@example.net', 'Scheduled', 'queued', 0, 2);
+	`);
+	const result = await json(app.bulk, "POST", "/api/messages/bulk", { messageIds: ["i-draft", "i-scheduled"], action: "inbox" });
+	assert.equal(result.status, 200);
+	assert.equal(sqlite.prepare("SELECT status FROM messages WHERE id = 'i-draft'").get().status, "draft");
+	assert.equal(sqlite.prepare("SELECT status FROM messages WHERE id = 'i-scheduled'").get().status, "queued");
 });
 
 test("bulk folder moves take only filed, sent, archived, spam and trashed mail, never unsent mail", async (t) => {

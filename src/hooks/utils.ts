@@ -42,7 +42,7 @@ export function getMessageQueryParams(
 	params.set("timeZone", getUserTimeZone());
 
 	// The page of a label lists its mail wherever it is filed.
-	if (folder === "inbox" && !filters?.anyFolder) {
+	if (folder === "inbox" && !folderId && !filters?.anyFolder) {
 		params.set("direction", "inbound");
 		params.set("status", "received");
 	}

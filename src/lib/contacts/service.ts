@@ -216,7 +216,7 @@ export async function blockContact(env: CloudflareEnv, input: BlockContactInput)
 
 	const blockRuleId = `block:${input.mailboxId}:${email}`;
 	const [existingRule] = await db
-		.select()
+		.select({ id: routingRules.id })
 		.from(routingRules)
 		.where(
 			and(

@@ -81,7 +81,7 @@ Nothing happens until you press **Approve**. Permissions are checked again then.
 | `star_emails` | Star or unstar up to 20 emails |
 | `snooze_emails` | Snooze inbox emails or end a snooze |
 | `move_to_folder` | Move emails into a custom folder |
-| `label_emails` | Add or remove labels on up to 20 emails; mail stays where it is |
+| `label_emails` | Add or remove labels on up to 20 emails; mail stays where it is. Replaces `set_conversation_label` from earlier releases |
 | `set_follow_up` | Set (1–30 days) or remove a reminder |
 | `create_inbox_rule` | File future mail into a folder and/or add labels, or move it to Spam or Trash (no forward or reject) |
 | `unsubscribe_sender` | Unsubscribe; web-page-only lists give you a link |

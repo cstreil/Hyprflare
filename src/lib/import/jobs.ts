@@ -371,6 +371,7 @@ async function runFileChunk(env: CloudflareEnv, job: JobRow): Promise<Chunk> {
 		mailboxId: job.mailboxId,
 		destination: parseImportDestination(spec.destination),
 		messages,
+		trustHeaders: true,
 	});
 	const next = cursor.batch + 1;
 	return { result, cursor: { batch: next }, totalDelta: 0, done: next >= spec.batches, consumedKey: key };
@@ -425,6 +426,8 @@ async function runImapChunk(
 				mailboxId: job.mailboxId,
 				destination: parseImportDestination(source.destination),
 				messages: fetched.messages,
+				// IMAP flags are authoritative; a stranger's Status or X-Hyprflare-* headers are not.
+				trustHeaders: false,
 			})
 		: empty;
 

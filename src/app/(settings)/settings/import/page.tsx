@@ -17,6 +17,7 @@ import { ImportJobs } from "@/components/settings/import-jobs";
 import { importMessageFiles } from "@/components/settings/import-messages-utils";
 import { TakeoutDataImport } from "@/components/settings/takeout-data-import";
 import { TakeoutImport } from "@/components/settings/takeout-import";
+import { ImportFolderTarget } from "@/components/settings/import-folder-target";
 import type {
   ImapFormState,
   ImportSourceItem,
@@ -65,6 +66,7 @@ export default function SettingsImportPage({ embedded = false }: { embedded?: bo
   const sourceLabel = (source: ImportSourceItem) => source.sourceSection ? t(SECTION_LABEL_KEYS[source.sourceSection]) : source.label;
   const { selectedMailbox } = useSelectedMailbox();
   const [activeTab, setActiveTab] = useState<ImportTab>("file");
+  const [targetFolder, setTargetFolder] = useState("");
   const [selectedSections, setSelectedSections] =
     useState<ImportSourceSection[]>(defaultSections);
   const [sourceDropdownOpen, setSourceDropdownOpen] = useState(false);
@@ -99,6 +101,7 @@ export default function SettingsImportPage({ embedded = false }: { embedded?: bo
 
   async function getDestination(source: ImportSourceItem, delimiter = "/"): Promise<string> {
     if (!selectedMailbox?.id) throw new Error(t("importPage.selectMailboxFirst"));
+    if (targetFolder) return targetFolder;
     return ensureImportDestination(selectedMailbox.id, source, delimiter);
   }
 
@@ -271,6 +274,7 @@ export default function SettingsImportPage({ embedded = false }: { embedded?: bo
                       {t("importPage.othersNote")}
                     </p>
                   )}
+                  <ImportFolderTarget mailboxId={selectedMailbox?.id} value={targetFolder} onChange={setTargetFolder} />
                   <div className="flex justify-end">
                   <Button
                     type="submit"
@@ -400,6 +404,7 @@ export default function SettingsImportPage({ embedded = false }: { embedded?: bo
                       />
                     </SettingRow>
                   </div>
+                  <ImportFolderTarget mailboxId={selectedMailbox?.id} value={targetFolder} onChange={setTargetFolder} />
                   <p className="rounded-lg border border-neutral-200 bg-neutral-50 px-4 py-3 text-xs leading-5 text-neutral-500">
                     {t("importPage.imapNote")} <InfoHint text={t("importPage.imapNoteInfo")} />
                   </p>

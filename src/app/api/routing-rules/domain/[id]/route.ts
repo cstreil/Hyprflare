@@ -17,6 +17,7 @@ import { getSessionTokenFromRequestHeaders } from "@/lib/auth/session";
 import { authorizeSecurityChange } from "@/lib/auth/webauthn/authorize";
 import { authError } from "@/lib/http/auth-error";
 import { forwardTargetChanged, isExternalForwardTarget } from "@/lib/routing/forward-proof";
+import { selectRoutingRules } from "@/lib/email/routing";
 import { recordActivity } from "@/lib/activity/record";
 
 /** Loads a domain-scope rule the caller is allowed to administer. */
@@ -27,11 +28,7 @@ async function loadRule(request: Request, id: string) {
 	if (!hasValidSessionMutationOrigin(request)) return { error: NextResponse.json({ error: "Invalid origin" }, { status: 403 }) } as const;
 	const user = auth.user;
 	const db = getDb(env);
-	const [rule] = await db
-		.select()
-		.from(routingRules)
-		.where(and(eq(routingRules.id, id), eq(routingRules.scope, "domain")))
-		.limit(1);
+	const [rule] = await selectRoutingRules(db, and(eq(routingRules.id, id), eq(routingRules.scope, "domain")), [], 1);
 	if (!rule) {
 		return { error: NextResponse.json({ error: "Rule not found" }, { status: 404 }) } as const;
 	}

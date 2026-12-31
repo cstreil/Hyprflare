@@ -130,7 +130,7 @@ Every message is in one place: a system folder (Inbox, Sent, Drafts, Archive, Sp
 | `PATCH /api/folders/:id` | `{ name?, parentId?, color?, sortOrder? }` | Rename, move or reorder; moves cannot create loops or pass 10 levels |
 | `DELETE /api/folders/:id` | `{ mailTo }` (`archive` or `trash`, default `archive`) | Delete the folder and its subfolders; their mail moves to the chosen system folder |
 | `GET /api/labels?mailboxId=` | | `{ labels: [{ id, mailboxId, name, color, keyword, sortOrder }] }` |
-| `POST /api/labels` | `{ mailboxId, name, color?, keyword? }` | Create a label; its keyword is made from the name once |
+| `POST /api/labels` | `{ mailboxId, name, color?, keyword? }` | Create a label; its keyword is made from the name once, or given as a lowercase JMAP keyword; at most 500 labels per mailbox |
 | `PATCH /api/labels/:id` | `{ name?, color?, keyword?, sortOrder? }` | Rename, recolor or set order; a rename keeps the keyword |
 | `DELETE /api/labels/:id` | | Delete a label and take it off its messages |
 | `POST /api/messages/labels` | `{ messageIds, add?, remove? }` | Add/remove labels on 1 to 100 messages; answers with `{ ok, action: "label", applied, skipped, undoToken }` like `/api/messages/actions` |
@@ -143,7 +143,7 @@ Errors are `{ error, code }` with `400`, `404` or `409`: `name_invalid`, `name_t
 - **Lists.** `GET /api/messages` accepts `folderId=` for a real folder and `labelId=` for a label's mail wherever it is filed (not Trash, Spam or drafts). They combine with `filter=unread|starred`, `q=`, `group=thread`, paging and totals. Rows carry `folderId` and `labels: [{ id, name, color }]`; a grouped conversation row carries the labels of all messages it stands for.
 - **Counts.** `GET /api/messages/counts` returns `customFolders: { [folderId]: { total, unread } }` for each folder's own mail and `labels: { [labelId]: { total, unread } }`, each computed in one grouped query.
 - **Rules.** `POST`/`PATCH /api/routing-rules` accept `folderId` and `labelIds` (both may be set) besides the old `destination`. Spam and trash rules are evaluated before folder/label rules, so blocking a sender is never overridden by a filing rule. `GET /api/routing-rules` returns `labelIds` as an array.
-- **Export and import.** `GET /api/export/messages?mailboxId=` writes `X-Hyprflare-Folder` (folder path) and `X-Hyprflare-Labels` (quoted comma list), together with `Status` and `X-Hyprflare-Starred` for read/star state. `POST /api/import/messages` reads them back: a folder path creates nested folders, labels are created when missing, and Takeout/IMAP/EML paths create nested folders using `/` or the IMAP server's delimiter for Takeout and IMAP/Gmail labels.
+- **Export and import.** `GET /api/export/messages?mailboxId=` writes `X-Hyprflare-Folder` (folder path) and `X-Hyprflare-Labels` (quoted comma list), together with `Status` and `X-Hyprflare-Starred` for read/star state. `POST /api/import/messages` reads them back: a folder path creates nested folders, labels are created when missing, and Takeout/IMAP/EML paths create nested folders using `/` or the IMAP server's delimiter for Takeout and IMAP/Gmail labels. When a folder cannot be created (250-folder limit, more than 10 levels, or a name over 80 characters), the message goes to Archive and the path becomes a label. These export headers are trusted only for files the person uploads; connector delivery, IMAP import and normal incoming mail ignore them.
 - **v1 messages.** `GET /api/v1/messages` accepts `folderId=` and `labelId=`, uses the same `q=` syntax (`in:`, `label:`), and returns rows with `labels`.
 
 ## Domain management
@@ -276,7 +276,7 @@ Open **Booking** to create an event type: name, link, duration, location, weekda
 
 ## JMAP
 
-**JMAP** is an open protocol for mail apps (RFC 8620, 8621).
+**JMAP** is an open protocol for mail apps (RFC 8620, 8621). For client authors, every behaviour, limit and example is described in [JMAP clients](jmap-clients.md).
 
 1. Create an app password under **Settings → App passwords** and pick mailboxes ([security](security.md#app-passwords)).
 2. Point the client to `/.well-known/jmap`. A GET without credentials redirects to `/jmap/session`; a GET with credentials returns the session there. The discovery URL also accepts JMAP POST requests and OPTIONS preflights. If the client asks for a full session URL, copy it from **Settings → App passwords**.
@@ -284,56 +284,59 @@ Open **Booking** to create an event type: name, link, duration, location, weekda
 
 **Use HTTPS.** Plain HTTP works but exposes the key.
 
-The account ID is your user ID. Each Mailflare mailbox appears as a root Mailbox (its id is the Mailflare mailbox id) with the `inbox`, `drafts`, `sent`, `archive`, `junk` and `trash` system folders as children (`role` set) and your folders next to them (`role: null`, nested through `parentId` and ordered by `sortOrder`). Folders nest up to 10 levels inside the mailbox root; the session reports `maxMailboxDepth: 11`, `maxMailboxesPerEmail: 1` and `mayCreateTopLevelMailbox: false` (create with the root mailbox or a folder as `parentId`).
+The account ID is your user ID. Each Mailflare mailbox appears as a root Mailbox (its id is the Mailflare mailbox id) with the `inbox`, `drafts`, `sent`, `archive`, `junk` and `trash` system folders as children (`role` set) and your folders next to them (`role: null`, nested through `parentId` and ordered by `sortOrder`). Root `sortOrder` is 0, system folders are 1..6 and own folders are 7 plus their stored (web app) order, so system folders always come before own folders. Folders nest up to 10 levels inside the mailbox root; the session reports `maxMailboxDepth: 11`, `maxMailboxesPerEmail: 1` and `mayCreateTopLevelMailbox: false` (create with the root mailbox or a folder as `parentId`).
 
 | Methods | Support |
 | --- | --- |
 | `Mailbox/get\|query\|set\|changes` | Yes |
 | `Thread/get\|changes` | Yes |
 | `Email/get\|query\|set\|import\|changes` | Yes |
-| `Identity/get\|set\|changes`, `EmailSubmission/get\|query\|set\|changes` | Yes |
+| `Identity/get\|set\|changes`, `EmailSubmission/get\|query\|set\|changes` | Yes; `EmailSubmission/get\|query` answer from outbound jobs |
 | `Label/get\|changes\|set` | Yes, with the `https://streil.me/jmap/labels` capability |
 | `SearchSnippet/get`, `Core/echo` | Yes |
 | `Email/copy`, `Email/parse` | No |
 
 ### Mailboxes
 
-- `Mailbox/get` returns the root mailbox, the six system folders and every folder with `parentId`, `sortOrder`, `role`, `myRights` and `totalEmails`, `unreadEmails`, `totalThreads`, `unreadThreads`. Counts are per mailbox, not subtree.
+- `Mailbox/get` returns the root mailbox, the six system folders and every folder with `parentId`, `sortOrder`, `role`, `myRights` and `totalEmails`, `unreadEmails`, `totalThreads`, `unreadThreads`. Counts are per mailbox, not subtree; root `totalThreads`/`unreadThreads` count distinct threads across the whole Mailflare mailbox, not the sum of places.
 - `Mailbox/query` filters by `parentId`, `name` (substring), `role`, `hasAnyRole` and `isSubscribed`, sorts by `sortOrder` or `name`, and supports `sortAsTree` and `filterAsTree`.
-- `Mailbox/set` creates, renames, moves (`parentId`) and sorts (`sortOrder`) folders and destroys them. Create accepts `#creationId` references to a mailbox created in the same call. System folders and the root cannot be renamed or deleted.
+- `Mailbox/set` creates, renames, moves (`parentId`) and sorts (`sortOrder`) folders and destroys them. Create accepts `#creationId` references to a mailbox created in the same call. Unknown properties on create or update give `invalidProperties` naming them (`color` is not a JMAP Mailbox property). Destroying a parent and its children in one call removes the children first. System folders and the root cannot be renamed or deleted.
 - Destroy refuses a folder with children with `mailboxHasChild`, and a folder with mail with `mailboxHasEmail` unless `onDestroyRemoveEmails: true`; then the mail is moved to Trash (never deleted) and the folder is removed.
 - Rights follow the mailbox permission: read-only may read; send-as and send-on-behalf may set `$seen` and keywords; full access may move/destroy mail and create, rename, sort and delete folders (`mayCreateChild`, `mayRename`, `mayDelete`).
-- `Mailbox/changes` sets `updatedProperties` to `["totalEmails","unreadEmails","totalThreads","unreadThreads"]` when only counts changed; otherwise `null`.
+- `Mailbox/changes` reports only mailboxes whose counts or folders actually changed, and `maxChanges` bounds the ids returned per call (`hasMoreChanges` says when to ask again with `newState`). `updatedProperties` is `["totalEmails","unreadEmails","totalThreads","unreadThreads"]` when only counts changed; otherwise `null`.
 
 ### Messages, moves and keywords
 
 - `mailboxIds` holds exactly one mailbox id. A whole set with two ids is rejected with `tooManyMailboxes`; a patch that only removes the current id is rejected with `invalidProperties` instead of leaving the mail without a mailbox.
 - A move is a patch adding the new mailbox and removing the old one, or a whole set. A patch that only adds the new mailbox moves the message there (the old one is removed), so a client that adds first and removes the old mailbox in a later request ends in the new one; the first answer carries the real `mailboxIds` when it differs from the patch.
-- A move needs full access. Sent mail filed in a folder stays `sent`; received mail cannot move to Sent and sent mail cannot move to Inbox. Drafts and scheduled/never-sent mail only move to Trash and never become Sent (scheduled mail cannot be moved elsewhere). Moving a message into Drafts is refused.
-- Labels are keywords on the Email, not Mailboxes. A keyword is 1–255 printable ASCII characters without `( ) { ] % * " \` and is returned lowercase; at most 100 keywords per message (`tooManyKeywords`).
-- A label's keyword is made from its name once (`Rechnungen 2026` → `rechnungen-2026`) and survives a rename. A non-`$` keyword that no label of the mailbox has creates a label of that name when it is written in `Email/set` create/update or `Email/import`. Removing a keyword keeps the label.
-- `$seen`, `$flagged`, `$draft` and `$promotion` are derived from the message; `$answered` and `$forwarded` are accepted without an error and create no label (the server does not report them). Other `$` keywords are ignored.
-- Mail in Trash and Spam keeps its labels in the database but hides them in `keywords` and filters; they return when it leaves.
+- A move needs full access. Sent mail filed in a folder stays `sent`; received mail cannot move to Sent and sent mail cannot move to Inbox. Drafts and scheduled/never-sent mail only move to Trash and never become Sent (scheduled mail cannot be moved elsewhere); a draft in Trash keeps `$draft` and can be restored to Drafts. Moving a message into Drafts is refused.
+- Moving inbound mail to or from Spam teaches the spam filter like the web app's Spam/Not spam buttons (`spam_feedback`, `spam_reputation`, audit `email.spam_feedback`): to Spam trains `spam`, from Spam to Inbox/Archive/a folder trains `ham`; Spam to Trash does not train. Setting `$junk: true` moves to Spam and trains `spam`; setting `$notjunk: true` (or `$junk: false`) moves Spam mail to Inbox and trains `ham`; neither keyword is stored.
+- Labels are keywords on the Email, not Mailboxes. A keyword is 1–255 printable ASCII characters without `( ) { ] % * " \` and is returned lowercase; at most 100 keywords per message (`tooManyKeywords`). Label keywords given over REST follow the same rule, and a mailbox holds at most 500 labels (`overQuota` in JMAP, `too_many` over REST).
+- A label's keyword is made from its name once (`Rechnungen 2026` → `rechnungen-2026`) and survives a rename. A non-`$` keyword that no label of the mailbox has creates a label of that name when it is written in `Email/set` create/update or `Email/import`; creating a new label this way needs full access to the mailbox (otherwise `forbidden`), while writers may add and remove labels that already exist. Removing a keyword keeps the label.
+- `$seen`, `$flagged`, `$draft` and `$promotion` are derived from the message or stored flags; `$answered` and `$forwarded` are accepted without an error but this schema has no column or flag table for them, so they are not stored and never returned; other unknown `$` keywords are ignored. `$junk`/`$notjunk` are the spam-training triggers above and are not stored.
+- Mail in Trash and Spam keeps its labels in the database but hides them in `keywords` and filters; they return when it leaves (a draft in Trash still shows system keyword `$draft`).
 - `hasKeyword`, `notKeyword`, `allInThreadHaveKeyword`, `someInThreadHaveKeyword` and `noneInThreadHaveKeyword` filter by system or label keywords; `Email/query` sorts by `hasKeyword`, `allInThreadHaveKeyword` and `someInThreadHaveKeyword` with a `keyword`.
-- `Email/get` reports only the message's own labels (never its thread siblings').
-- `Email/set` creates drafts, sets flags and keywords (whole map or `keywords/<keyword>` patches), moves and destroys (Trash first). `EmailSubmission/set` sends a draft, which is reported destroyed.
-- `Email/import` accepts any writable system mailbox or real folder (exactly one id), with `keywords` and `receivedAt`. Into Drafts it keeps the draft behaviour: `From` must be an allowed sender, the row is private and the raw bytes are kept under `drafts/`; elsewhere raw bytes are kept under `imports/`. Errors: `blobNotFound`, `invalidEmail`, `invalidProperties`, `forbidden`, `tooLarge`.
-- `Email/query` header filter supports only `Message-ID`, `In-Reply-To`, `References` (angle brackets and case ignored). Example: `["Message-ID", "<id@example.com>"]`. Others return `unsupportedFilter`.
+- `Email/get` reports only the message's own labels (never its thread siblings'). `maxBodyValueBytes` truncates body values in UTF-8 octets without splitting a character. For a text-only message `htmlBody` repeats the text/plain part as RFC 8621 §4.1.4 describes; check part types.
+- `Email/set` creates drafts, sets flags and keywords (whole map or `keywords/<keyword>` patches), moves and destroys (Trash first). Updating an immutable or unknown property gives `invalidProperties` naming it and changes nothing. A missing blob in flat or structured draft creation gives `blobNotFound` with all ids and creates nothing.
+- `Email/set` create claims and removes the uploads its attachments use; `Email/import` may reuse one upload for several entries and leaves it until the 7-day raw-mail sweep. A draft with more than 10 attachments or more than the smaller of the advertised 20 MiB and the admin outgoing limit gives `tooLarge`.
+- `Email/import` accepts any writable system mailbox or real folder (exactly one id), with `keywords` and `receivedAt`. Into Drafts it keeps the draft behaviour: `From` must be an allowed sender, the row is private and the raw bytes are kept under `drafts/`; importing into any other mailbox needs full access to it. Elsewhere raw bytes are kept under `imports/`. Errors: `blobNotFound`, `invalidEmail`, `invalidProperties`, `forbidden`, `tooLarge`.
+- `EmailSubmission/set` sends a draft and does not destroy it unless `onSuccessDestroyEmail` asks; `onSuccessUpdateEmail` and `onSuccessDestroyEmail` are honoured in one implicit `Email/set` response after the submission response with the same call id. Moving the draft to Sent via `onSuccessUpdateEmail` leaves one message and the draft id survives; `onSuccessDestroyEmail` deletes the draft and the sent copy id survives; `emailId` is always the submitted draft id. A future `sendAt` (`maxDelayedSend: 0`), envelope hold parameters or `hold` are refused, not ignored. `EmailSubmission/get`/`query` answer from outbound jobs; `EmailSubmission/changes` returns `cannotCalculateChanges`.
+- `Email/query` header filter supports only `Message-ID`, `In-Reply-To`, `References` (angle brackets and case ignored). Example: `["Message-ID", "<id@example.com>"]`. Others return `unsupportedFilter`. Unknown filter fields give `unsupportedFilter`; unknown operators or non-array conditions give `invalidArguments`. `inMailboxOtherThan` excludes only the listed Mailbox ids (drafts, folders and other mailboxes stay unless their place is listed). Size filters and `size` sort use the same UTF-8 bytes of text + HTML plus attachment sizes as `Email/get.size`, computed in SQL with a per-candidate attachment subquery (not cached). `maxObjectsInGet` is 200 for every `/get`, `maxObjectsInSet` is 100 (create+update+destroy) for every `/set`, and `maxSizeRequest` (10 MiB) also rejects chunked bodies.
 
 ### Labels capability
 
 The account advertises `https://streil.me/jmap/labels` in session `capabilities` and `accountCapabilities`. `Label/get`, `Label/changes` and `Label/set` answer `unknownMethod` unless the request lists that capability in `using`.
 
-- A Label object is `{ id, name, color, keyword, sortOrder }`.
-- `Label/get` returns the labels of the key's accessible mailboxes; `Label/changes` reports created, updated and destroyed labels.
-- `Label/set` creates, renames/recolours/reorders/changes the keyword of and destroys labels (full access). Creating without `mailboxId` uses the primary mailbox; an optional `mailboxId` selects another accessible mailbox. Destroying a label removes it from its messages and never deletes mail. Changing a label's keyword changes the keyword on every message carrying it and reaches `Email/changes`.
+- A Label object is `{ id, mailboxId, name, color, keyword, sortOrder }`.
+- `Label/get` returns the labels of the key's accessible mailboxes, honours `properties` (`id` always included; unknown property `invalidArguments`); `Label/changes` reports created, updated and destroyed labels.
+- `Label/set` creates, renames/recolours/reorders/changes the keyword of and destroys labels (full access). Unknown properties on create or update give `invalidProperties` naming them. Creating without `mailboxId` uses the primary mailbox; an optional `mailboxId` selects another accessible mailbox. Destroying a label removes it from its messages and never deletes mail. Changing a label's keyword changes the keyword on every message carrying it and reaches `Email/changes`.
 - A change of labels also advances the shared JMAP state: it reaches `Email/changes`, `Label/changes` and the event source.
 
 ### Changes and push
 
-- Real change lists: `Email/changes`, `Mailbox/changes`, `Thread/changes`, `Label/changes`. `*/queryChanges`, `Identity/changes` and `EmailSubmission/changes` return `cannotCalculateChanges`; query again.
-- `/jmap/eventsource` pushes `StateChange` events. Changes become visible within about two seconds: each connected client does one cheap change-log state probe every 2 seconds (and a full state check on changes or every 30 seconds), not a message scan.
-- `types` is a comma-separated list or `*`: the default is `Mailbox,Email,Thread`; `Label` is only included when the client asks for it (or uses `*`). `closeafter=state` ends the response after the first state event. `ping` is the keepalive interval in seconds (default 30, minimum 10; `0` disables ping events). A failing check closes the stream cleanly.
+- Real change lists: `Email/changes`, `Mailbox/changes`, `Thread/changes`, `Label/changes`. `*/queryChanges`, `Identity/changes` and `EmailSubmission/changes` return `cannotCalculateChanges`; query again. `EmailSubmission/get` and `/query` are answered from outbound jobs.
+- `/jmap/eventsource` pushes `StateChange` events and uses the same `Authorization` authentication as `apiUrl`; no tokens are accepted in the address or query string, and browser `EventSource` needs a streaming `fetch()` because it cannot set headers. Changes become visible within about two seconds: each connected client does one cheap change-log state probe every 2 seconds (and a full state check on changes or every 30 seconds), not a message scan. One stream stops after 500 D1 queries (about 12 minutes per connected client when idle), well under the paid Workers limit of 1,000 queries per invocation; it ends cleanly and standard clients reconnect with their last state.
+- `types` is a comma-separated list or `*`: the default is `Mailbox,Email,Thread`; `Label` is only included when the client asks for it (or uses `*`). Only unknown type names send no state events, only pings, and headers arrive at once even with `ping=0`. `closeafter=state` ends the response after the first state event. `ping` is the keepalive interval in seconds (default 30, minimum 10; `0` disables ping events). A failing check closes the stream cleanly.
 - Upload and download use the session's URLs.
 
 ## Sign-in and security

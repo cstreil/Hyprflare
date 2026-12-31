@@ -15,6 +15,7 @@ const { app, newDatabase } = await loadApp("folders-labels-core", `
 		LabelError, labelKeyword, listLabels, createLabel, updateLabel, deleteLabel, setMessageLabels, labelsForMessages, labelsForRows, countLabels, applyFolderLabel,
 		rulesUsingLabel, clearLabelFromRules,
 	} from "./src/lib/labels/service.ts";
+	export { getChangedStateFields, planUndoRecord } from "./src/lib/messages/actions/definitions.ts";
 	export { inSystemFolder, inFolder, placeOf } from "./src/lib/messages/place.ts";
 	export { applyMessageActionForUser, undoMessageActionForUser, MessageActionError } from "./src/lib/messages/actions/service.ts";
 	export { resolveInboxRuleDestination } from "./src/lib/email/routing.ts";
@@ -134,6 +135,10 @@ test("label service makes unique keywords, keeps them on rename, and labels sing
 	const renamed = await app.updateLabel(db, first.id, { name: "Rechnungen Juli" });
 	assert.equal(renamed.keyword, "rechnungen-2026");
 	await assert.rejects(app.deleteLabel(db, "missing"), (error) => error.code === "not_found");
+	const lowered = await app.createLabel(db, { mailboxId: "mb1", userId: "owner", name: "Mixed Case", keyword: "MiXeD" });
+	assert.equal(lowered.keyword, "mixed");
+	await assert.rejects(app.createLabel(db, { mailboxId: "mb1", userId: "owner", name: "Bad Keyword", keyword: "has space" }), (error) => error.code === "name_invalid");
+	await assert.rejects(app.createLabel(db, { mailboxId: "mb1", userId: "owner", name: "Bad Keyword", keyword: "a]b" }), (error) => error.code === "name_invalid");
 
 	sqlite.exec(`
 		INSERT INTO mailboxes (id, user_id, domain_id, local_part, type, created_at) VALUES ('mb2', 'owner', 'd1', 'two', 'personal', 1);
@@ -162,6 +167,17 @@ test("label service makes unique keywords, keeps them on rename, and labels sing
 	assert.equal(byThreadId.get("m1").length, 1, "a row without threadMessageIds shows only its own labels");
 	await app.deleteLabel(db, first.id);
 	assert.equal(sqlite.prepare("SELECT count(*) AS n FROM message_labels WHERE label_id = ?").get(first.id).n, 0);
+});
+
+test("an old undo is stale once the message was filed elsewhere, even when its status is the same", async (t) => {
+	const { getChangedStateFields, planUndoRecord } = app;
+	const state = (status, folderId = null) => ({ status, folderId, read: true, starred: false, snoozedUntil: null });
+	const record = { id: "m1", mailboxId: "mb1", previous: state("archived"), applied: state("received") };
+	assert.deepEqual(getChangedStateFields(record.previous, record.applied), ["status", "folderId"]);
+	const rights = { canRead: true, canManage: true, canLabel: true };
+	const row = (folderId) => ({ id: "m1", mailboxId: "mb1", direction: "inbound", privateDraft: false, ...state("received", folderId) });
+	assert.equal(planUndoRecord(record, row("f1"), rights, null).reason, "stale");
+	assert.deepEqual(planUndoRecord(record, row(null), rights, null).patch, { status: "archived", folderId: null });
 });
 
 test("place and message actions keep one place and undo folder and label moves", async (t) => {
@@ -343,7 +359,7 @@ test("applyFolderLabel files only archived mail without a folder and leaves the 
 	const row = (id) => ({ ...sqlite.prepare("SELECT status, folder_id FROM messages WHERE id = ?").get(id) });
 	assert.deepEqual(row("inbox"), { status: "received", folder_id: null });
 	assert.deepEqual(row("archived"), { status: "received", folder_id: "work" });
-	assert.deepEqual(row("archived-out"), { status: "sent", folder_id: "work" });
+	assert.deepEqual(row("archived-out"), { status: "received", folder_id: "work" });
 	assert.deepEqual(row("trashed"), { status: "trash", folder_id: null });
 	assert.deepEqual(row("spam"), { status: "spam", folder_id: null });
 	assert.deepEqual(row("draft"), { status: "draft", folder_id: null });
@@ -391,6 +407,24 @@ test("rules using a label or folder are listed, cleaned and switched off when le
 	`);
 	assert.deepEqual(await app.deleteLabel(db, deletedLabel.id), { rules: 1, disabled: 1 });
 	assert.deepEqual(await app.deleteFolder(db, deletedFolder.id), { deleted: [deletedFolder.id], moved: 0, rules: 1, disabled: 1 });
+});
+
+test("a never-sent draft stays out of folders and returns to Drafts; queued mail stays queued", async (t) => {
+	const { db, sqlite, env } = await fixture(t);
+	const folder = await app.createFolder(db, { mailboxId: "mb1", userId: "owner", name: "Folder" });
+	sqlite.exec(`
+		INSERT INTO messages (id, user_id, mailbox_id, direction, from_addr, to_addr, status, folder_id, private_draft, created_at) VALUES
+			('private-draft', 'owner', 'mb1', 'outbound', 'owner@example.test', 'a@b.test', 'trash', NULL, 1, 1),
+			('scheduled', 'owner', 'mb1', 'outbound', 'owner@example.test', 'a@b.test', 'queued', NULL, 0, 2);
+	`);
+	const user = { id: "owner", role: "user" };
+	const refused = await app.applyMessageActionForUser(env, user, { action: "folder", messageIds: ["private-draft"], folderId: folder.id });
+	assert.deepEqual(refused.skipped, [{ id: "private-draft", reason: "not_applicable" }]);
+	assert.deepEqual({ ...sqlite.prepare("SELECT status, folder_id FROM messages WHERE id = 'private-draft'").get() }, { status: "trash", folder_id: null });
+	const restored = await app.applyMessageActionForUser(env, user, { action: "inbox", messageIds: ["private-draft", "scheduled"] });
+	assert.deepEqual(restored.applied.map((record) => [record.id, record.applied.status]), [["private-draft", "draft"]]);
+	assert.deepEqual({ ...sqlite.prepare("SELECT status, folder_id FROM messages WHERE id = 'private-draft'").get() }, { status: "draft", folder_id: null });
+	assert.deepEqual({ ...sqlite.prepare("SELECT status, folder_id FROM messages WHERE id = 'scheduled'").get() }, { status: "queued", folder_id: null });
 });
 
 test("outbound mail returns to Sent when moved to the inbox", async (t) => {
@@ -460,17 +494,36 @@ test("concurrent folder moves and creates keep the tree free of loops and duplic
 	await assert.rejects(app.updateFolder(db, root.id, { parentId: bottom.id }), (error) => error.code === "loop");
 });
 
-test("applyFolderLabel restores an external account's folder from its migrated label twin", async (t) => {
+test("a mailbox holds at most 500 labels", async (t) => {
+	const { db, sqlite } = await fixture(t);
+	const insert = sqlite.prepare("INSERT INTO labels (id, user_id, mailbox_id, name, color, keyword, sort_order, created_at) VALUES (?, 'owner', 'mb1', ?, '#2563eb', ?, 0, 1)");
+	for (let index = 0; index < 500; index += 1) insert.run(`l${index}`, `Label ${index}`, `label-${index}`);
+	await assert.rejects(app.createLabel(db, { mailboxId: "mb1", userId: "owner", name: "One More" }), (error) => error.code === "too_many");
+});
+
+test("deleting a folder clears the external account references and applyFolderLabel never recreates it", async (t) => {
 	const { db, sqlite } = await fixture(t);
 	sqlite.exec(`
+		CREATE TABLE email_client_accounts (id text PRIMARY KEY, mailbox_id text NOT NULL);
+		CREATE TABLE email_client_folders (id text PRIMARY KEY, account_id text NOT NULL, path text NOT NULL, folder_id text);
+		CREATE TABLE email_client_messages (message_id text PRIMARY KEY, account_id text NOT NULL, folder_path text NOT NULL, folder_id text);
+		INSERT INTO email_client_accounts VALUES ('acct', 'mb1');
 		INSERT INTO labels (id, user_id, mailbox_id, name, color, keyword, sort_order, created_at) VALUES
 			('lbl_old', 'owner', 'mb1', 'Old Work', '#16a34a', 'old-work', 0, 1);
 		INSERT INTO messages (id, user_id, mailbox_id, direction, from_addr, to_addr, status, folder_id, thread_id, created_at) VALUES
 			('twin-msg', 'owner', 'mb1', 'inbound', 'a@b.test', 'owner@example.test', 'archived', NULL, 'twin', 1);
 	`);
-	await app.applyFolderLabel(db, "mb1", "twin", "old");
-	assert.deepEqual(sqlite.prepare("SELECT id, name, color, sibling_key FROM folders WHERE id = 'old'").all(), [
-		{ id: "old", name: "Old Work", color: "#16a34a", sibling_key: "/old work" },
-	]);
-	assert.deepEqual({ ...sqlite.prepare("SELECT status, folder_id FROM messages WHERE id = 'twin-msg'").get() }, { status: "received", folder_id: "old" });
+	const folder = await app.createFolder(db, { mailboxId: "mb1", userId: "owner", name: "Old Work" });
+	sqlite.exec(`
+		INSERT INTO email_client_folders VALUES ('ef1', 'acct', 'Old Work', '${folder.id}');
+		INSERT INTO email_client_messages VALUES ('twin-msg', 'acct', 'Old Work', '${folder.id}');
+	`);
+	await app.applyFolderLabel(db, "mb1", "twin", folder.id);
+	assert.deepEqual({ ...sqlite.prepare("SELECT status, folder_id FROM messages WHERE id = 'twin-msg'").get() }, { status: "received", folder_id: folder.id });
+	await app.deleteFolder(db, folder.id);
+	assert.equal(sqlite.prepare("SELECT folder_id FROM email_client_folders WHERE id = 'ef1'").get().folder_id, null);
+	assert.equal(sqlite.prepare("SELECT folder_id FROM email_client_messages WHERE message_id = 'twin-msg'").get().folder_id, null);
+	await app.applyFolderLabel(db, "mb1", "twin", folder.id);
+	assert.equal(sqlite.prepare("SELECT count(*) AS n FROM folders").get().n, 0, "a deleted folder is not recreated from its label twin");
+	assert.deepEqual({ ...sqlite.prepare("SELECT status, folder_id FROM messages WHERE id = 'twin-msg'").get() }, { status: "archived", folder_id: null });
 });

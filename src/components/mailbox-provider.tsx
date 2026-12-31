@@ -60,6 +60,11 @@ export function useSelectedMailbox() {
 	return ctx;
 }
 
+/** Components that also render alone (message row actions in tests and embeds) read the optional context. */
+export function useOptionalSelectedMailbox() {
+	return useContext(MailboxContext);
+}
+
 export function MailboxProvider({ children }: { children: ReactNode }) {
 	const [mailboxes, setMailboxes] = useState<MailboxOption[]>([]);
 	const [selectedMailbox, setSelectedMailboxState] = useState<MailboxOption | null>(null);

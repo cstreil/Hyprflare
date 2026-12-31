@@ -52,11 +52,14 @@ export function NavItem({ link, iconClassName, labelClassName, wrap, onEdit, edi
   const hasAction = !!(menu || onEdit);
   const count = typeof link.count === "number" && link.count > 0 ? link.count : null;
   const classes = cn(
-    "flex h-9 min-w-0 items-center gap-3 rounded-control px-2.5 text-sm font-normal tracking-[-0.003em] text-fg transition-colors",
+    "relative flex h-9 min-w-0 shrink-0 items-center gap-3 rounded-control px-2.5 text-sm font-normal tracking-[-0.003em] text-fg transition-colors",
+    !link.primary && "max-md:h-11",
     minimal && "relative mx-auto h-10 w-10 justify-center rounded-full px-0",
     active ? "bg-accent-selected font-medium" : "hover:bg-surface-muted",
     hasAction && "group-hover/nav:bg-surface-muted",
     hasAction && active && "group-hover/nav:bg-accent-selected",
+    link.dragActive && !link.dropAllowed && "opacity-40",
+    link.dragActive && link.dropAllowed && !dragOver && "bg-accent-tint",
     dragOver && "bg-accent-tint text-fg ring-1 ring-focus",
     link.primary && "mb-3 h-12 w-full rounded-field bg-primary px-4 text-[15px] font-semibold tracking-[-0.006em] text-white shadow-none hover:bg-primary-hover",
     link.primary && minimal && "h-11 w-11 rounded-field px-0",
@@ -65,7 +68,13 @@ export function NavItem({ link, iconClassName, labelClassName, wrap, onEdit, edi
   );
   const dropProps = link.onMessageDrop
     ? {
+      onDragEnter: (event: DragEvent) => {
+        if (link.dropAllowed === false && !getMessageDragData(event.dataTransfer)) return;
+        event.preventDefault();
+        setDragOver(true);
+      },
       onDragOver: (event: DragEvent) => {
+        if (link.dropAllowed === false && !getMessageDragData(event.dataTransfer)) return;
         event.preventDefault();
         event.dataTransfer.dropEffect = "move";
         setDragOver(true);
@@ -142,11 +151,16 @@ export function NavItem({ link, iconClassName, labelClassName, wrap, onEdit, edi
       onPointerEnter={prefetch}
       onFocus={prefetch}
       aria-current={active ? "page" : undefined}
-      aria-label={minimal ? (count ? `${link.label}, ${count}` : link.label) : undefined}
+      aria-label={minimal ? (count ? `${link.ariaLabel ?? link.label}, ${count}` : (link.ariaLabel ?? link.label)) : link.ariaLabel}
       className={cn(classes, hasAction && !minimal && !count && "[@media(hover:hover)]:pr-11")}
       {...dropProps}
     >
       {iconNode(18)}
+      {dragOver && link.dropHint && (
+        <span role="status" className="pointer-events-none absolute start-5 top-[calc(100%+2px)] z-50 max-w-[172px] truncate rounded-lg bg-fg px-2.5 py-1.5 text-xs font-medium text-canvas shadow-flyout">
+          {link.dropHint}
+        </span>
+      )}
       {!minimal && <span className={cn("min-w-0 flex-1 truncate text-sm", wrap && "wrap-break-words leading-5 pointer-fine:truncate pointer-fine:group-hover/nav:whitespace-normal pointer-fine:group-focus-within/nav:whitespace-normal", labelClassName)}>{link.label}</span>}
       {!minimal && count && (
         <span className={cn("ms-auto shrink-0 text-xs font-medium tabular-nums text-fg-secondary", active && "font-semibold text-fg", wrap && "py-0 leading-5", hasAction && "[@media(hover:hover)]:group-focus-within/nav:invisible [@media(hover:hover)]:group-hover/nav:invisible")}>

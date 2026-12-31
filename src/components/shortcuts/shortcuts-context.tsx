@@ -133,6 +133,22 @@ export function ShortcutsProvider({
         action: () => openComposer(),
       },
       {
+        key: "v",
+        label: t("shortcut.moveToFolder"),
+        category: "Actions",
+        action: () => {
+          window.dispatchEvent(new CustomEvent("mailflare:mail-shortcut", { detail: "move" }));
+        },
+      },
+      {
+        key: "l",
+        label: t("shortcut.labelMessages"),
+        category: "Actions",
+        action: () => {
+          window.dispatchEvent(new CustomEvent("mailflare:mail-shortcut", { detail: "labels" }));
+        },
+      },
+      {
         key: "/",
         label: t("shortcut.searchMail"),
         category: "Navigation",

@@ -16,7 +16,7 @@ Sort mail with folders and rules, find it with search, and clear your inbox.
 1. In the sidebar, select **Create folder** or **Create label**.
 2. Enter a name and pick a color.
 
-Folders and labels belong to a mailbox. Two folders in the same place cannot share a name, ignoring case.
+Folders and labels belong to a mailbox. Two folders in the same place cannot share a name, ignoring case. A mailbox holds up to 250 folders nested at most 10 levels deep, and up to 500 labels.
 
 ## Sort mail automatically
 

@@ -470,3 +470,17 @@ test("a crafted future DTSTAMP does not lock out the guest's later answers", asy
 	await deliver({ from: GUEST, method: "REPLY", icsText: replyIcs({ uid: "evt_web@mailflare", partstat: "DECLINED", dtstamp: laterStamp }), subject: "Declined later" });
 	assert.deepEqual(JSON.parse(event("evt_web").attendee_responses), { [GUEST]: "declined" }, "the later answer is not blocked by the future stamp");
 });
+
+test("an invited series keeps its last date, with COUNT and with UNTIL on that date", async (t) => {
+	const { sqlite, deliver } = await fixture(t);
+	for (const [uid, rule] of [["count-3", "FREQ=WEEKLY;COUNT=3"], ["until-last", "FREQ=WEEKLY;UNTIL=20270223T100000Z"]]) {
+		await deliver({ from: "boss@example.com", method: "REQUEST", subject: uid, icsText: itip("REQUEST", vevent(
+			`UID:${uid}`, "DTSTAMP:20261101T000000Z", "DTSTART:20270209T100000Z", "DTEND:20270209T110000Z", `RRULE:${rule}`, `SUMMARY:${uid}`,
+			"ORGANIZER:mailto:boss@example.com", `ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:${OWNER}`,
+		)) });
+		const row = sqlite.prepare("SELECT repeat, repeat_until FROM calendar_events WHERE title = ?").get(uid);
+		assert.equal(row?.repeat, "weekly", uid);
+		assert.ok(row.repeat_until > Date.parse("2027-02-23T10:00:00Z") / 1000, `${uid}: the bound is exclusive, the third date must lie before it`);
+		assert.ok(row.repeat_until <= Date.parse("2027-02-23T10:01:00Z") / 1000, uid);
+	}
+});

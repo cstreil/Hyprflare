@@ -165,13 +165,13 @@ test("legacyRepeatFor maps what the legacy columns express and refuses the rest"
 	assert.equal(legacyRepeatFor("FREQ=MONTHLY", new Date("2026-01-31T09:00:00Z"), "UTC"), null, "RFC skips short months, the legacy repeat clamps");
 	for (const rule of ["FREQ=WEEKLY;INTERVAL=2", "FREQ=MONTHLY;BYDAY=2TU", "FREQ=YEARLY", "FREQ=DAILY;BYHOUR=9", "FREQ=WEEKLY;COUNT=500"]) assert.equal(legacyRepeatFor(rule, mon, "UTC"), null, rule);
 	const counted = legacyRepeatFor("FREQ=DAILY;COUNT=3", mon, "UTC");
-	assert.equal(counted.repeatUntil.toISOString(), "2026-01-07T09:00:00.001Z");
+	assert.equal(counted.repeatUntil.toISOString(), "2026-01-07T09:00:01.000Z");
 });
 
 test("legacyRepeatFor takes repeatUntil from UNTIL, however far, and refuses a COUNT it cannot compare", () => {
 	const mon = new Date("2026-01-05T09:00:00Z");
 	// 400 daily instants end in February 2027; UNTIL is in 2100, so the end must come from UNTIL, not from the compared prefix.
-	assert.equal(legacyRepeatFor("FREQ=DAILY;UNTIL=21000101T000000Z", mon, "UTC").repeatUntil.toISOString(), "2100-01-01T00:00:00.001Z");
+	assert.equal(legacyRepeatFor("FREQ=DAILY;UNTIL=21000101T000000Z", mon, "UTC").repeatUntil.toISOString(), "2100-01-01T00:00:01.000Z");
 	assert.equal(legacyRepeatFor("FREQ=WEEKLY;UNTIL=20300101", mon, "UTC").repeatUntil.toISOString(), "2030-01-02T00:00:00.000Z", "a date UNTIL ends after that whole day");
 	assert.equal(legacyRepeatFor("FREQ=WEEKLY;UNTIL=20300101", mon, "Europe/Berlin").repeatUntil.toISOString(), "2030-01-01T23:00:00.000Z");
 	assert.equal(legacyRepeatFor("FREQ=DAILY;COUNT=400", mon, "UTC").repeat, "daily");
@@ -196,7 +196,9 @@ test("random legacy-shaped rules: the legacy expander and expandRrule agree over
 		const legacy = legacyRepeatFor(rule, start, zone);
 		if (!legacy) continue;
 		accepted++;
-		const row = { id: "e", startsAt: start, endsAt: new Date(start.getTime() + 3_600_000), timeZone: zone, title: "", description: "", location: "", attendees: "[]", color: "", excludedOccurrences: "[]", ...legacy, repeatDays: JSON.stringify(legacy.repeatDays) };
+		const row = { id: "e", startsAt: start, endsAt: new Date(start.getTime() + 3_600_000), timeZone: zone, title: "", description: "", location: "", attendees: "[]", color: "", excludedOccurrences: "[]", ...legacy, repeatDays: JSON.stringify(legacy.repeatDays),
+			// The column keeps whole seconds.
+			repeatUntil: legacy.repeatUntil && new Date(Math.floor(legacy.repeatUntil.getTime() / 1000) * 1000) };
 		const expected = expandEventOccurrences({ ...row, repeat: "custom", rrule: rule, repeatDays: "[]", repeatAnchorDay: null, repeatUntil: null }, new Date(start.getTime() - 86_400_000), new Date(start.getTime() + 30 * 366 * 86_400_000), 400).map((d) => d.getTime());
 		const legacyOut = expandToolEvents([row], new Date(start.getTime() - 86_400_000), new Date(start.getTime() + 30 * 366 * 86_400_000), 400).map((o) => Date.parse(o.startsAt)).sort((a, b) => a - b);
 		// The legacy expander scans at most 400 periods per call (400 days for a weekday set), so it can stop earlier than the 400 instants asked for.

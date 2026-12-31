@@ -1,3 +1,4 @@
+import { maskICloudSecret } from "@/lib/calendar/icloud-reply";
 import { getEmailAddress, normalizeEmailAddress, splitEmailAddressList } from "@/lib/email/address";
 
 export type SuppressionMode = "off" | "record" | "enforce";
@@ -18,7 +19,7 @@ export const MAX_SUPPRESSION_DETAIL = 300;
 export class SuppressedRecipientError extends Error {
 	readonly code = SUPPRESSED_RECIPIENT_CODE;
 	constructor(readonly addresses: string[]) {
-		super(`These addresses bounced or reported spam: ${addresses.join(", ")}`);
+		super(maskICloudSecret(`These addresses bounced or reported spam: ${addresses.join(", ")}`));
 	}
 }
 

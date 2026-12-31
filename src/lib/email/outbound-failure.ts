@@ -1,4 +1,5 @@
 import { newId } from "@/lib/ids";
+import { maskICloudSecret } from "@/lib/calendar/icloud-reply";
 import { getEmailAddress, splitEmailAddressList } from "@/lib/email/address";
 import type { StoredOutboundFailure } from "./outbound-failure-types";
 
@@ -21,7 +22,7 @@ export class OutboundRecipientError extends Error {
 	readonly reference?: string;
 	readonly retrySafe?: boolean;
 	constructor(readonly addresses: string[], message: string, readonly status?: number, options?: OutboundRecipientErrorOptions) {
-		super(message, options?.cause !== undefined ? { cause: options.cause } : undefined);
+		super(maskICloudSecret(message), options?.cause !== undefined ? { cause: options.cause } : undefined);
 		this.name = "OutboundRecipientError";
 		if (options?.reference) this.reference = options.reference;
 		if (options?.retrySafe !== undefined) this.retrySafe = options.retrySafe;
@@ -47,7 +48,9 @@ export function readOutboundRecipientRefusal(error: unknown): OutboundRecipientR
 	if (!addresses.length) return null;
 	return {
 		addresses,
-		message: typeof candidate.message === "string" && candidate.message ? candidate.message : `The mail provider refused these recipients: ${addresses.join(", ")}`,
+		message: typeof candidate.message === "string" && candidate.message
+			? maskICloudSecret(candidate.message)
+			: maskICloudSecret(`The mail provider refused these recipients: ${addresses.join(", ")}`),
 		...(typeof candidate.status === "number" ? { status: candidate.status } : {}),
 		...(typeof candidate.reference === "string" && candidate.reference ? { reference: candidate.reference } : {}),
 		...(typeof candidate.retrySafe === "boolean" ? { retrySafe: candidate.retrySafe } : {}),
@@ -209,9 +212,10 @@ export function createOutboundFailure(error: unknown, providerStarted: boolean):
 
 /** Our plain words, then what the provider really answered: without it a refusal cannot be looked into later. */
 function failureDetail(error: unknown): string {
-	if (!(error instanceof Error)) return "Send failed";
+	if (!(error instanceof Error)) return maskICloudSecret(String(error));
 	const cause = readOutboundRecipientRefusal(error) && error.cause instanceof Error ? error.cause.message : "";
-	return cause && !error.message.includes(cause) ? `${error.message} [${cause.slice(0, 500)}]` : error.message;
+	const detail = cause && !error.message.includes(cause) ? `${error.message} [${cause.slice(0, 500)}]` : error.message;
+	return maskICloudSecret(detail);
 }
 
 /** True when a raw send failed because of the address itself, not a limit, the sender or an outage. */

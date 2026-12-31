@@ -14,6 +14,8 @@ export type ParsedInvite = {
 	endsAt: Date;
 	allDay: boolean;
 	organizer: string | null;
+	/** The organizer's CN name when the file names one. */
+	organizerName: string | null;
 	rrule: string | null;
 	/** IANA zone of DTSTART when it named one (Windows names are translated); null for UTC, floating and all-day times. */
 	timeZone: string | null;
@@ -407,9 +409,12 @@ function readInvite(text: string, options: ParseInviteOptions): ParsedInvite | n
 	}
 	const rdates = rawRdates.map(({ property, value }) => parseIcsDate({ ...property, value }, localZone)).filter((date): date is ParsedDate => !!date);
 	const usedFallbackZone = start.fallback || !!end?.fallback || !!recurrence?.fallback || exdates.some((date) => date.fallback) || rdates.some((date) => date.fallback);
-	const rawOrganizer = find("ORGANIZER")?.value.trim().replace(/^mailto:/i, "") || null;
+	const organizerProperty = find("ORGANIZER");
+	const rawOrganizer = organizerProperty?.value.trim().replace(/^mailto:/i, "") || null;
 	// A value longer than any mailbox is dropped, so later address checks never see hostile-length input.
 	const organizer = rawOrganizer && rawOrganizer.length <= MAX_ICS_ADDRESS ? rawOrganizer : null;
+	const rawOrganizerName = organizerProperty?.params.CN ? stripControls(unescapeText(organizerProperty.params.CN)).trim() : "";
+	const organizerName = organizer && rawOrganizerName ? rawOrganizerName.slice(0, 100) : null;
 	return {
 		uid, method, methodAbsent, startsAt, endsAt,
 		recipientZone: localZone,
@@ -419,6 +424,7 @@ function readInvite(text: string, options: ParseInviteOptions): ParsedInvite | n
 		location: unescapeText(find("LOCATION")?.value ?? "").trim(),
 		allDay: start.allDay,
 		organizer,
+		organizerName,
 		rrule: find("RRULE")?.value.trim() ?? null,
 		timeZone: start.timeZone,
 		recurrenceId: recurrence?.date ?? null,

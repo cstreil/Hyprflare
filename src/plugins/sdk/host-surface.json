@@ -162,6 +162,7 @@
 	"lib/booking/utils",
 	"lib/calendar/api-auth",
 	"lib/calendar/colors",
+	"lib/calendar/icloud-reply",
 	"lib/calendar/ics",
 	"lib/calendar/ics-import",
 	"lib/calendar/import-store-types",

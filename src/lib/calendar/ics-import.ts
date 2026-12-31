@@ -346,7 +346,11 @@ function readEvent(raw: RawEvent, options: ImportOptions, own: Set<string>): Out
 	const organizerAddress = organizer ? addressOf(organizer) : null;
 	if (organizer && organizerAddress && !own.has(organizerAddress)) {
 		const name = oneLine((organizer.params.CN ?? "").replace(/[<>]/g, ""), 100);
-		extras.push(name ? `Organizer: ${name} <${organizerAddress}>` : `Organizer: ${organizerAddress}`);
+		// The iCloud organizer address carries a guest token; never show it in the calendar description.
+		const iCloudOrganizer = organizerAddress.toLowerCase().endsWith("@imip.me.com");
+		extras.push(iCloudOrganizer
+			? `Organizer: ${name || "iCloud"}`
+			: name ? `Organizer: ${name} <${organizerAddress}>` : `Organizer: ${organizerAddress}`);
 	}
 	if (joinUrl) {
 		extras.push(`Join: ${joinUrl}`);

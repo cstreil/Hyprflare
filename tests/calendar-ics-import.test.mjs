@@ -143,6 +143,16 @@ test("attendees: own address removed, declined skipped, organizer and conference
 	assert.equal(many.master.attendees.length, 100);
 });
 
+test("the iCloud organizer address is hidden behind its CN name or iCloud", () => {
+	const token = `2_${"a".repeat(77)}`;
+	const named = parse(vevent("DTSTART:20261104T090000Z", "SUMMARY:m", `ORGANIZER;CN=Apple Calendar:mailto:${token}@imip.me.com`));
+	assert.match(named.master.description, /^Organizer: Apple Calendar$/);
+	assert.equal(named.master.description.includes(token), false);
+	const unnamed = parse(vevent("DTSTART:20261104T090000Z", "SUMMARY:m", `ORGANIZER:mailto:${token}@imip.me.com`));
+	assert.equal(unnamed.master.description, "Organizer: iCloud");
+	assert.equal(unnamed.master.description.includes(token), false);
+});
+
 test("Google conference link becomes one Join line; only https is kept", () => {
 	const g = parse(vevent("DTSTART:20261104T090000Z", "SUMMARY:c", "X-GOOGLE-CONFERENCE:https://meet.google.com/abc-defg-hij",
 		"DESCRIPTION:Agenda\\n\\n-::~:~::~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~:~::~:~::-\\nJoin: https://meet.google.com/abc-defg-hij\\nMore"));

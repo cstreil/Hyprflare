@@ -33,6 +33,12 @@ The SMTP listener never trusts authentication or `Received` headers written by t
 
 The Apple calendar relay (`noreply@email.apple.com`) is trusted only when the receiving side's DMARC result passes and its `ORGANIZER` matches the stored event. A co-guest who knows the event UID could, if Apple sends the chosen `ATTENDEE` or `ORGANIZER`, answer for another guest or cancel an event organized on iCloud.
 
+### Answering iCloud invitations
+
+An iCloud invitation's organizer address at `imip.me.com` has a local part over 64 characters, which mail providers refuse. When a person answers such an invitation in the web app, the server sends the answer directly to Apple's undocumented web endpoint at `https://<partition>-calendarws.icloud.com/ca/invitereply/<token>` and reads the result from `/ca/inviterequest/<token>`.
+
+This endpoint is not documented or promised by Apple and can change or stop working at any time. Only a mail whose sender is verified as Apple, whose organizer is at `imip.me.com`, and whose link has a valid partition and the stored invitation's UID and organizer token uses it. The token is a guest secret: it is sent only to Apple, never logged, and masked in error texts; the invitation card, calendar view, dialogs and print show the organizer's CN name, or "iCloud" when there is none, instead of the `imip.me.com` address. If Apple does not confirm the answer, or the answer cannot be delivered for another reason, the message stores that unconfirmed state, both the mail card and the calendar answer dialog show a calm notice with Apple's own link when the invitation has a valid one, and the card offers a retry that reads Apple's state first. No reply mail is sent.
+
 ## Webhooks
 
 - URLs must be `https://` on a public host. Redirects are not followed. Old hooks are checked again at delivery.

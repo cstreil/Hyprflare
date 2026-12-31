@@ -32,6 +32,8 @@ export type ImportEvent = {
 /** The VEVENTs of one UID. */
 export type ImportGroup = {
 	uid: string;
+	/** The original VEVENT text of this UID as sent by the importer, kept in dav_calendar_objects. */
+	raw?: string;
 	master: ImportEvent | null;
 	overrides: ImportEvent[];
 	/** The series had a rule Mailflare cannot store, so it is a single event on its first date. */

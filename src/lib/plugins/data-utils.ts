@@ -11,8 +11,27 @@ export function cleanupRefusal(entry: CatalogPlugin, available: CatalogPlugin[],
 	return null;
 }
 
+/** Triggers a plugin puts on tables it does not own must go with its data, or later changes to those tables fail once the log table is gone. */
+const SHARED_TRIGGERS: Record<string, string[]> = {
+	calendar_events: ["dav_changes_users_time_zone_au"],
+};
+
+async function dropSharedTriggers(db: D1Database, tables: string[]) {
+	const dialect = dialectOf(db);
+	const quote = (name: string) => quoteIdentifier(dialect, name);
+	for (const table of tables) {
+		for (const trigger of SHARED_TRIGGERS[table] ?? []) {
+			const sql = dialect === "postgres"
+				? `DROP TRIGGER IF EXISTS ${quote(trigger)} ON users`
+				: `DROP TRIGGER IF EXISTS ${quote(trigger)}`;
+			await db.prepare(sql).run().catch(() => undefined);
+		}
+	}
+}
+
 /** Drops tables whose children are not dropped yet, again and again, until none is left or nothing more can go. */
 export async function dropOwnedTables(db: D1Database, tables: string[]): Promise<{ dropped: string[]; failed: Map<string, unknown> }> {
+	await dropSharedTriggers(db, tables);
 	const quote = (name: string) => quoteIdentifier(dialectOf(db), name);
 	let remaining = [...tables];
 	const dropped: string[] = [];

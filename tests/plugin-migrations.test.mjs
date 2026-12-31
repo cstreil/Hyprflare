@@ -143,14 +143,19 @@ test("the generated baselines match the core migrations (--check)", () => {
 
 test("a baseline is only recorded where the tables already exist", async () => {
 	const { sqlite, db } = database();
+	const baselineBundle = bundle.map((plugin) => ({
+		...plugin,
+		migrations: { ...plugin.migrations, sqlite: plugin.migrations.sqlite.filter((migration) => migration.baseline) },
+	}));
+	const baselineOpts = { ...opts(), bundle: baselineBundle };
 	const before = shape(sqlite, owned("app-calendar"));
-	const pending = await lib.getPendingPluginMigrations(db, "sqlite", opts());
+	const pending = await lib.getPendingPluginMigrations(db, "sqlite", baselineOpts);
 	assert.ok(pending.includes("plugin:app-calendar/0000_baseline"));
-	const applied = await lib.applyPluginMigrations(db, "sqlite", opts());
-	assert.deepEqual(applied.sort(), bundle.flatMap((plugin) => plugin.migrations.sqlite.map((migration) => `plugin:${plugin.id}/${migration.name}`)).sort());
+	const applied = await lib.applyPluginMigrations(db, "sqlite", baselineOpts);
+	assert.deepEqual(applied.sort(), baselineBundle.flatMap((plugin) => plugin.migrations.sqlite.map((migration) => `plugin:${plugin.id}/${migration.name}`)).sort());
 	assert.deepEqual([...new Set(ledger(sqlite).map((row) => row.plugin_id))].sort(), apps.map((app) => app.id).sort());
 	assert.deepEqual(shape(sqlite, owned("app-calendar")), before);
-	assert.deepEqual(await lib.applyPluginMigrations(db, "sqlite", opts()), []);
+	assert.deepEqual(await lib.applyPluginMigrations(db, "sqlite", baselineOpts), []);
 });
 
 test("an app that is switched off waits for its migrations", async () => {
@@ -225,7 +230,7 @@ test("cleanup drops the tables and the ledger rows, and a reinstall runs the bas
 	// Core and the other apps are untouched.
 	assert.ok(sqlite.prepare("SELECT 1 FROM sqlite_master WHERE name = 'dav_changes'").get());
 	assert.ok(ledger(sqlite).some((row) => row.plugin_id === "app-drive"));
-	assert.deepEqual(await lib.applyPluginMigrations(db, "sqlite", opts({ only: "app-calendar" })), ["plugin:app-calendar/0000_baseline"]);
+	assert.deepEqual(await lib.applyPluginMigrations(db, "sqlite", opts({ only: "app-calendar" })), bundle.find((plugin) => plugin.id === "app-calendar").migrations.sqlite.map((migration) => `plugin:app-calendar/${migration.name}`));
 	assert.deepEqual(shape(sqlite, tables), before);
 	// The restored tables work, triggers included.
 	sqlite.prepare("SELECT 1").run();

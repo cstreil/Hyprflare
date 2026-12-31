@@ -91,7 +91,14 @@ export async function transferDriveData(env: CloudflareEnv, fromId: string, from
 	await db.update(driveItems).set({ ownerId: toId }).where(and(eq(driveItems.ownerId, fromId), isNull(driveItems.uploadId)));
 }
 
-/** Calendar: hands the account's events to another account. */
+/** Calendar: hands the account's events to another account, in pages so one large account cannot time out. */
 export async function transferCalendarData(env: CloudflareEnv, fromId: string, toId: string): Promise<void> {
-	await getDb(env).update(calendarEvents).set({ userId: toId }).where(eq(calendarEvents.userId, fromId));
+	const db = getDb(env);
+	for (;;) {
+		const rows = await db.select({ id: calendarEvents.id }).from(calendarEvents).where(eq(calendarEvents.userId, fromId)).limit(CHUNK);
+		if (!rows.length) return;
+		const ids = rows.map((row) => row.id);
+		await db.update(calendarEvents).set({ userId: toId, updatedAt: new Date() }).where(and(eq(calendarEvents.userId, fromId), inArray(calendarEvents.id, ids)));
+		if (rows.length < CHUNK) return;
+	}
 }

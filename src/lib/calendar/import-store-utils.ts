@@ -3,8 +3,8 @@ import type { ImportEvent, ImportGroup } from "./ics-import-types";
 import type { CalendarImportPlan, CalendarImportRow, ImportGroupIds, PlannedGroup } from "./import-store-types";
 import { inviteEventId } from "./invite-store";
 
-/** 4 rows x 19 bound columns = 76 parameters, under D1's limit of 100. */
-export const ROWS_PER_INSERT = 4;
+/** 3 rows stay under D1's limit of 100 bound parameters with the new uid/participant columns. */
+export const ROWS_PER_INSERT = 3;
 /** `id IN (...)` plus the user id: 91 parameters. */
 export const SELECT_CHUNK = 90;
 export const STATEMENTS_PER_BATCH = 50;
@@ -43,14 +43,15 @@ export function candidateIds(planned: PlannedGroup[]): string[] {
 	return [...ids];
 }
 
-function toRow(id: string, userId: string, color: string, event: ImportEvent): CalendarImportRow {
+function toRow(id: string, userId: string, color: string, event: ImportEvent, uid: string | null): CalendarImportRow {
 	return {
 		id, userId, mailboxId: null,
 		title: event.title, description: event.description, location: event.location,
 		attendees: JSON.stringify(event.attendees), color,
 		repeat: event.repeat, repeatDays: JSON.stringify(event.repeatDays), repeatAnchorDay: event.repeatAnchorDay, repeatUntil: event.repeatUntil,
 		excludedOccurrences: JSON.stringify(event.excluded.map((date) => date.getTime())),
-		timeZone: event.timeZone, startsAt: event.startsAt, endsAt: event.endsAt, reminderMinutes: event.reminderMinutes,
+		timeZone: event.timeZone, startsAt: event.startsAt, endsAt: event.endsAt, allDay: false, reminderMinutes: event.reminderMinutes,
+		uid, recurrenceId: event.recurrenceId ?? null,
 	};
 }
 
@@ -60,18 +61,20 @@ function toRow(id: string, userId: string, color: string, event: ImportEvent): C
  * import that stopped half way finishes on the next run. Imported rows carry no mailbox, invitation sender or response
  * status: later edits never email anyone and mail can never change them.
  */
-export function planCalendarImportRows(planned: PlannedGroup[], existing: Set<string>, userId: string, color: string): CalendarImportPlan {
+export function planCalendarImportRows(planned: PlannedGroup[], existing: Set<string>, userId: string, color: string, existingUids: Set<string> = new Set()): CalendarImportPlan {
 	const plan: CalendarImportPlan = { rows: [], imported: 0, skipped: 0, simplified: 0, guessedZone: 0 };
 	const seen = new Set<string>();
 	for (const { group, ids } of planned) {
 		const events = [...(group.master && ids.masterId ? [{ id: ids.masterId, event: group.master }] : []), ...group.overrides.map((event, index) => ({ id: ids.overrideIds[index], event }))];
+		const uidHolder = group.master ?? group.overrides[0] ?? null;
 		plan.skipped += group.skipped;
-		if (existing.has(ids.incId) || (ids.ownId && existing.has(ids.ownId))) { plan.skipped += events.length; continue; }
+		// A UID already on the calendar (JMAP/web/DAV/invitation or an earlier import) is skipped as a whole.
+		if (existing.has(ids.incId) || (ids.ownId && existing.has(ids.ownId)) || existingUids.has(group.uid)) { plan.skipped += events.length; continue; }
 		let added = 0;
 		for (const { id, event } of events) {
 			if (existing.has(id) || seen.has(id)) { plan.skipped++; continue; }
 			seen.add(id);
-			plan.rows.push(toRow(id, userId, color, event));
+			plan.rows.push(toRow(id, userId, color, event, event === uidHolder ? group.uid : null));
 			added++;
 			if (event === group.master && group.simplified) plan.simplified++;
 		}

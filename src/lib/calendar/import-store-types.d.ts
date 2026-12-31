@@ -29,7 +29,14 @@ export type CalendarImportRow = {
 	timeZone: string;
 	startsAt: Date;
 	endsAt: Date;
+	allDay: boolean;
 	reminderMinutes: number | null;
+	/** Original UID on the series base row; override rows leave it null. */
+	uid?: string | null;
+	organizer?: string | null;
+	participants?: string | null;
+	/** Set on an imported override row (RECURRENCE-ID). */
+	recurrenceId?: Date | null;
 };
 
 export type CalendarImportPlan = {

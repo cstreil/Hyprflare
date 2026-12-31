@@ -377,7 +377,7 @@ function readEvent(raw: RawEvent, options: ImportOptions, own: Set<string>): Out
  * be read lands in `failures`.
  */
 export function parseIcsEventGroup(text: string, options: ImportOptions): ImportGroup {
-	const group: ImportGroup = { uid: "", master: null, overrides: [], simplified: false, guessedZone: false, skipped: 0, failures: [] };
+	const group: ImportGroup = { uid: "", raw: text, master: null, overrides: [], simplified: false, guessedZone: false, skipped: 0, failures: [] };
 	try {
 		const opts = { ...options, userZone: normalizeTimeZone(options.userZone) };
 		const own = new Set(options.ownAddresses);

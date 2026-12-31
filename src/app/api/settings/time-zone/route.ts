@@ -21,7 +21,7 @@ export async function PATCH(request: Request) {
 	// before changing the account preference, so future instants do not move.
 	// Calendar owns this table; without it (its data was removed) there is nothing to freeze.
 	try {
-		await db.update(calendarEvents).set({ timeZone: getRequestTimeZone(request, user.timeZone) }).where(and(
+		await db.update(calendarEvents).set({ timeZone: getRequestTimeZone(request, user.timeZone), updatedAt: new Date() }).where(and(
 			eq(calendarEvents.userId, user.id),
 			isNull(calendarEvents.timeZone),
 			ne(calendarEvents.repeat, "none"),

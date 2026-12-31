@@ -1192,6 +1192,18 @@ export const calendarEvents = sqliteTable(
 		davObjectId: text("dav_object_id"),
 		/** The CalDAV client sent a date without a time. Times are still stored midnight to midnight in the event zone. */
 		allDay: bool("all_day").notNull().default(false),
+		/** JMAP/JSCalendar columns; null on old databases until the calendar migration and uid backfill ran. */
+		uid: text("uid"),
+		organizer: text("organizer"),
+		privacy: text("privacy"),
+		eventStatus: text("event_status"),
+		participants: text("participants"),
+		alerts: text("alerts"),
+		freeBusyStatus: text("free_busy_status"),
+		inviteDtstamp: timestamp("invite_dtstamp"),
+		isDraft: bool("is_draft").notNull().default(false),
+		useDefaultAlerts: bool("use_default_alerts").notNull().default(false),
+		extra: text("extra"),
 		createdAt: timestamp("created_at").notNull().$defaultFn(() => new Date()),
 		updatedAt: timestamp("updated_at").notNull().$defaultFn(() => new Date()),
 	},
@@ -1199,6 +1211,7 @@ export const calendarEvents = sqliteTable(
 		index("calendar_events_user_starts_idx").on(t.userId, t.startsAt),
 		index("calendar_events_mailbox_idx").on(t.mailboxId),
 		index("calendar_events_dav_object_idx").on(t.davObjectId),
+		uniqueIndex("calendar_events_user_uid_idx").on(t.userId, t.uid),
 	],
 );
 
@@ -1275,6 +1288,67 @@ export const calendarOccurrenceResponses = sqliteTable(
 	(t) => [
 		uniqueIndex("calendar_occurrence_responses_event_occurrence_guest_idx").on(t.eventId, t.occurrenceMs, t.guest),
 		index("calendar_occurrence_responses_event_idx").on(t.eventId),
+	],
+);
+
+/**
+ * CalendarEventNotification (JMAP calendars section 7): one row per change another person made to a user's
+ * calendar. Kept per user, newest 200; triggers log `ntf_…` objects in the calendar change stream.
+ */
+export const calendarEventNotifications = sqliteTable(
+	"calendar_event_notifications",
+	{
+		id: text("id").primaryKey(),
+		userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+		createdAt: timestamp("created_at").notNull().$defaultFn(() => new Date()),
+		changedByName: text("changed_by_name"),
+		changedByEmail: text("changed_by_email"),
+		changedByCalendarAddress: text("changed_by_calendar_address"),
+		comment: text("comment"),
+		type: text("type", { enum: ["created", "updated", "destroyed"] }).notNull(),
+		calendarEventId: text("calendar_event_id").notNull(),
+		isDraft: bool("is_draft").notNull().default(false),
+		eventBefore: text("event_before"),
+		eventAfter: text("event_after"),
+		eventPatch: text("event_patch"),
+	},
+	(t) => [
+		index("calendar_event_notifications_user_created_idx").on(t.userId, t.createdAt),
+		index("calendar_event_notifications_event_idx").on(t.calendarEventId),
+	],
+);
+
+/**
+ * iTIP outbox (JMAP calendars section 8): scheduling mail is planned after commit, one row per
+ * (event, uid, method, recipient, recurrenceId, sequence); id is the deterministic key (see uid.ts).
+ */
+export const calendarItipOutbox = sqliteTable(
+	"calendar_itip_outbox",
+	{
+		id: text("id").primaryKey(),
+		userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+		eventId: text("event_id").notNull(),
+		uid: text("uid").notNull(),
+		method: text("method").notNull(),
+		recipient: text("recipient").notNull(),
+		/** "", "0" or ms instant for one occurrence; text so the key is one value on every dialect. */
+		recurrenceId: text("recurrence_id").notNull().default(""),
+		sequence: integer("sequence").notNull().default(0),
+		mailboxId: text("mailbox_id"),
+		fromAddress: text("from_address"),
+		subject: text("subject"),
+		textBody: text("text_body"),
+		icsBody: text("ics_body"),
+		status: text("status").notNull().default("pending"),
+		attempts: integer("attempts").notNull().default(0),
+		lastError: text("last_error"),
+		createdAt: timestamp("created_at").notNull().$defaultFn(() => new Date()),
+		updatedAt: timestamp("updated_at").notNull().$defaultFn(() => new Date()),
+		sentAt: timestamp("sent_at"),
+	},
+	(t) => [
+		index("calendar_itip_outbox_user_idx").on(t.userId),
+		index("calendar_itip_outbox_event_idx").on(t.eventId),
 	],
 );
 
@@ -2303,6 +2377,8 @@ export const schema = {
 	calendarEventOverrides,
 	calendarInviteTombstones,
 	calendarOccurrenceResponses,
+	calendarEventNotifications,
+	calendarItipOutbox,
 	bookingEvents,
 	routingRules,
 	webhooks,

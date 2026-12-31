@@ -352,7 +352,7 @@ export type ServiceMap = Record<string, unknown>;
 export type CalendarServiceV1 = {
 	/** `(start, end) => busy` for these people over [from, to). */
 	busyChecker(env: unknown, hostIds: string[], from: Date, to: Date): Promise<(start: Date, end: Date) => boolean>;
-	/** One event per host, only when none of them is busy, in one step. False when a host was busy. */
+	/** One event per host, only when none of them is busy, in one step. False/null when a host was busy. */
 	bookEvents(
 		env: unknown,
 		event: { hostIds: string[]; name: string; location: string; color: string; timeZone: string },

@@ -150,6 +150,14 @@ function hashParams(hash: string): Map<string, { raw: string; value: string }> |
 	return result;
 }
 
+/** Apple writes the uid of the event Base64-encoded into the link; the plain form is accepted as well. */
+function isInvitationUid(linkUid: string, invitationUid: string): boolean {
+	if (linkUid === invitationUid) return true;
+	const encoded = btoa(String.fromCharCode(...new TextEncoder().encode(invitationUid.slice(0, 1024))));
+	const plain = (value: string) => value.replace(/-/g, "+").replace(/_/g, "/").replace(/=+$/, "");
+	return invitationUid.length <= 1024 && plain(linkUid) === plain(encoded);
+}
+
 /** Reads one Apple invitation link and checks its fixed host, path, partition, token, organizer token and invitation uid. */
 export function parseICloudInvitationLink(candidate: string, invitationUid: string, organizerToken: string): ICloudInvitationLink | null {
 	let url: URL;
@@ -170,7 +178,7 @@ export function parseICloudInvitationLink(candidate: string, invitationUid: stri
 	if (!TOKEN_PATTERN.test(token.raw) || !PARTITION_PATTERN.test(partition.raw)) return null;
 	if (!TOKEN_PATTERN.test(token.value) || !PARTITION_PATTERN.test(partition.value)) return null;
 	if (token.value !== organizerToken) return null;
-	if (uid.value !== invitationUid) return null;
+	if (!isInvitationUid(uid.value, invitationUid)) return null;
 	const reply = params.get("reply")?.value ?? null;
 	return { token: token.value, partition: partition.value, uid: uid.value, reply };
 }

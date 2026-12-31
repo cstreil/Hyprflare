@@ -83,7 +83,29 @@ function GenericSkeleton() {
 	);
 }
 
-const MAIL_PREFIXES = ["/inbox", "/promotions", "/sent", "/drafts", "/starred", "/snoozed", "/scheduled", "/archived", "/spam", "/trash", "/folders", "/labels", "/contacts"];
+/** Contacts: list panel on the left, person pane on the right (phone: list only). */
+function ContactsSkeleton() {
+	return (
+		<div className="safe-area flex h-dvh flex-col bg-canvas">
+			<HeaderBar />
+			<div className="flex min-h-0 flex-1 gap-2 pb-4 pe-4 ps-3 max-md:px-0 max-md:pb-0">
+				<div className="hidden w-[384px] shrink-0 overflow-hidden rounded-panel bg-surface p-4 md:block">
+					<Skeleton className="mb-4 h-10 w-full rounded-field" />
+					<SkeletonRows count={7} />
+				</div>
+				<div className="min-w-0 flex-1 overflow-hidden rounded-panel bg-surface p-6 max-md:px-4">
+					<div className="mb-6 flex items-center gap-4">
+						<Skeleton className="size-16 shrink-0 rounded-full" />
+						<div className="space-y-2"><Skeleton className="h-6 w-44" /><Skeleton className="h-4 w-56" /></div>
+					</div>
+					<SkeletonRows count={5} />
+				</div>
+			</div>
+		</div>
+	);
+}
+
+const MAIL_PREFIXES = ["/inbox", "/promotions", "/sent", "/drafts", "/starred", "/snoozed", "/scheduled", "/archived", "/spam", "/trash", "/folders", "/labels"];
 
 /** Placeholder shown while auth resolves, shaped like the page being opened so the layout does not jump. */
 export function RouteSkeleton() {
@@ -91,6 +113,7 @@ export function RouteSkeleton() {
 	// The launcher shows nothing until it is ready.
 	if (pathname === "/launch") return null;
 	if (pathname === "/calendar" || pathname.startsWith("/calendar/")) return <CalendarSkeleton />;
+	if (pathname === "/contacts" || pathname.startsWith("/contacts/")) return <ContactsSkeleton />;
 	if (MAIL_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`))) return <MailSkeleton />;
 	return <GenericSkeleton />;
 }

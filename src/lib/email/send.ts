@@ -11,7 +11,7 @@ import { getEmailAddress, getEmailAddressList, joinEmailAddressList, splitEmailA
 import { formatMessageIdHeader, normalizeMessageId, parseMessageIdList } from "@/lib/email/threading";
 import { recordActivity } from "@/lib/activity/record";
 import { createAuditLog } from "@/lib/mailboxes/audit";
-import { hydrateOutboundAttachmentContents, loadMessageAttachmentRefs, storeMessageAttachments, validateAttachments } from "@/lib/email/attachments";
+import { deleteMessageAttachmentObjects, hydrateOutboundAttachmentContents, loadMessageAttachmentRefs, storeMessageAttachments, validateAttachments } from "@/lib/email/attachments";
 import type { AttachmentContent } from "@/lib/email/attachment-types";
 import type { OutboundProviderMessage } from "@/lib/email/outbound-provider-types";
 import { getOutboundAttachmentMaxMb } from "@/lib/email/attachment-policy";
@@ -71,6 +71,11 @@ export type SendEmailInput = {
 	origin?: MessageOrigin | null;
 	/** Mailboxes a scoped API key may use; the origin must be in one of them to be marked. */
 	allowedMailboxIds?: string[] | null;
+	/**
+	 * Remove the new outbound copy when delivery is refused before acceptance. JMAP submissions leave only
+	 * their draft; web sends keep the failed copy so the failed send and its retry stay visible.
+	 */
+	discardFailedCopy?: boolean;
 };
 
 /** How long a send started from the composer waits before it is delivered. */
@@ -458,16 +463,59 @@ export async function deliverEmail(env: CloudflareEnv, delivery: PreparedDeliver
 			return;
 		}
 		const failure = createOutboundFailure(err, providerStarted);
+		const failureJson = JSON.stringify(failure);
 		console.error("Outbound delivery failed", { messageId, jobId, kind: failure.kind, error: failure.detail });
-		await db.batch([
-			db.update(outboundJobs)
-				.set({ status: "failed", error: JSON.stringify(failure), updatedAt: new Date() })
-				.where(eq(outboundJobs.id, jobId)),
-			db.update(messages).set({ status: "failed" }).where(eq(messages.id, messageId)),
-		]);
+		const discardFailedCopy = input.discardFailedCopy === true && failure.retrySafe;
+		if (discardFailedCopy) {
+			const discarded = await discardFailedOutboundCopy(env, db, messageId, jobId, failureJson);
+			if (!discarded) {
+				// Storage failed; keep the failed copy visible instead of losing the failure.
+				await db.batch([
+					db.update(outboundJobs).set({ status: "failed", error: failureJson, updatedAt: new Date() }).where(eq(outboundJobs.id, jobId)),
+					db.update(messages).set({ status: "failed" }).where(eq(messages.id, messageId)),
+				]).catch((cleanupError) => console.error("Failed outbound copy rollback failed", { messageId, jobId, error: cleanupError }));
+			}
+		} else {
+			await db.batch([
+				db.update(outboundJobs)
+					.set({ status: "failed", error: failureJson, updatedAt: new Date() })
+					.where(eq(outboundJobs.id, jobId)),
+				db.update(messages).set({ status: "failed" }).where(eq(messages.id, messageId)),
+			]);
+		}
 		await dispatchWebhooks(env, input.userId, "message.failed", { messageId, error: failure.detail });
 		await recordActivity(env, { type: "email.delivery_failed", actorUserId: input.userId, mailboxId, metadata: { kind: failure.kind, ...(providerForRecord ? { provider: providerForRecord } : {}) } });
 		throw err;
+	}
+}
+
+/**
+ * Remove the new failed copy when delivery was definitely refused before acceptance (failure.retrySafe).
+ * The outbound job stays as the support record with no message. The message triggers keep both the created
+ * and destroyed change entries, so JMAP clients that saw the queued copy are told it is destroyed; the two
+ * cancel out for clients reading changes from before the failure.
+ */
+async function discardFailedOutboundCopy(
+	env: CloudflareEnv,
+	db: ReturnType<typeof getDb>,
+	messageId: string,
+	jobId: string,
+	failureJson: string,
+): Promise<boolean> {
+	try {
+		await deleteMessageAttachmentObjects(env, messageId).catch((error) => {
+			console.error("Failed outbound copy attachment cleanup failed", { messageId, jobId, error });
+		});
+		await db.batch([
+			db.update(outboundJobs)
+				.set({ status: "failed", error: failureJson, updatedAt: new Date(), messageId: null })
+				.where(eq(outboundJobs.id, jobId)),
+			db.delete(messages).where(eq(messages.id, messageId)),
+		]);
+		return true;
+	} catch (error) {
+		console.error("Failed outbound copy cleanup failed", { messageId, jobId, error });
+		return false;
 	}
 }
 

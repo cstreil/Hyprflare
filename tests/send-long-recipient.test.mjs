@@ -108,7 +108,7 @@ test("a Resend domain sends a long-local-part recipient through the Cloudflare r
 });
 
 test("a raw Cloudflare refusal fails in plain words, stores the provider reference, and never tries the object form", async (t) => {
-	const { env, cloudflareSent, cloudflareObjectCalls, fetchCalls, input, lastJob } = await fixture(t, { sendingEnabled: true, refuseRaw: [LONG_CASE] });
+	const { env, sqlite, cloudflareSent, cloudflareObjectCalls, fetchCalls, input, lastJob } = await fixture(t, { sendingEnabled: true, refuseRaw: [LONG_CASE] });
 	await assert.rejects(app.sendEmail(env, input({ to: LONG_CASE })), (error) => {
 		assert.equal(error.code, app.RECIPIENT_REFUSED_CODE);
 		assert.deepEqual(error.addresses, [LONG_CASE]);
@@ -124,6 +124,8 @@ test("a raw Cloudflare refusal fails in plain words, stores the provider referen
 	assert.equal(job.failure.reference, "Cloudflare Email");
 	assert.match(job.failure.detail, PLAIN_FAILURE);
 	assert.match(job.failure.detail, /Invalid email user/, "the log keeps what the provider answered");
+	assert.equal(sqlite.prepare("SELECT status FROM messages WHERE direction = 'outbound' ORDER BY created_at DESC, rowid DESC LIMIT 1").get().status, "failed",
+		"a normal web/API send keeps its failed row for the failed-send view and retry");
 });
 
 test("a sending limit on the raw way is reported as it is, not as a refused address", async (t) => {
@@ -310,4 +312,18 @@ test("a send-as domain is never sent through the Cloudflare fallback", async (t)
 	assert.equal(cloudflareObjectCalls.length, 0);
 	assert.equal(fetchCalls.length, 0);
 	assert.equal(lastJob().failure.reference, "Resend");
+});
+
+test("a post-acceptance bookkeeping failure still resolves the send as sent", async (t) => {
+	const { env, sqlite, fetchCalls, input } = await fixture(t);
+	sqlite.exec("CREATE TRIGGER fail_audit BEFORE INSERT ON audit_logs BEGIN SELECT RAISE(ABORT, 'audit down'); END;");
+	const logs = [];
+	t.mock.method(console, "error", (...args) => logs.push(args.map(String).join(" ")));
+	const result = await app.sendEmail(env, input({ to: "guest@example.test" }));
+	assert.ok(result.messageId);
+	assert.equal(fetchCalls.length, 1);
+	const row = sqlite.prepare("SELECT status, provider_message_id FROM messages WHERE direction = 'outbound' ORDER BY created_at DESC, rowid DESC LIMIT 1").get();
+	assert.equal(row.status, "sent");
+	assert.ok(row.provider_message_id);
+	assert.ok(logs.some((line) => line.includes("Post-send bookkeeping failed")));
 });

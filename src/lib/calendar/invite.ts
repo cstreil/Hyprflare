@@ -21,6 +21,8 @@ export type ParsedInvite = {
 	recurrenceId: Date | null;
 	/** SEQUENCE, the organizer's revision number of the invitation; 0 when absent. */
 	sequence: number;
+	/** DTSTAMP, when the organizer wrote the revision; null when absent or unreadable. */
+	dtstamp: Date | null;
 	/** EXDATE instants of a recurring series (at most the first 1000 values). */
 	excludedDates: Date[];
 	/** RDATE instants of a recurring series (at most the first 1000 values); stored as overrides by the inbound path, never materialized here. */
@@ -386,6 +388,8 @@ function readInvite(text: string, options: ParseInviteOptions): ParsedInvite | n
 	// An occurrence id that cannot be read must not turn a one-occurrence cancel into a cancel of the whole series.
 	if (recurrenceProperty && !recurrence) return null;
 	const sequence = Number.parseInt(find("SEQUENCE")?.value.trim() ?? "", 10);
+	const dtstampProperty = find("DTSTAMP");
+	const dtstamp = dtstampProperty ? parseIcsDate(dtstampProperty, localZone) : null;
 	// Cap the raw values before parsing any, so a file with thousands of EXDATEs costs at most MAX_EXDATES parses.
 	const rawExdates: { property: Property; value: string }[] = [];
 	for (const property of event) {
@@ -419,10 +423,11 @@ function readInvite(text: string, options: ParseInviteOptions): ParsedInvite | n
 		timeZone: start.timeZone,
 		recurrenceId: recurrence?.date ?? null,
 		sequence: Number.isSafeInteger(sequence) && sequence >= 0 ? sequence : 0,
+		dtstamp: dtstamp && isFiniteDate(dtstamp.date) ? dtstamp.date : null,
 		alarmMinutes: parseAlarmTrigger(alarmTriggers[eventIndex >= 0 ? eventIndex : 0]),
 		excludedDates: exdates.map((date) => date.date),
 		rdateDates: rdates.map((date) => date.date),
-		attendees: event.filter((property) => property.name === "ATTENDEE" && property.value.length <= MAX_ICS_ADDRESS + 16).map((property) => ({ email: property.value.trim().replace(/^mailto:/i, "").toLowerCase(), status: (property.params.PARTSTAT ?? "NEEDS-ACTION").toUpperCase() })),
+		attendees: event.filter((property) => property.name === "ATTENDEE" && property.value.length <= MAX_ICS_ADDRESS + 16).map((property) => ({ email: property.value.trim().replace(/^mailto:/i, ""), status: (property.params.PARTSTAT ?? "NEEDS-ACTION").toUpperCase() })),
 	};
 }
 

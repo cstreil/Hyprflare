@@ -216,6 +216,40 @@ const MAX_HEADER_ENTRIES = 200;
 const MAX_HEADER_VALUE = 2000;
 
 /**
+ * The sender-written authentication headers removed from a header map. A provider that vouches for a header
+ * puts its own value back through its own parser; anything the sender wrote must never count.
+ */
+export function stripUntrustedProviderHeaders(headers: Record<string, string>): Record<string, string> {
+	const clean: Record<string, string> = {};
+	for (const [name, value] of Object.entries(headers)) {
+		if (!UNTRUSTED_PROVIDER_HEADERS.has(name.toLowerCase())) clean[name] = value;
+	}
+	return clean;
+}
+
+/** Headers Cloudflare writes at the top of received mail; only their topmost line counts, never a lower one. */
+const CLOUDFLARE_TOP_HEADERS = new Set(["authentication-results", "received", "return-path", "received-spf"]);
+
+/**
+ * A header map for mail Cloudflare received: sender-written authentication and transport headers are dropped,
+ * then the topmost Received, Return-Path, Received-SPF and Authentication-Results lines are taken from the raw
+ * message. The topmost Authentication-Results counts only under Cloudflare's exact authserv-id; lower lines
+ * (sender-written copies) never count. Real Cloudflare results, sender IP and every plain header (subject,
+ * list headers, Auto-Submitted) stay available to spam scoring and routing rules.
+ */
+export function readCloudflareHeaderMap(raw: ArrayBuffer, headers?: Record<string, string>): Record<string, string> {
+	const map = headers ? stripUntrustedProviderHeaders(headers) : readHeaderMap(raw);
+	const seen = new Set<string>();
+	for (const header of readHeaderLines(raw)) {
+		if (!CLOUDFLARE_TOP_HEADERS.has(header.name) || seen.has(header.name)) continue;
+		seen.add(header.name);
+		if (header.name === "authentication-results" && !/^mx\.cloudflare\.net\s*;/i.test(header.value)) continue;
+		map[header.name] = header.value.slice(0, MAX_HEADER_VALUE);
+	}
+	return map;
+}
+
+/**
  * A bounded header map (lower-case names, first value wins) for providers that do not hand one over,
  * so auto-reply suppression and spam analysis can see Auto-Submitted, Precedence, List-Id and similar.
  */

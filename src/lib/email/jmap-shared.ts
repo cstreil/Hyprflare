@@ -12,3 +12,26 @@ export function jmapOrigin(env: Pick<CloudflareEnv, "APP_URL">, request: Request
 export function jmapSessionUrl(env: Pick<CloudflareEnv, "APP_URL">, request: Request): string {
 	return `${jmapOrigin(env, request)}/jmap/session`;
 }
+
+const JMAP_UPLOAD_ID = /^upl_[\w-]+$/;
+
+/** Object-storage key of a JMAP upload. Uploads are namespaced per user. */
+export function jmapUploadKey(userId: string, uploadId: string): string {
+	return `${UPLOAD_PREFIX}/${userId}/${uploadId}`;
+}
+
+/** Read one of the user's uploads (`up~upl_...`), or null for an unknown or malformed id. */
+export async function readJmapUpload(
+	env: Pick<CloudflareEnv, "BUCKET">,
+	userId: string,
+	uploadId: string,
+): Promise<{ content: ArrayBuffer; type: string; name: string | null } | null> {
+	if (!JMAP_UPLOAD_ID.test(uploadId)) return null;
+	const object = await env.BUCKET.get(jmapUploadKey(userId, uploadId));
+	if (!object) return null;
+	return {
+		content: await object.arrayBuffer(),
+		type: object.httpMetadata?.contentType ?? "application/octet-stream",
+		name: object.customMetadata?.name ?? null,
+	};
+}

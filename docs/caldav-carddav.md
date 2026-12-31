@@ -84,7 +84,9 @@ The event or contact is stored exactly as the app sent it, and the app always ge
 | Repeat rules outside the supported set (the event shows once in Mailflare) |
 | "Free" (transparent) status: Mailflare treats every event as busy for booking |
 | Categories, links, attachments, video-call details, formatted descriptions, guest roles |
-| Contact phone numbers, postal addresses, organisation, notes, birthdays, photos and groups (Mailflare shows name and email only; contacts without an email never appear) |
+| Contact phone numbers, postal addresses, organisation, notes, birthdays, photos and groups (Mailflare's contact screens show name and email only; card details are kept intact) |
+
+Imported contacts from the web app become plain vCard 3.0 cards with their phones, addresses (the formatted address in the street component), organisation, title, birthday and note, and their uploaded web avatar is stored as `PHOTO;ENCODING=b;TYPE=...` (no data URI). CardDAV and the web app share one picture: a PHOTO set by CardDAV or JMAP appears as the contact's web avatar, an uploaded web avatar written to the card, and removing either side removes the other; the newest change wins and the same bytes cause no extra write. Only pictures the person uploaded are copied into cards (avatars from Gravatar or mail collection whose origin is unknown are not); deleting a card keeps the contact's web avatar. Remote photo URLs are never fetched, and Gravatar or other looked-up pictures are not written into cards. Contact cards are limited to 1 MiB, so a web avatar upload that cannot fit is refused with a clear message. A card deleted on a phone or over JMAP, or an address removed from a card, marks that contact so automatic seeding never recreates it; saving the contact on the web or importing it again brings it back.
 
 Tasks and journals (VTODO, VJOURNAL, Apple Reminders) are not supported and are refused. Editing an event in Mailflare rewrites the properties Mailflare understands (title, time, place, repeat); everything else is kept.
 

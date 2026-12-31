@@ -283,6 +283,8 @@
 	"lib/i18n/utils",
 	"lib/ids",
 	"lib/import/zip-utils",
+	"lib/jmap/area",
+	"lib/jmap/changes",
 	"lib/labels/conditions",
 	"lib/labels/service",
 	"lib/labels/types",

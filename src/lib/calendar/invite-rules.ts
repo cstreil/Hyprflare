@@ -1,11 +1,75 @@
 import { getEmailAddress } from "@/lib/email/address";
 import { isValidTimeZone, normalizeTimeZone } from "@/lib/time/utils";
 import { parseExcludedOccurrences } from "./recurrence";
+import { isIcsAddress, MAX_ICS_ADDRESS } from "./ics";
 import type { ParsedInvite } from "./invite";
 
-/** The form `invite_sender` is stored in: the bare address, lower case. */
+/**
+ * Calendar services that send replies, cancellations and updated invitations for their users from one fixed
+ * address instead of the organizer's or guest's own. A message from one of these is trusted only when the
+ * receiving side verified DMARC and its ORGANIZER / ATTENDEE fields prove which event and person it is about.
+ * iCloud sends every invitation, reply and cancellation from noreply@email.apple.com.
+ */
+export const CALENDAR_RELAY_ADDRESSES: readonly string[] = ["noreply@email.apple.com"];
+
+export function isKnownCalendarRelay(address: string | null | undefined): boolean {
+	const normalized = normalizeInviteSender(address);
+	return !!normalized && CALENDAR_RELAY_ADDRESSES.includes(normalized);
+}
+
+/**
+ * The form `invite_sender` is stored in: the bare address, lower case.
+ */
 export function normalizeInviteSender(address: string | null | undefined): string {
 	return getEmailAddress(address ?? "").trim().toLowerCase();
+}
+
+/** One plain mailto address for a REPLY/COUNTER, or null when it is missing or not a single clean address. */
+export function singleCalendarAddress(value: string | null | undefined): string | null {
+	const address = (value ?? "").trim().replace(/^mailto:/i, "");
+	if (!address || address.length > MAX_ICS_ADDRESS || /[\u0000-\u001f\u007f()\\]/.test(address) || !isIcsAddress(address)) return null;
+	return address;
+}
+
+/**
+ * Whether a guest REPLY may be applied to an event. A guest's own address must match the sender, unless the
+ * message came from a known calendar relay: then the receiving side must have passed DMARC and the event's
+ * organizer must be the user (a reply from a relay for someone else's event is not the user's to record).
+ */
+export function replyMayAnswer(input: { sender: string; dmarcPassed: boolean; organizerIsUser: boolean; guests: readonly string[]; attendee: string }): boolean {
+	const sender = normalizeInviteSender(input.sender);
+	const guest = normalizeInviteSender(input.attendee);
+	if (!sender || !guest || !input.guests.some((address) => normalizeInviteSender(address) === guest)) return false;
+	if (isKnownCalendarRelay(sender)) return input.dmarcPassed && input.organizerIsUser;
+	return guest === sender;
+}
+
+/**
+ * Whether a REQUEST or CANCEL may change an existing event: the stored invitation sender, the stored
+ * organizer itself, or a known relay whose DMARC passed, whose message ORGANIZER equals the stored one
+ * and whose event the user does not organize. An explicit DMARC failure is refused before this rule.
+ */
+export function senderMayChangeInviteEvent(input: {
+	sender: string;
+	messageOrganizer: string | null | undefined;
+	dmarcPassed: boolean;
+	inviteSender: string | null | undefined;
+	organizer: string | null | undefined;
+	organizerIsUser: boolean;
+	ownAddresses: readonly string[];
+}): boolean {
+	const sender = normalizeInviteSender(input.sender);
+	if (!sender) return false;
+	const organizer = normalizeInviteSender(input.organizer);
+	if (isKnownCalendarRelay(sender)) {
+		if (!input.dmarcPassed || input.organizerIsUser) return false;
+		const messageOrganizer = normalizeInviteSender(input.messageOrganizer);
+		if (!messageOrganizer || !organizer) return false;
+		return messageOrganizer === organizer;
+	}
+	if (inviteSenderMatches({ inviteSender: input.inviteSender }, sender)) return true;
+	if (organizer && sender === organizer) return true;
+	return input.organizerIsUser && !organizer && input.ownAddresses.some((address) => normalizeInviteSender(address) === sender);
 }
 
 /**

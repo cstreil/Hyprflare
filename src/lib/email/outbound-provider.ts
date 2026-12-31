@@ -21,6 +21,25 @@ export async function getOutboundProviderConfig(env: CloudflareEnv, fromAddress:
 	return { provider: domain.provider, config: await connector.configure(host) };
 }
 
+/**
+ * Cloudflare Email Sending for the sender's own domain when another provider cannot carry a recipient (for example
+ * Resend refusing a local part over 64 octets). Only used when Cloudflare sending is enabled on that domain and the
+ * build can reach its binding; otherwise null, so the caller can explain the failure instead of switching silently.
+ */
+export async function cloudflareSendingFallback(env: CloudflareEnv, fromAddress: string): Promise<OutboundProviderConfig | null> {
+	const hostname = getEmailAddress(fromAddress).split("@")[1]?.toLowerCase();
+	if (!hostname) return null;
+	const [domain] = await getDb(env).select({ sendingEnabled: domains.sendingEnabled, sendAs: domains.sendAs }).from(domains).where(eq(domains.hostname, hostname)).limit(1);
+	// A send-as domain sets sending_enabled when its verification passes, but it is not set up for Cloudflare sending.
+	if (!domain?.sendingEnabled || domain.sendAs) return null;
+	try {
+		const { connector, host } = mailConnector(env, "cloudflare");
+		return { provider: "cloudflare", config: await connector.configure(host) };
+	} catch {
+		return null;
+	}
+}
+
 export async function sendThroughProvider(
 	_env: CloudflareEnv,
 	config: OutboundProviderConfig,

@@ -3,7 +3,7 @@ import { SPAM_WEIGHTS } from "../weights";
 import { findHeader } from "./utils";
 
 /** Cloudflare Email Routing writes its verdicts under this authserv-id. */
-const TRUSTED_AUTHSERV_ID = "mx.cloudflare.net";
+export const TRUSTED_AUTHSERV_ID = "mx.cloudflare.net";
 const METHODS = ["dmarc", "dkim", "spf"] as const;
 
 function methodSignal(method: (typeof METHODS)[number], result: string | undefined): SpamSignal | null {

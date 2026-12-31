@@ -298,6 +298,19 @@ export const contactDetails = sqliteTable("contact_details", {
 });
 
 /**
+ * Automatic contact-card bookkeeping: `card_blocked` stops seeding, cron and import sync from making a contact into a
+ * card again after a card was deleted or its address removed from a card; `avatar_uploaded` marks pictures the person
+ * uploaded (not collected from Gravatar) so only those are written into cards.
+ */
+export const contactCardState = sqliteTable("contact_card_state", {
+	contactId: text("contact_id")
+		.primaryKey()
+		.references(() => contacts.id, { onDelete: "cascade" }),
+	cardBlocked: bool("card_blocked").notNull().default(false),
+	avatarUploaded: bool("avatar_uploaded").notNull().default(false),
+});
+
+/**
  * A real folder of a mailbox. Folders nest through `parent_id`; `sibling_key`
  * is the parent id and lower-cased name, kept by the folder service so the
  * unique index per mailbox rejects concurrent duplicate sibling names.
@@ -2270,6 +2283,7 @@ export const schema = {
 	mailboxAccess,
 	contacts,
 	contactDetails,
+	contactCardState,
 	folders,
 	labels,
 	conversationLabels,

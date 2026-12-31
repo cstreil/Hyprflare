@@ -751,6 +751,23 @@
         "ALTER TABLE `routing_rules` ADD `conditions` text;",
         "ALTER TABLE `routing_rules` ADD `options` text;"
       ]
+    },
+    {
+      "name": "0052_dav_collections_jmap_changes.sql",
+      "statements": [
+        "CREATE TRIGGER dav_changes_collections_ai AFTER INSERT ON dav_collections FOR EACH ROW\nBEGIN\n\tINSERT INTO dav_changes (collection_id, object_key, change_type) VALUES (NEW.id, NEW.id, 'created');\nEND;",
+        "CREATE TRIGGER dav_changes_collections_au AFTER UPDATE ON dav_collections FOR EACH ROW\nBEGIN\n\tIF NOT (CAST(OLD.display_name AS BINARY) <=> CAST(NEW.display_name AS BINARY) AND CAST(OLD.description AS BINARY) <=> CAST(NEW.description AS BINARY) AND OLD.sort_order <=> NEW.sort_order AND CAST(OLD.color AS BINARY) <=> CAST(NEW.color AS BINARY) AND CAST(OLD.dead_props AS BINARY) <=> CAST(NEW.dead_props AS BINARY) AND CAST(OLD.kind AS BINARY) <=> CAST(NEW.kind AS BINARY) AND CAST(OLD.user_id AS BINARY) <=> CAST(NEW.user_id AS BINARY)) THEN\n\t\tINSERT INTO dav_changes (collection_id, object_key, change_type) VALUES (NEW.id, NEW.id, 'updated');\n\tEND IF;\nEND;",
+        "CREATE TRIGGER dav_changes_collections_ad AFTER DELETE ON dav_collections FOR EACH ROW\nBEGIN\n\tINSERT INTO dav_changes (collection_id, object_key, change_type) VALUES (OLD.id, OLD.id, 'destroyed');\nEND;"
+      ]
+    },
+    {
+      "name": "0053_contact_card_state.sql",
+      "statements": [
+        "CREATE TABLE `contact_card_state` (\n\t`contact_id` varchar(191) NOT NULL,\n\t`card_blocked` boolean NOT NULL DEFAULT false,\n\t`avatar_uploaded` boolean NOT NULL DEFAULT false,\n\tCONSTRAINT `contact_card_state_contact_id` PRIMARY KEY(`contact_id`)\n);",
+        "ALTER TABLE `contact_card_state` ADD CONSTRAINT `contact_card_state_contact_id_contacts_id_fk` FOREIGN KEY (`contact_id`) REFERENCES `contacts`(`id`) ON DELETE cascade ON UPDATE no action;",
+        "INSERT IGNORE INTO contact_card_state (contact_id, card_blocked, avatar_uploaded)\nSELECT c.id, true, false\nFROM contacts c\nJOIN dav_collections b ON b.id = CONCAT('card:', c.user_id) AND b.user_id = c.user_id AND b.kind = 'addressbook'\nWHERE c.source = 'import' AND c.dav_card_id IS NULL\n\tAND b.seed_started_at IS NOT NULL AND c.created_at <= b.seed_started_at\n\tAND (b.seeded_at IS NOT NULL OR (b.seed_cursor IS NOT NULL AND c.id <= b.seed_cursor));",
+        "CREATE TRIGGER contacts_card_state_au AFTER UPDATE ON contacts FOR EACH ROW\nBEGIN\n\tIF NOT (OLD.dav_card_id <=> NEW.dav_card_id) THEN\n\t\tIF OLD.dav_card_id IS NOT NULL AND NEW.dav_card_id IS NULL THEN\n\t\t\tINSERT INTO contact_card_state (contact_id, card_blocked, avatar_uploaded) VALUES (OLD.id, true, false) ON DUPLICATE KEY UPDATE card_blocked = true;\n\t\tELSEIF NEW.dav_card_id IS NOT NULL THEN\n\t\t\tINSERT INTO contact_card_state (contact_id, card_blocked, avatar_uploaded) VALUES (NEW.id, false, false) ON DUPLICATE KEY UPDATE card_blocked = false;\n\t\tEND IF;\n\tEND IF;\nEND;"
+      ]
     }
   ]
 }

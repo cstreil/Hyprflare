@@ -796,6 +796,25 @@
         "ALTER TABLE \"routing_rules\" ADD COLUMN \"conditions\" text;",
         "ALTER TABLE \"routing_rules\" ADD COLUMN \"options\" text;"
       ]
+    },
+    {
+      "name": "0052_dav_collections_jmap_changes.sql",
+      "statements": [
+        "CREATE FUNCTION mailflare_dav_collection_changed() RETURNS trigger AS $$\nBEGIN\n\tIF TG_OP = 'INSERT' THEN\n\t\tINSERT INTO dav_changes (collection_id, object_key, change_type) VALUES (NEW.id, NEW.id, 'created');\n\tELSIF TG_OP = 'UPDATE' THEN\n\t\tINSERT INTO dav_changes (collection_id, object_key, change_type) VALUES (NEW.id, NEW.id, 'updated');\n\tELSE\n\t\tINSERT INTO dav_changes (collection_id, object_key, change_type) VALUES (OLD.id, OLD.id, 'destroyed');\n\tEND IF;\n\tRETURN NULL;\nEND;\n$$ LANGUAGE plpgsql;",
+        "CREATE TRIGGER dav_changes_collections_ai AFTER INSERT ON dav_collections\nFOR EACH ROW EXECUTE FUNCTION mailflare_dav_collection_changed();",
+        "CREATE TRIGGER dav_changes_collections_au AFTER UPDATE ON dav_collections\nFOR EACH ROW WHEN ((OLD.display_name, OLD.description, OLD.sort_order, OLD.color, OLD.dead_props, OLD.kind, OLD.user_id) IS DISTINCT FROM (NEW.display_name, NEW.description, NEW.sort_order, NEW.color, NEW.dead_props, NEW.kind, NEW.user_id)) EXECUTE FUNCTION mailflare_dav_collection_changed();",
+        "CREATE TRIGGER dav_changes_collections_ad AFTER DELETE ON dav_collections\nFOR EACH ROW EXECUTE FUNCTION mailflare_dav_collection_changed();"
+      ]
+    },
+    {
+      "name": "0053_contact_card_state.sql",
+      "statements": [
+        "CREATE TABLE \"contact_card_state\" (\n\t\"contact_id\" text PRIMARY KEY NOT NULL,\n\t\"card_blocked\" boolean DEFAULT false NOT NULL,\n\t\"avatar_uploaded\" boolean DEFAULT false NOT NULL\n);",
+        "ALTER TABLE \"contact_card_state\" ADD CONSTRAINT \"contact_card_state_contact_id_contacts_id_fk\" FOREIGN KEY (\"contact_id\") REFERENCES \"public\".\"contacts\"(\"id\") ON DELETE cascade ON UPDATE no action;",
+        "INSERT INTO contact_card_state (contact_id, card_blocked, avatar_uploaded)\nSELECT c.id, true, false\nFROM contacts c\nJOIN dav_collections b ON b.id = 'card:' || c.user_id AND b.user_id = c.user_id AND b.kind = 'addressbook'\nWHERE c.source = 'import' AND c.dav_card_id IS NULL\n\tAND b.seed_started_at IS NOT NULL AND c.created_at <= b.seed_started_at\n\tAND (b.seeded_at IS NOT NULL OR (b.seed_cursor IS NOT NULL AND c.id <= b.seed_cursor))\nON CONFLICT (contact_id) DO NOTHING;",
+        "CREATE OR REPLACE FUNCTION mailflare_contact_card_state_link() RETURNS trigger AS $$\nBEGIN\n\tIF OLD.dav_card_id IS NOT NULL AND NEW.dav_card_id IS NULL THEN\n\t\tINSERT INTO contact_card_state (contact_id, card_blocked, avatar_uploaded) VALUES (OLD.id, true, false)\n\t\tON CONFLICT (contact_id) DO UPDATE SET card_blocked = true;\n\tELSIF NEW.dav_card_id IS NOT NULL THEN\n\t\tINSERT INTO contact_card_state (contact_id, card_blocked, avatar_uploaded) VALUES (NEW.id, false, false)\n\t\tON CONFLICT (contact_id) DO UPDATE SET card_blocked = false;\n\tEND IF;\n\tRETURN NULL;\nEND;\n$$ LANGUAGE plpgsql;",
+        "CREATE TRIGGER contacts_card_state_link AFTER UPDATE OF dav_card_id ON contacts\nFOR EACH ROW WHEN (OLD.dav_card_id IS DISTINCT FROM NEW.dav_card_id) EXECUTE FUNCTION mailflare_contact_card_state_link();"
+      ]
     }
   ]
 }

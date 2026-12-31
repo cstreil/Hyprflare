@@ -4,6 +4,7 @@ import { authenticateApiKey, requireScope } from "@/lib/api/auth";
 import { sendEmailSchema } from "@/lib/validators";
 import { sendEmail } from "@/lib/email/send";
 import { SuppressedRecipientError, suppressedRecipientBody } from "@/lib/deliverability/suppression-utils";
+import { readOutboundRecipientRefusal, RECIPIENT_REFUSED_CODE } from "@/lib/email/outbound-failure";
 import { decodeBase64Content } from "@/lib/email/attachments";
 import { readJsonBody } from "@/lib/http/request";
 import { RequestBodyTooLargeError } from "@/lib/http/errors";
@@ -48,6 +49,8 @@ export async function POST(request: Request) {
 		return NextResponse.json(result);
 	} catch (err) {
 		if (err instanceof SuppressedRecipientError) return NextResponse.json(suppressedRecipientBody(err), { status: 422 });
+		const refusal = readOutboundRecipientRefusal(err);
+		if (refusal) return NextResponse.json({ error: refusal.message, code: RECIPIENT_REFUSED_CODE, addresses: refusal.addresses }, { status: 422 });
 		const message = err instanceof Error ? err.message : "Send failed";
 		return NextResponse.json({ error: message }, { status: getSendErrorStatus(message) });
 	}

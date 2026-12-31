@@ -83,7 +83,7 @@ export async function listMailboxSenders(db: AppDatabase, mailbox: Pick<MailboxA
 	return senders;
 }
 
-export async function listAccessibleMailboxes(db: AppDatabase, user: Pick<SessionUser, "id" | "email" | "role">) {
+export async function listAccessibleMailboxes(db: AppDatabase, user: Pick<SessionUser, "id" | "email" | "role">, options?: { receivingProvider?: boolean }) {
 	const ownedQuery = db
 		.select({
 			id: mailboxes.id,
@@ -103,6 +103,7 @@ export async function listAccessibleMailboxes(db: AppDatabase, user: Pick<Sessio
 			disabled: mailboxes.disabled,
 			createdAt: mailboxes.createdAt,
 			hostname: domains.hostname,
+			receivingProvider: domains.receivingProvider,
 			ownerLastSignInAt: users.lastSignInAt,
 			ownerDisabled: users.disabled,
 			ownerDeletedAt: users.deletedAt,
@@ -114,9 +115,10 @@ export async function listAccessibleMailboxes(db: AppDatabase, user: Pick<Sessio
 	const ownedRows = await ownedQuery;
 	const owned = ownedRows
 		.map((row) => {
-			const { avatarKey, ownerLastSignInAt, ownerDisabled, ownerDeletedAt, ...mailbox } = row;
+			const { avatarKey, ownerLastSignInAt, ownerDisabled, ownerDeletedAt, receivingProvider, ...mailbox } = row;
 			return {
 				...mailbox,
+				...(options?.receivingProvider ? { receivingProvider } : {}),
 				hasAvatar: !!avatarKey,
 				status: row.type === "shared" ? "active" as const : getAccountStatus({ disabled: !!ownerDisabled, deletedAt: ownerDeletedAt }),
 				lastSignInAt: row.type === "shared" ? null : ownerLastSignInAt ?? null,
@@ -144,6 +146,7 @@ export async function listAccessibleMailboxes(db: AppDatabase, user: Pick<Sessio
 			disabled: mailboxes.disabled,
 			createdAt: mailboxes.createdAt,
 			hostname: domains.hostname,
+			receivingProvider: domains.receivingProvider,
 			permission: mailboxAccess.permission,
 		})
 		.from(mailboxAccess)
@@ -157,9 +160,10 @@ export async function listAccessibleMailboxes(db: AppDatabase, user: Pick<Sessio
 			),
 		);
 	const shared = sharedRows.map((row) => {
-		const { avatarKey, ...mailbox } = row;
+		const { avatarKey, receivingProvider, ...mailbox } = row;
 		return {
 			...mailbox,
+			...(options?.receivingProvider ? { receivingProvider } : {}),
 			hasAvatar: !!avatarKey,
 			status: "active" as const,
 			lastSignInAt: null,

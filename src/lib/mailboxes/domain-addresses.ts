@@ -6,6 +6,49 @@ import { normalizeRecipientLocalPart, parseRecipientAddress } from "@/lib/email/
 import type { MailboxDomainAddressInput } from "./domain-addresses-types";
 import type { CfEmailRoutingRuleChange } from "@/lib/cloudflare-api.types";
 
+/**
+ * Every receiving provider that can deliver into the given mailboxes: each mailbox's own domain, its enabled
+ * alias domains, and for use-all-domains mailboxes every active domain of the mailbox owner's account.
+ * Returned once per distinct provider. Shared by JMAP authservId and message authentication checks so a
+ * mailbox that receives on several domains is judged by all of them, not only its primary domain.
+ */
+export async function listMailboxReceivingProviders(db: AppDatabase, mailboxIds: string[]): Promise<string[]> {
+	const ids = [...new Set(mailboxIds.filter(Boolean))];
+	if (!ids.length) return [];
+	const providers = new Set<string>();
+	const owners = new Set<string>();
+	const chunk = 90;
+	for (let offset = 0; offset < ids.length; offset += chunk) {
+		const slice = ids.slice(offset, offset + chunk);
+		const primary = await db
+			.select({ receivingProvider: domains.receivingProvider, ownerId: domains.userId, useAllDomains: mailboxes.useAllDomains })
+			.from(mailboxes)
+			.innerJoin(domains, eq(mailboxes.domainId, domains.id))
+			.where(inArray(mailboxes.id, slice));
+		for (const row of primary) {
+			providers.add(row.receivingProvider);
+			if (row.useAllDomains) owners.add(row.ownerId);
+		}
+		const aliases = await db
+			.select({ receivingProvider: domains.receivingProvider })
+			.from(mailboxAliases)
+			.innerJoin(domains, eq(mailboxAliases.domainId, domains.id))
+			.where(and(inArray(mailboxAliases.mailboxId, slice), eq(mailboxAliases.enabled, true)))
+			.groupBy(domains.receivingProvider);
+		for (const row of aliases) providers.add(row.receivingProvider);
+	}
+	const ownerIds = [...owners];
+	for (let offset = 0; offset < ownerIds.length; offset += chunk) {
+		const rows = await db
+			.select({ receivingProvider: domains.receivingProvider })
+			.from(domains)
+			.where(and(inArray(domains.userId, ownerIds.slice(offset, offset + chunk)), eq(domains.status, "active")))
+			.groupBy(domains.receivingProvider);
+		for (const row of rows) providers.add(row.receivingProvider);
+	}
+	return [...providers];
+}
+
 export async function getMailboxAliasAddresses(
 	db: AppDatabase,
 	mailboxId: string,

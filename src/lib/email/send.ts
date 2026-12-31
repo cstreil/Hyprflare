@@ -15,7 +15,7 @@ import { hydrateOutboundAttachmentContents, loadMessageAttachmentRefs, storeMess
 import type { AttachmentContent } from "@/lib/email/attachment-types";
 import type { OutboundProviderMessage } from "@/lib/email/outbound-provider-types";
 import { getOutboundAttachmentMaxMb } from "@/lib/email/attachment-policy";
-import { getOutboundProviderConfig, sendThroughProvider } from "@/lib/email/outbound-provider";
+import { cloudflareSendingFallback, getOutboundProviderConfig, sendThroughProvider } from "@/lib/email/outbound-provider";
 import { findAccountSender } from "@/lib/mail-accounts";
 import { saveSentCopy } from "@/lib/mail-connectors/sent-copy";
 import { prepareOutboundAttachments } from "@/lib/email/cloud-attachment-utils";
@@ -27,7 +27,8 @@ import { getMailboxDomainAddresses } from "@/lib/mailboxes/domain-addresses";
 import { findVerifiedSendAs, resolveSendAsRoute } from "@/lib/send-as/service";
 import { assertNoSuppressedRecipients, domainIdForAddress, dropSuppressedRecipients } from "@/lib/deliverability/suppression";
 import { countDelivery } from "@/lib/deliverability/delivery-stats";
-import { createOutboundFailure } from "@/lib/email/outbound-failure";
+import { createOutboundFailure, OutboundRecipientError, PROVIDERS_REJECTING_LONG_LOCAL_PART, providerRecipientRefusal } from "@/lib/email/outbound-failure";
+import { hasLongLocalPart } from "@/lib/email/recipient-address";
 import { rollbackUnqueuedOutbound } from "@/lib/email/outbound-rollback";
 import { markOriginMessage, type MessageOrigin } from "@/lib/email/message-flags";
 
@@ -240,6 +241,7 @@ export async function deliverEmail(env: CloudflareEnv, delivery: PreparedDeliver
 	let { to, cc, bcc } = delivery;
 	let accepted = false;
 	let providerStarted = false;
+	let providerForRecord: string | null = null;
 	try {
 		// The sender address was validated at queue time; recheck that the mailbox
 		// still owns it before delivery so a disabled or deleted alias — or a
@@ -283,9 +285,25 @@ export async function deliverEmail(env: CloudflareEnv, delivery: PreparedDeliver
 		const accountSender = await findAccountSender(env, mailboxId);
 		const sendAsRoute = !accountSender && sendAsRow ? await resolveSendAsRoute(env, sendAsRow) : null;
 		const customSender = accountSender ?? (sendAsRoute?.kind === "smtp" ? sendAsRoute.send : null);
-		const provider = customSender
+		let provider = customSender
 			? { provider: "smtp" as const, config: null }
 			: sendAsRoute?.kind === "provider" ? sendAsRoute.config : await getOutboundProviderConfig(env, from);
+		providerForRecord = provider.provider;
+		// Resend refuses a local part over 64 octets (HTTP 422); Cloudflare Email Sending can take it when enabled
+		// for the same sender domain. Only that case changes the provider; every other mail stays with its domain's.
+		const longLocalRecipients = [...to, ...cc, ...bcc].filter(hasLongLocalPart).map((entry) => getEmailAddress(entry).trim()).filter(Boolean);
+		if (longLocalRecipients.length && PROVIDERS_REJECTING_LONG_LOCAL_PART[provider.provider]) {
+			const fallback = await cloudflareSendingFallback(env, from);
+			if (!fallback) {
+				const hostname = getEmailAddress(from).split("@")[1] || "this domain";
+				throw new OutboundRecipientError(
+					[...new Set(longLocalRecipients)],
+					`${PROVIDER_LABELS[provider.provider] ?? provider.provider} cannot send to addresses with more than 64 characters before the @ (${[...new Set(longLocalRecipients)].join(", ")}). Enable Cloudflare Email Sending for ${hostname} to send it.`,
+				);
+			}
+			provider = fallback;
+			providerForRecord = provider.provider;
+		}
 		// Files past the provider and Gmail-safe encoded budget go out as download cards; the admin's
 		// outgoing limit still applies. Only files that can still be attached are read into memory.
 		const hydrated = await hydrateOutboundAttachmentContents(env, attachments);
@@ -328,7 +346,13 @@ export async function deliverEmail(env: CloudflareEnv, delivery: PreparedDeliver
 			})),
 		};
 		providerStarted = true;
-		const response = customSender ? await customSender(outgoing) : await sendThroughProvider(env, provider, outgoing, jobId);
+		let response: { messageId: string };
+		try {
+			response = customSender ? await customSender(outgoing) : await sendThroughProvider(env, provider, outgoing, jobId);
+		} catch (error) {
+			// Published provider plugins throw plain Errors; name the refused recipients before JMAP or the web route sees it.
+			throw providerRecipientRefusal(error, { to, cc, bcc }) ?? error;
+		}
 		accepted = true;
 		// Counted per recipient, like bounces and complaints, so their shares are comparable.
 		await domainIdForAddress(env, getEmailAddress(from))
@@ -388,7 +412,7 @@ export async function deliverEmail(env: CloudflareEnv, delivery: PreparedDeliver
 			mailboxId,
 			messageId,
 			action: "email.send",
-			metadata: { to: toAddr, cc: cc.length ? joinEmailAddressList(cc) : undefined, subject: input.subject },
+			metadata: { to: toAddr, cc: cc.length ? joinEmailAddressList(cc) : undefined, subject: input.subject, provider: provider.provider },
 		});
 	} catch (err) {
 		if (accepted) {
@@ -406,10 +430,13 @@ export async function deliverEmail(env: CloudflareEnv, delivery: PreparedDeliver
 			db.update(messages).set({ status: "failed" }).where(eq(messages.id, messageId)),
 		]);
 		await dispatchWebhooks(env, input.userId, "message.failed", { messageId, error: failure.detail });
-		await recordActivity(env, { type: "email.delivery_failed", actorUserId: input.userId, mailboxId, metadata: { kind: failure.kind } });
+		await recordActivity(env, { type: "email.delivery_failed", actorUserId: input.userId, mailboxId, metadata: { kind: failure.kind, ...(providerForRecord ? { provider: providerForRecord } : {}) } });
 		throw err;
 	}
 }
+
+/** How a provider id is named in messages about long recipients. */
+const PROVIDER_LABELS: Record<string, string> = { cloudflare: "Cloudflare Email", resend: "Resend", ses: "Amazon SES", smtp: "SMTP" };
 
 export type OutboundQueueMessage = {
 	kind: "email.scheduled";

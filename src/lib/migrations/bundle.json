@@ -1213,6 +1213,23 @@
         "ALTER TABLE `routing_rules` ADD `conditions` text;",
         "ALTER TABLE `routing_rules` ADD `options` text;"
       ]
+    },
+    {
+      "name": "0128_dav_collections_jmap_changes.sql",
+      "statements": [
+        "CREATE TRIGGER `dav_changes_collections_ai` AFTER INSERT ON `dav_collections` BEGIN\n\tINSERT INTO dav_changes (collection_id, object_key, change_type) VALUES (NEW.id, NEW.id, 'created');\nEND;",
+        "CREATE TRIGGER `dav_changes_collections_au` AFTER UPDATE ON `dav_collections`\nWHEN OLD.display_name IS NOT NEW.display_name OR OLD.description IS NOT NEW.description OR OLD.sort_order IS NOT NEW.sort_order OR OLD.color IS NOT NEW.color OR OLD.dead_props IS NOT NEW.dead_props OR OLD.kind IS NOT NEW.kind OR OLD.user_id IS NOT NEW.user_id BEGIN\n\tINSERT INTO dav_changes (collection_id, object_key, change_type) VALUES (NEW.id, NEW.id, 'updated');\nEND;",
+        "CREATE TRIGGER `dav_changes_collections_ad` AFTER DELETE ON `dav_collections` BEGIN\n\tINSERT INTO dav_changes (collection_id, object_key, change_type) VALUES (OLD.id, OLD.id, 'destroyed');\nEND;"
+      ]
+    },
+    {
+      "name": "0129_contact_card_state.sql",
+      "statements": [
+        "CREATE TABLE `contact_card_state` (\n\t`contact_id` text PRIMARY KEY NOT NULL,\n\t`card_blocked` integer DEFAULT false NOT NULL,\n\t`avatar_uploaded` integer DEFAULT false NOT NULL,\n\tFOREIGN KEY (`contact_id`) REFERENCES `contacts`(`id`) ON UPDATE no action ON DELETE cascade\n);",
+        "INSERT OR IGNORE INTO `contact_card_state` (`contact_id`, `card_blocked`, `avatar_uploaded`)\nSELECT c.`id`, 1, 0\nFROM `contacts` c\nJOIN `dav_collections` b ON b.`id` = 'card:' || c.`user_id` AND b.`user_id` = c.`user_id` AND b.`kind` = 'addressbook'\nWHERE c.`source` = 'import' AND c.`dav_card_id` IS NULL\n\tAND b.`seed_started_at` IS NOT NULL AND c.`created_at` <= b.`seed_started_at`\n\tAND (b.`seeded_at` IS NOT NULL OR (b.`seed_cursor` IS NOT NULL AND c.`id` <= b.`seed_cursor`));",
+        "CREATE TRIGGER `contacts_card_state_block` AFTER UPDATE OF `dav_card_id` ON `contacts`\nWHEN OLD.`dav_card_id` IS NOT NULL AND NEW.`dav_card_id` IS NULL BEGIN\n\tINSERT OR IGNORE INTO `contact_card_state` (`contact_id`, `card_blocked`, `avatar_uploaded`) VALUES (OLD.`id`, 1, 0);\n\tUPDATE `contact_card_state` SET `card_blocked` = 1 WHERE `contact_id` = OLD.`id`;\nEND;",
+        "CREATE TRIGGER `contacts_card_state_unblock` AFTER UPDATE OF `dav_card_id` ON `contacts`\nWHEN NEW.`dav_card_id` IS NOT NULL AND (OLD.`dav_card_id` IS NULL OR OLD.`dav_card_id` <> NEW.`dav_card_id`) BEGIN\n\tUPDATE `contact_card_state` SET `card_blocked` = 0 WHERE `contact_id` = NEW.`id`;\nEND;"
+      ]
     }
   ]
 }

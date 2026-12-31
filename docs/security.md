@@ -29,6 +29,10 @@ Public share links stop working when the message goes to Trash or Spam, or the m
 
 The SMTP listener never trusts authentication or `Received` headers written by the sender. It refuses unmanaged domains before accepting the message.
 
+## Calendar invitations
+
+The Apple calendar relay (`noreply@email.apple.com`) is trusted only when the receiving side's DMARC result passes and its `ORGANIZER` matches the stored event. A co-guest who knows the event UID could, if Apple sends the chosen `ATTENDEE` or `ORGANIZER`, answer for another guest or cancel an event organized on iCloud.
+
 ## Webhooks
 
 - URLs must be `https://` on a public host. Redirects are not followed. Old hooks are checked again at delivery.

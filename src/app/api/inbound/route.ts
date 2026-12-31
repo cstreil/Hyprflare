@@ -5,7 +5,7 @@ import { verifyInboundSignature, verifyInboundSignatureV2 } from "@/lib/email/in
 import { inboundAttachmentLimitReasonFromRaw } from "@/lib/email/inbound-attachments";
 import { RequestBodyTooLargeError } from "@/lib/http/errors";
 import { readRawBody } from "@/lib/http/request";
-import { readHeaderMap } from "@/lib/email/provider-trace";
+import { readCloudflareHeaderMap } from "@/lib/email/provider-trace";
 import { RELAY_UPLOAD_OWNER, UPLOAD_KEY_HEADER } from "@/lib/uploads/constants";
 import { directUploadsEnabled, readUpload } from "@/lib/uploads/direct";
 
@@ -67,7 +67,8 @@ export async function POST(request: Request) {
 		// The header map is advisory; the raw message is authoritative.
 	}
 	// A relay that sends no map (`{}` or no header) still gets the plain headers read from the message.
-	if (!headers || Object.keys(headers).length === 0) headers = readHeaderMap(raw);
+	// Sender-written authentication headers never count; only Cloudflare's topmost Authentication-Results does.
+	headers = readCloudflareHeaderMap(raw, headers && Object.keys(headers).length > 0 ? headers : undefined);
 
 	// A keep-copy forward rule and account forwarding can both ask for a forward.
 	const forwardToAll: string[] = [];

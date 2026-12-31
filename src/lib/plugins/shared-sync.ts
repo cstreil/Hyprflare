@@ -1,4 +1,4 @@
-import { and, eq, like } from "drizzle-orm";
+import { and, eq, like, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { davChanges, davCollections, davSyncState } from "@/db/schema";
 import { isMissingTableError } from "@/lib/database-errors";
@@ -11,9 +11,12 @@ export async function clearSharedSyncRows(env: CloudflareEnv, id: string): Promi
 	const db = getDb(env);
 	const prefix = `${shared.collectionPrefix}%`;
 	for (const run of [
-		() => db.delete(davChanges).where(like(davChanges.collectionId, prefix)),
-		() => db.delete(davSyncState).where(like(davSyncState.collectionId, prefix)),
+		// The dav_collections delete trigger writes a destroyed change row; clear the log after deleting the collections.
 		() => db.delete(davCollections).where(and(eq(davCollections.kind, shared.kind), like(davCollections.id, prefix))),
+		() => db.delete(davChanges).where(like(davChanges.collectionId, prefix)),
+		// Collection rows written by the dav_collections triggers are shared bookkeeping, not another app's object changes.
+		() => db.delete(davChanges).where(sql`${davChanges.objectKey} = ${davChanges.collectionId}`),
+		() => db.delete(davSyncState).where(like(davSyncState.collectionId, prefix)),
 	]) {
 		try {
 			await run();

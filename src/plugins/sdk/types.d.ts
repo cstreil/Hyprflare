@@ -4,6 +4,7 @@
  */
 
 import type { DatabaseOpenOptions, SqlExecutor } from "../../db/drivers/types";
+import type { JmapAreaEntry } from "../../lib/jmap/area";
 import type { PluginRealtimeEvent } from "./realtime-types";
 
 export type Capability =
@@ -301,6 +302,8 @@ export type AppJobEntry = {
  * build item offers it, or the offering app is off, it gets nothing and skips the feature. Several items may one day offer the same name.
  */
 export type DavAreaEntry = { area: "calendars" | "addressbooks"; load: () => Promise<unknown> };
+/** JMAP areas: Calendar answers for `calendars`, Contacts for `contacts`. `load` returns the area adapter (src/lib/jmap/area.ts). */
+export type { JmapAreaEntry };
 
 /**
  * A tool a plugin offers to the chat Assistant and, when `mcp` is set, to MCP clients. One definition serves both:
@@ -398,6 +401,8 @@ export type PluginRegisters = {
 	"app.jobs"?: AppJobEntry[];
 	/** WebDAV areas: Calendar answers for `calendars`, Contacts for `addressbooks`. `load` returns the area adapter (src/lib/dav/area.ts). */
 	"dav.areas"?: DavAreaEntry[];
+	/** JMAP areas: Calendar answers for `calendars`, Contacts for `contacts`. `load` returns the area adapter (src/lib/jmap/area.ts). */
+	"jmap.areas"?: JmapAreaEntry[];
 	/** Stored things outside the tables that go with the app's data. */
 	"data.cleanup"?: DataCleanupEntry[];
 	/** Tools for the Assistant and MCP, loaded when first asked for. */

@@ -114,6 +114,7 @@ test("card inserts, updates and deletes are logged under the card collection", (
 	db.prepare("UPDATE dav_cards SET body = 'BEGIN:VCARD\nEND:VCARD' WHERE id = 'c1'").run();
 	db.prepare("DELETE FROM dav_cards WHERE id = 'c1'").run();
 	assert.deepEqual(log(db, "card:u1"), [
+		{ c: "card:u1", k: "card:u1", t: "created" },
 		{ c: "card:u1", k: "c1", t: "created" },
 		{ c: "card:u1", k: "c1", t: "updated" },
 		{ c: "card:u1", k: "c1", t: "destroyed" },
@@ -141,7 +142,7 @@ test("a calendar object body goes away with its event, and does not write to the
 	addEvent(db, "e1");
 	db.prepare("INSERT INTO dav_calendar_objects (id, user_id, collection_id, name, uid, body, size, created_at, updated_at) VALUES ('e1', 'u1', 'cal:u1', 'e1.ics', 'e1@mailflare', 'BEGIN:VCALENDAR', 15, 1, 1)").run();
 	db.prepare("UPDATE dav_calendar_objects SET body = 'x', rows_hash = 'h' WHERE id = 'e1'").run();
-	assert.equal(log(db).length, 1);
+	assert.equal(log(db).length, 2, "the collection row and the event row");
 	db.prepare("DELETE FROM calendar_events WHERE id = 'e1'").run();
 	assert.equal(db.prepare("SELECT count(*) AS n FROM dav_calendar_objects").get().n, 0);
 });

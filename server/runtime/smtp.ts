@@ -3,6 +3,7 @@ import { SMTPServer } from "smtp-server";
 import type { SMTPServerSession } from "smtp-server";
 import { intakeIncomingMail } from "@/lib/email/incoming-service";
 import { inboundAttachmentLimitReasonFromRaw } from "@/lib/email/inbound-attachments";
+import { stripUntrustedProviderHeaders } from "@/lib/email/provider-trace";
 import { recordRuleMatch, resolveInboundAddress } from "@/lib/email/routing";
 import { isPublicIpv4 } from "@/lib/spam/domain-utils";
 import { getDb } from "@/db";
@@ -15,9 +16,6 @@ const MAX_CLIENTS = 100;
 const MAX_CONNECTIONS_PER_IP = 10;
 const MAX_RECIPIENTS = 50;
 const SOCKET_TIMEOUT_MS = 60_000;
-
-/** Headers a sender can write but only the receiving side may vouch for. */
-const UNTRUSTED_HEADERS = ["authentication-results", "received-spf", "arc-authentication-results", "received"];
 
 /**
  * Receive mail directly on port 25 (or wherever SMTP_INBOUND_PORT points).
@@ -106,9 +104,8 @@ export function startSmtpListener(
 					return;
 				}
 				const from = session.envelope.mailFrom ? session.envelope.mailFrom.address : "";
-				const headers = parseHeaders(raw);
 				// No SPF/DKIM/DMARC verification happens here, so anything the sender wrote is untrusted.
-				for (const name of UNTRUSTED_HEADERS) delete headers[name];
+				const headers = stripUntrustedProviderHeaders(parseHeaders(raw));
 				const senderIp = isPublicIpv4(session.remoteAddress) ? session.remoteAddress : undefined;
 				const verdicts = await verifySmtpAuthentication(raw, {
 					ip: session.remoteAddress,

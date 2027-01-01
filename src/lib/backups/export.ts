@@ -680,6 +680,16 @@ function fillMissingBackupTables(document: DatabaseBackupDocument): void {
 	for (const table of BACKUP_TABLES) {
 		if (!document.tables[table]) document.tables[table] = [];
 	}
+	// Multiple calendars: an older backup has no calendar_id/use_calendar_color. A missing colour flag follows
+	// the migration's rule: blue/#2563eb (any letter case, trimmed) means "use the calendar colour", anything else
+	// keeps its own colour.
+	for (const row of document.tables.calendar_events ?? []) {
+		if (row.calendar_id === undefined) row.calendar_id = null;
+		if (row.use_calendar_color === undefined || row.use_calendar_color === null) {
+			const color = String(row.color ?? "").trim().toLowerCase();
+			row.use_calendar_color = color === "blue" || color === "#2563eb" ? 1 : 0;
+		}
+	}
 	// Folders gained a sibling key after the folder/label split; derive it when an older backup lacks it.
 	for (const row of document.tables.folders ?? []) {
 		if (row.sibling_key === undefined || row.sibling_key === null) {

@@ -17,7 +17,7 @@ import { readComponent } from "../dav/content-lines";
 import type { SQL } from "drizzle-orm";
 import { addExcludedOccurrence, chooseRecipientZone, inboundNeedsRecipientZone, inviteSenderMatches, isKnownCalendarRelay, mergeExcludedOccurrences, normalizeInviteSender, planInboundInvite, replyMayAnswer, senderMayChangeInviteEvent } from "./invite-rules";
 import { maskICloudSecret } from "./icloud-reply";
-import { calendarEventColumns, calendarSchemaReady, buildParticipantsJson, inviteEventId, occurrenceResponseId } from "./uid";
+import { calendarEventColumns, calendarMultipleReady, calendarSchemaReady, buildParticipantsJson, inviteEventId, occurrenceResponseId } from "./uid";
 import { insertCalendarEvent, updateCalendarEvent } from "./write-service";
 import { notificationActorFromMail, notificationInviteOccurrencePatch, notificationParticipantKey, planCalendarEventNotifications, type CalendarNotificationEventRow } from "./notifications";
 
@@ -284,8 +284,9 @@ export async function listOwnAddresses(db: Db, userId: string): Promise<Set<stri
  */
 export async function findEventByUid(db: Db, userId: string, uid: string): Promise<StoredEvent | null> {
 	const ready = await calendarSchemaReady(db);
+	const multipleReady = ready && await calendarMultipleReady(db);
 	const byEvent = async (condition: SQL): Promise<StoredEvent | null> => {
-		const [row] = await db.select({ event: calendarEventColumns(ready), body: davCalendarObjects.body })
+		const [row] = await db.select({ event: calendarEventColumns(ready, multipleReady), body: davCalendarObjects.body })
 			.from(calendarEvents)
 			.leftJoin(davCalendarObjects, and(eq(davCalendarObjects.id, calendarEvents.id), eq(davCalendarObjects.userId, calendarEvents.userId)))
 			.where(and(eq(calendarEvents.userId, userId), condition))
@@ -298,7 +299,7 @@ export async function findEventByUid(db: Db, userId: string, uid: string): Promi
 		if (stored) return stored;
 	}
 	try {
-		const [dav] = await db.select({ event: calendarEventColumns(ready), body: davCalendarObjects.body })
+		const [dav] = await db.select({ event: calendarEventColumns(ready, multipleReady), body: davCalendarObjects.body })
 			.from(davCalendarObjects)
 			.innerJoin(calendarEvents, eq(calendarEvents.id, davCalendarObjects.id))
 			.where(and(eq(davCalendarObjects.userId, userId), eq(davCalendarObjects.uid, uid), eq(calendarEvents.userId, userId)))
@@ -392,6 +393,7 @@ async function applyInviteReply(env: CloudflareEnv, userId: string, senderAddres
 	if (!found) return;
 	if (found.event.id.startsWith("ics_")) return;
 	const schemaReady = await calendarSchemaReady(env);
+	const multipleReady = schemaReady && await calendarMultipleReady(env);
 	const ownAddresses = await listOwnAddresses(db, userId);
 	const actor = storedOrganizer(found.event, found.body, ownAddresses);
 	// A legacy `<id>@mailflare` reply only matches an owned event; another sender's invitation row is not ours to answer.
@@ -415,7 +417,7 @@ async function applyInviteReply(env: CloudflareEnv, userId: string, senderAddres
 		const occurrenceMs = invite.recurrenceId.getTime();
 		let overrideRow: CalendarEventRow | undefined;
 		if (isDavResource) {
-			[overrideRow] = await db.select(calendarEventColumns(schemaReady)).from(calendarEvents)
+			[overrideRow] = await db.select(calendarEventColumns(schemaReady, multipleReady)).from(calendarEvents)
 				.where(and(eq(calendarEvents.userId, userId), eq(calendarEvents.davObjectId, found.event.id), eq(calendarEvents.recurrenceId, new Date(occurrenceMs))))
 				.limit(1) as unknown as CalendarEventRow[];
 			if (!overrideRow) {
@@ -456,7 +458,7 @@ async function applyInviteReply(env: CloudflareEnv, userId: string, senderAddres
 			const responseJson = JSON.stringify(overrideResponses);
 			const duration = Math.max(0, found.event.endsAt.getTime() - found.event.startsAt.getTime());
 			if (overrideRow) {
-				await updateCalendarEvent(db, { id: overrideRow.id, userId }, { attendeeResponses: responseJson }, { schemaReady, existing: overrideRow, now, batch: pending });
+				await updateCalendarEvent(db, { id: overrideRow.id, userId }, { attendeeResponses: responseJson }, { schemaReady, multipleReady, existing: overrideRow, now, batch: pending });
 			} else {
 				await insertCalendarEvent(db, userId, {
 					id: newId("evt"), userId, mailboxId: found.event.mailboxId,
@@ -469,7 +471,7 @@ async function applyInviteReply(env: CloudflareEnv, userId: string, senderAddres
 					eventSequence: 0, inviteSequence: found.event.inviteSequence, inviteMessageId: found.event.inviteMessageId,
 					inviteSender: found.event.inviteSender, responseStatus: found.event.responseStatus,
 					davObjectId: found.event.id, recurrenceId: new Date(occurrenceMs), createdAt: now, updatedAt: now,
-				}, { schemaReady, checkUid: false, now, batch: pending });
+				}, { schemaReady, multipleReady, checkUid: false, now, batch: pending });
 			}
 			changed = true;
 		}
@@ -481,7 +483,7 @@ async function applyInviteReply(env: CloudflareEnv, userId: string, senderAddres
 		try { existingResponses = JSON.parse(found.event.attendeeResponses || "{}") as Record<string, string>; } catch { existingResponses = {}; }
 		const participants = repliedParticipant ? participantsAfterReply(found.event, existingResponses, repliedParticipant, answers.find((answer) => answer.email === repliedParticipant)?.status ?? "accepted", invite.sequence, replyTime, false) : undefined;
 		const masterPatch = { updatedAt: now, ...(participants ? { participants } : {}) };
-		await updateCalendarEvent(db, { id: found.event.id, userId }, masterPatch, { schemaReady, existing: found.event, now, syncLegacy: false, batch: pending });
+		await updateCalendarEvent(db, { id: found.event.id, userId }, masterPatch, { schemaReady, multipleReady, existing: found.event, now, syncLegacy: false, batch: pending });
 		if (schemaReady) {
 			const answered = answers[answers.length - 1];
 			const replyActor = notificationActorFromMail(senderAddress, { email: answered.email });
@@ -549,7 +551,7 @@ async function applyInviteReply(env: CloudflareEnv, userId: string, senderAddres
 	const replied = answers[answers.length - 1];
 	const participants = replied ? participantsAfterReply(found.event, responses, replied.email, replied.status, invite.sequence, replyTime) : undefined;
 	const masterPatch = { attendeeResponses: JSON.stringify(responses), updatedAt: now, ...(participants ? { participants } : {}) };
-	await updateCalendarEvent(db, { id: found.event.id, userId }, masterPatch, { schemaReady, existing: found.event, now, batch: pending });
+	await updateCalendarEvent(db, { id: found.event.id, userId }, masterPatch, { schemaReady, multipleReady, existing: found.event, now, batch: pending });
 	if (schemaReady && replied) {
 		const replyActor = notificationActorFromMail(senderAddress, { email: replied.email });
 		const notifications = await planCalendarEventNotifications(db, [{
@@ -580,6 +582,7 @@ export async function registerInboundInvite(env: CloudflareEnv, input: { userId:
 		if (!attachment?.content || attachment.content.byteLength > MAX_INVITE_BYTES) return;
 		const db = getDb(env);
 		const schemaReady = await calendarSchemaReady(env);
+		const multipleReady = schemaReady && await calendarMultipleReady(env);
 		const recipientZone = await recipientInviteTimeZone(db, input.userId);
 		const inviteText = new TextDecoder().decode(attachment.content);
 		const invite = parseInvite(inviteText, { timeZone: recipientZone ?? "UTC" });
@@ -733,7 +736,7 @@ export async function registerInboundInvite(env: CloudflareEnv, input: { userId:
 			const now = new Date();
 			const batch: unknown[] = [];
 			if (isDavResource) {
-				const [override] = await db.select(calendarEventColumns(schemaReady)).from(calendarEvents)
+				const [override] = await db.select(calendarEventColumns(schemaReady, multipleReady)).from(calendarEvents)
 					.where(and(eq(calendarEvents.userId, input.userId), eq(calendarEvents.davObjectId, id), eq(calendarEvents.recurrenceId, plan.occurrence)))
 					.limit(1) as unknown as CalendarEventRow[];
 				if (!override) {
@@ -751,7 +754,7 @@ export async function registerInboundInvite(env: CloudflareEnv, input: { userId:
 					uid: null, organizer: inviteOrganizer, participants: inviteParticipants(override ?? existing), inviteDtstamp: invite.dtstamp ?? null,
 				};
 				if (override) {
-					await updateCalendarEvent(db, { id: override.id, userId: input.userId }, overrideFields, { schemaReady, existing: override, now, batch });
+					await updateCalendarEvent(db, { id: override.id, userId: input.userId }, overrideFields, { schemaReady, multipleReady, existing: override, now, batch });
 				} else {
 					await insertCalendarEvent(db, input.userId, {
 						id: newId("evt"), userId: input.userId, mailboxId: existing.mailboxId,
@@ -759,7 +762,7 @@ export async function registerInboundInvite(env: CloudflareEnv, input: { userId:
 						repeatInterval: 1, repeatWeekday: null, repeatWeek: null, excludedOccurrences: "[]",
 						eventSequence: 0, responseStatus: existing.responseStatus,
 						davObjectId: id, recurrenceId: plan.occurrence, createdAt: now, updatedAt: now, ...overrideFields,
-					}, { schemaReady, checkUid: false, now, batch });
+					}, { schemaReady, multipleReady, checkUid: false, now, batch });
 				}
 			} else {
 				await upsertEventOverride(db, id, { occurrenceMs: plan.occurrence.getTime(), startsAt: invite.startsAt, endsAt: invite.endsAt, title: invite.title || null, description: invite.description || null, location: invite.location || null }, { batch, skipParentUpdate: true });
@@ -769,7 +772,7 @@ export async function registerInboundInvite(env: CloudflareEnv, input: { userId:
 				uid: existing.uid ?? invite.uid, organizer: inviteOrganizer, participants: inviteParticipants(existing), inviteDtstamp: invite.dtstamp ?? null,
 				...(isDavResource ? { excludedOccurrences: addExcludedOccurrence(existing.excludedOccurrences, plan.occurrence) } : {}), updatedAt: now,
 			};
-			await updateCalendarEvent(db, { id, userId: input.userId }, masterPatch, { schemaReady, existing, now, syncLegacy: false, batch });
+			await updateCalendarEvent(db, { id, userId: input.userId }, masterPatch, { schemaReady, multipleReady, existing, now, syncLegacy: false, batch });
 			if (schemaReady) {
 				batch.push(...await planCalendarEventNotifications(db, [{
 					userId: input.userId, type: "updated", calendarEventId: id, before: existing, after: { ...existing, ...masterPatch },
@@ -791,7 +794,7 @@ export async function registerInboundInvite(env: CloudflareEnv, input: { userId:
 				id, userId: input.userId, mailboxId: input.mailboxId, color: "#2563eb", responseStatus: "needs-action", inviteMessageId: input.messageId,
 				...values, ...(invite.alarmMinutes != null ? { reminderMinutes: invite.alarmMinutes } : {}),
 				uid: invite.uid, organizer: inviteOrganizer, participants: inviteParticipants(null), inviteDtstamp: invite.dtstamp ?? null,
-			}, { schemaReady, rawBody: { body: inviteText, uid: invite.uid, name: `${id}.ics` }, batch });
+			}, { schemaReady, multipleReady, rawBody: { body: inviteText, uid: invite.uid, name: `${id}.ics` }, batch });
 			if (schemaReady) {
 				const own = await listOwnAddresses(db, input.userId);
 				const isOrigin = !invite.organizer || own.has(normalizeInviteSender(invite.organizer));
@@ -847,13 +850,13 @@ export async function registerInboundInvite(env: CloudflareEnv, input: { userId:
 			// without changing updated_at or creating a notification.
 			const stamp = invite.dtstamp ?? null;
 			if ((existing.inviteSequence ?? null) !== invite.sequence || (existing.inviteDtstamp?.getTime() ?? null) !== (stamp?.getTime() ?? null)) {
-				await updateCalendarEvent(db, { id, userId: input.userId }, { inviteSequence: invite.sequence, inviteDtstamp: stamp, updatedAt: existing.updatedAt }, { schemaReady, existing, syncLegacy: false });
+				await updateCalendarEvent(db, { id, userId: input.userId }, { inviteSequence: invite.sequence, inviteDtstamp: stamp, updatedAt: existing.updatedAt }, { schemaReady, multipleReady, existing, syncLegacy: false });
 			}
 			return;
 		}
 		const updateBatch: unknown[] = [];
 		await updateCalendarEvent(db, { id, userId: input.userId }, updateValues, {
-			schemaReady, existing,
+			schemaReady, multipleReady, existing,
 			rawBody: isDavResource ? null : { body: inviteText, uid: invite.uid, name: `${id}.ics` },
 			batch: updateBatch,
 		});

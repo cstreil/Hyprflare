@@ -10,8 +10,30 @@ import { isMissingTableError } from "@/lib/database-errors";
  * every writer of `calendar_events` and `dav_cards` is covered; never insert here.
  */
 
-export const calendarCollectionId = (userId: string) => `cal:${userId}`;
+/** The id of the change stream holding all of a user's calendar changes, and of the base calendar itself. */
+export const calendarStreamId = (userId: string) => `cal:${userId}`;
+export const calendarCollectionId = (userId: string) => calendarStreamId(userId);
 export const addressBookCollectionId = (userId: string) => `card:${userId}`;
+/** The base calendar's DAV slug: no further calendar may use it. */
+export const BASE_CALENDAR_SLUG = "default";
+/** `[A-Za-z0-9_-]{1,64}`, never `default` and never the user id. */
+export const CALENDAR_SLUG_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+export const isValidCalendarSlug = (slug: string, userId: string) => CALENDAR_SLUG_PATTERN.test(slug) && slug !== BASE_CALENDAR_SLUG && slug !== userId;
+/** Collection id of a calendar of this user: the base calendar or a further one with this slug. */
+export function calendarCollectionIdForSlug(userId: string, slug: string): string | null {
+	if (slug === BASE_CALENDAR_SLUG) return calendarCollectionId(userId);
+	return isValidCalendarSlug(slug, userId) ? `${calendarCollectionId(userId)}:${slug}` : null;
+}
+/** Slug of a calendar collection id of this user, or null for another user's id or a malformed one. */
+export function calendarSlugFromCollectionId(userId: string, collectionId: string): string | null {
+	if (collectionId === calendarCollectionId(userId)) return BASE_CALENDAR_SLUG;
+	const prefix = `${calendarCollectionId(userId)}:`;
+	if (!collectionId.startsWith(prefix)) return null;
+	const slug = collectionId.slice(prefix.length);
+	return isValidCalendarSlug(slug, userId) ? slug : null;
+}
+/** Whether a change-log key names a calendar collection of the user's calendar stream (base or a further calendar). */
+export const isCalendarCollectionKey = (streamId: string, objectKey: string) => objectKey === streamId || objectKey.startsWith(`${streamId}:`);
 
 /** Rows older than this are pruned (the newest row of each live object is kept). Older sync tokens force a resync. */
 export const CHANGE_RETENTION_DAYS = 30;

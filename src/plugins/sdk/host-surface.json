@@ -161,6 +161,7 @@
 	"lib/booking/username",
 	"lib/booking/utils",
 	"lib/calendar/api-auth",
+	"lib/calendar/calendars",
 	"lib/calendar/colors",
 	"lib/calendar/icloud-reply",
 	"lib/calendar/ics",

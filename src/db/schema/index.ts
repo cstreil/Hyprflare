@@ -1194,6 +1194,10 @@ export const calendarEvents = sqliteTable(
 		davObjectId: text("dav_object_id"),
 		/** The CalDAV client sent a date without a time. Times are still stored midnight to midnight in the event zone. */
 		allDay: bool("all_day").notNull().default(false),
+		/** Calendar collection id (`cal:<userId>[:<slug>]`); null (or a value naming no calendar of the user) is the base calendar. */
+		calendarId: text("calendar_id"),
+		/** False when a writer stored an event colour the caller chose; then the event keeps its own colour instead of its calendar's. */
+		useCalendarColor: bool("use_calendar_color").notNull().default(true),
 		/** JMAP/JSCalendar columns; null on old databases until the calendar migration and uid backfill ran. */
 		uid: text("uid"),
 		organizer: text("organizer"),
@@ -1409,9 +1413,23 @@ export const calendarItipOutboxContent = sqliteTable(
 );
 
 /**
- * CalDAV/CardDAV storage (spec F6-3). One calendar and one address book per user:
- * the id is derived from the user (`cal:<userId>`, `card:<userId>`), which is also
- * the collection id the `dav_changes` triggers write.
+ * Per-calendar options (visibility, booking availability and which calendar is the default). A separate table so
+ * the Contacts app keeps reading `dav_collections` before the Calendar app's migration has run. No row means the
+ * defaults: visible, makes the person busy, not the default; when no row is the default, the base calendar is.
+ */
+export const calendarOptions = sqliteTable("calendar_options", {
+	collectionId: text("collection_id").primaryKey(),
+	userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+	isVisible: bool("is_visible").notNull().default(true),
+	inAvailability: bool("in_availability").notNull().default(true),
+	isDefault: bool("is_default").notNull().default(false),
+}, (t) => [index("calendar_options_user_idx").on(t.userId)]);
+
+/**
+ * CalDAV/CardDAV storage (spec F6-3). A calendar is a row here: the base calendar has id `cal:<userId>` and each
+ * further calendar `cal:<userId>:<slug>`; an address book has id `card:<userId>`. All calendar rows share the
+ * user's change stream `cal:<userId>`; a collection trigger writes `object_key = id` into that stream (address
+ * books keep `collection_id = object_key = id`).
  */
 export const davCollections = sqliteTable(
 	"dav_collections",
@@ -2435,6 +2453,7 @@ export const schema = {
 	calendarOccurrenceResponses,
 	calendarEventNotifications,
 	calendarItipOutbox,
+	calendarOptions,
 	bookingEvents,
 	routingRules,
 	webhooks,

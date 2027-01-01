@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, lte, ne, sql } from "drizzle-orm";
+import { and, asc, eq, gt, lte, ne, not, or, sql } from "drizzle-orm";
 import { unionAll } from "drizzle-orm/sqlite-core";
 import { getDb, type AppDatabase } from "@/db";
 import { davChanges } from "@/db/schema";
@@ -20,6 +20,15 @@ export type AreaChangesResult = AreaChanges | "cannotCalculateChanges";
 export type AreaChangesOptions = { kind: "collection" | "object" };
 
 export const areaCollectionId = (area: JmapAreaName, userId: string): string => (area === "contacts" ? `card:${userId}` : `cal:${userId}`);
+
+/** Whether a change-log key names a collection row: every `cal:<userId>` and `cal:<userId>:…` key for calendars. */
+export function collectionKeyCondition(area: JmapAreaName, collectionId: string) {
+	if (area === "contacts") return eq(davChanges.objectKey, collectionId);
+	return or(
+		eq(davChanges.objectKey, collectionId),
+		sql`substr(${davChanges.objectKey}, 1, ${collectionId.length + 1}) = ${`${collectionId}:`}`,
+	)!;
+}
 
 /** `j:<area>:<epoch>:<seq>`. */
 export function formatAreaState(area: JmapAreaName, epoch: string, seq: number): string {
@@ -138,7 +147,7 @@ export async function areaChangesSince(
 		const state = await ensureSyncState(env, collectionId);
 		if (parsed.epoch !== state.epoch || parsed.seq < state.floor) return "cannotCalculateChanges";
 		const db = getDb(env);
-		const kind = options.kind === "collection" ? eq(davChanges.objectKey, collectionId) : ne(davChanges.objectKey, collectionId);
+		const kind = options.kind === "collection" ? collectionKeyCondition(area, collectionId) : not(collectionKeyCondition(area, collectionId));
 		// Read the newest seq before the rows and bound the row query by it: a write landing between the
 		// two reads is then never hidden inside newState while missing from the lists.
 		const latest = await newestSeq(env, collectionId, state.floor);

@@ -1,12 +1,14 @@
 import { and, eq, inArray, isNotNull, isNull } from "drizzle-orm";
+import type { AppDatabase } from "@/db";
 import { getDb } from "@/db";
 import { isMissingTableError } from "@/lib/database-errors";
-import { calendarEvents, davCalendarObjects, driveItems, mailboxes, messageAttachments, messages } from "@/db/schema";
+import { calendarEvents, calendarOptions, davCalendarObjects, davCollections, driveItems, mailboxes, messageAttachments, messages } from "@/db/schema";
 import { deleteDriveItems } from "@/lib/drive/access";
 import { deleteUnreferencedObjects } from "@/lib/drive/shared-objects";
 import { driveObjectKey } from "@/lib/drive/utils";
 import { newId } from "@/lib/ids";
-import { calendarSchemaReady, defaultCalendarUid } from "@/lib/calendar/uid";
+import { calendarMultipleReady, calendarSchemaReady, defaultCalendarUid } from "@/lib/calendar/uid";
+import { calendarCollectionIdForSlug, calendarSlugFromCollectionId } from "@/lib/dav/changes";
 import { readEventOrganizer } from "@/lib/calendar/invite-body";
 import { listOwnAddresses } from "@/lib/calendar/invite-store";
 import { normalizeInviteSender } from "@/lib/calendar/invite-rules";
@@ -98,6 +100,7 @@ export async function transferDriveData(env: CloudflareEnv, fromId: string, from
 
 type TransferRow = {
 	id: string;
+	calendarId?: string | null;
 	uid?: string | null;
 	organizer?: string | null;
 	attendees?: string | null;
@@ -124,6 +127,70 @@ function organizerOwnsTransferRow(row: TransferRow | undefined, body: string | n
 	}, own, { organizerFromBody: readEventOrganizer(body) });
 }
 
+/** Creates the receiving account's copies of the sender's further calendars and copies their visibility/availability options. */
+async function provisionHandoverCalendars(db: AppDatabase, fromId: string, toId: string): Promise<Map<string, string>> {
+	const rows = await db
+		.select({
+			id: davCollections.id,
+			displayName: davCollections.displayName,
+			description: davCollections.description,
+			color: davCollections.color,
+			sortOrder: davCollections.sortOrder,
+			deadProps: davCollections.deadProps,
+		})
+		.from(davCollections)
+		.where(and(eq(davCollections.userId, fromId), eq(davCollections.kind, "calendar")));
+	const map = new Map<string, string>();
+	const now = new Date();
+	for (const row of rows) {
+		const slug = calendarSlugFromCollectionId(fromId, row.id);
+		if (!slug || slug === "default") continue;
+		const targetId = calendarCollectionIdForSlug(toId, slug)
+			?? calendarCollectionIdForSlug(toId, `handover-${slug}`.slice(0, 64));
+		if (!targetId) continue;
+		map.set(row.id, targetId);
+		const [existing] = await db
+			.select({ id: davCollections.id })
+			.from(davCollections)
+			.where(and(eq(davCollections.id, targetId), eq(davCollections.userId, toId)))
+			.limit(1);
+		if (!existing) {
+			await db.insert(davCollections).values({
+				id: targetId,
+				userId: toId,
+				kind: "calendar",
+				displayName: row.displayName,
+				description: row.description,
+				color: row.color,
+				sortOrder: row.sortOrder,
+				deadProps: row.deadProps,
+				createdAt: now,
+				updatedAt: now,
+			}).onConflictDoNothing();
+		}
+	}
+	const oldIds = [...map.keys()];
+	if (oldIds.length) {
+		const options = await db
+			.select({ collectionId: calendarOptions.collectionId, isVisible: calendarOptions.isVisible, inAvailability: calendarOptions.inAvailability })
+			.from(calendarOptions)
+			.where(and(eq(calendarOptions.userId, fromId), inArray(calendarOptions.collectionId, oldIds)));
+		for (const option of options) {
+			const targetId = map.get(option.collectionId);
+			if (!targetId) continue;
+			// The new owner's default stays; only visibility and booking availability come along.
+			await db.insert(calendarOptions).values({
+				collectionId: targetId,
+				userId: toId,
+				isVisible: option.isVisible,
+				inAvailability: option.inAvailability,
+				isDefault: false,
+			}).onConflictDoNothing();
+		}
+	}
+	return map;
+}
+
 /**
  * Calendar: hands the account's events (and their stored DAV bodies) to another account, in pages so one large
  * account cannot time out. Rows created by a booking or a shared invitation can share a UID across accounts.
@@ -133,12 +200,23 @@ function organizerOwnsTransferRow(row: TransferRow | undefined, body: string | n
 export async function transferCalendarData(env: CloudflareEnv, fromId: string, toId: string): Promise<void> {
 	const db = getDb(env);
 	const ready = await calendarSchemaReady(env);
+	const multipleReady = ready && await calendarMultipleReady(env);
 	const targetCollection = `cal:${toId}`;
+	const handoverCalendars = multipleReady ? await provisionHandoverCalendars(db, fromId, toId) : null;
 	const ownFrom = await listOwnAddresses(db, fromId);
 	const ownTo = await listOwnAddresses(db, toId);
 	for (;;) {
 		const rows = (ready
-			? await db.select({ id: calendarEvents.id, uid: calendarEvents.uid, organizer: calendarEvents.organizer, attendees: calendarEvents.attendees, inviteSender: calendarEvents.inviteSender, responseStatus: calendarEvents.responseStatus, inviteMessageId: calendarEvents.inviteMessageId }).from(calendarEvents).where(eq(calendarEvents.userId, fromId)).orderBy(calendarEvents.id).limit(CHUNK)
+			? await db.select({
+				id: calendarEvents.id,
+				uid: calendarEvents.uid,
+				organizer: calendarEvents.organizer,
+				attendees: calendarEvents.attendees,
+				inviteSender: calendarEvents.inviteSender,
+				responseStatus: calendarEvents.responseStatus,
+				inviteMessageId: calendarEvents.inviteMessageId,
+				...(multipleReady ? { calendarId: calendarEvents.calendarId } : {}),
+			}).from(calendarEvents).where(eq(calendarEvents.userId, fromId)).orderBy(calendarEvents.id).limit(CHUNK)
 			: await db.select({ id: calendarEvents.id }).from(calendarEvents).where(eq(calendarEvents.userId, fromId)).orderBy(calendarEvents.id).limit(CHUNK)
 		) as TransferRow[];
 		if (!rows.length) return;
@@ -257,7 +335,20 @@ export async function transferCalendarData(env: CloudflareEnv, fromId: string, t
 				}).where(and(eq(davCalendarObjects.id, object.id), eq(davCalendarObjects.userId, fromId)));
 			}
 		}
-		await db.update(calendarEvents).set({ userId: toId, updatedAt: now }).where(and(eq(calendarEvents.userId, fromId), inArray(calendarEvents.id, ids)));
+		if (multipleReady && handoverCalendars) {
+			const groups = new Map<string | null, string[]>();
+			for (const row of rows) {
+				const targetCalendarId = row.calendarId && handoverCalendars.has(row.calendarId) ? handoverCalendars.get(row.calendarId)! : null;
+				const group = groups.get(targetCalendarId) ?? [];
+				group.push(row.id);
+				groups.set(targetCalendarId, group);
+			}
+			for (const [calendarId, groupIds] of groups) {
+				await db.update(calendarEvents).set({ userId: toId, calendarId, updatedAt: now }).where(and(eq(calendarEvents.userId, fromId), inArray(calendarEvents.id, groupIds)));
+			}
+		} else {
+			await db.update(calendarEvents).set({ userId: toId, updatedAt: now }).where(and(eq(calendarEvents.userId, fromId), inArray(calendarEvents.id, ids)));
+		}
 		if (rows.length < CHUNK) return;
 	}
 }

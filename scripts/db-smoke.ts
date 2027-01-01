@@ -19,6 +19,9 @@ import { createBookedCalendarEvents } from "../extensions/plugin-app-calendar/sr
 import { importCalendarGroups } from "../extensions/plugin-app-calendar/src/system/lib/calendar/import-store";
 import { importContacts } from "../extensions/plugin-app-contacts/src/system/lib/contacts/import-store";
 import { exportDatabaseRecords, restoreDatabaseRecords } from "@/lib/backups/export";
+import { createCalendar, deleteCalendar, listCalendars, setDefaultCalendar } from "@/lib/calendar/calendars";
+import { calendarMultipleReady } from "@/lib/calendar/uid";
+import { insertCalendarEvent } from "@/lib/calendar/write-service";
 import { restoreWithChoices } from "@/lib/backups/restore-service";
 import { getSearchIndexStatus } from "@/lib/search/index-admin";
 import { recordReputationObservation } from "../extensions/plugin-email-spamlite/src/repository";
@@ -202,6 +205,27 @@ await db.update(davCards).set({ body: "BEGIN:VCARD\nEND:VCARD" }).where(eq(davCa
 check("dav trigger ignores a card update that changes nothing", (await davLog(`card:${userId}`, `card_${stamp}`)) === "created,updated");
 await db.update(davCards).set({ collectionId: `card:${userId}-moved` }).where(eq(davCards.id, `card_${stamp}`));
 check("dav trigger logs a card moved between collections", (await davLog(`card:${userId}`, `card_${stamp}`)) === "created,updated,destroyed" && (await davLog(`card:${userId}-moved`, `card_${stamp}`)) === "created");
+
+// Multiple calendars: schema readiness, collection/option triggers, default switching and deleting with a move.
+{
+	check("multiple calendar schema is ready", await calendarMultipleReady(db));
+	const listed = await listCalendars(db, userId);
+	check("base calendar is always listed", listed.length === 1 && listed[0].id === `cal:${userId}` && listed[0].isDefault);
+	const created = await createCalendar(db, userId, { name: "Smoke work", color: "#16a34a" });
+	check("create calendar", created.ok && created.calendar.id === `cal:${userId}:smoke-work`);
+	const calendarId = created.ok ? created.calendar.id : "";
+	check("collection trigger logs a calendar under the user stream", (await davLog(`cal:${userId}`, calendarId)) === "created");
+	const defaultSet = await setDefaultCalendar(db, userId, calendarId);
+	check("set default calendar", defaultSet.ok && defaultSet.calendar.isDefault);
+	check("default switch logs both calendars", (await davLog(`cal:${userId}`, calendarId)).endsWith("updated") && (await davLog(`cal:${userId}`, `cal:${userId}`)).endsWith("updated"));
+	const multEvent = await insertCalendarEvent(db, userId, { id: `mce_${stamp}`, userId, title: "Multiple calendar smoke", startsAt: new Date(Date.now() + 7_200_000), endsAt: new Date(Date.now() + 10_800_000) });
+	check("shared insert puts a new event in the default calendar", multEvent.calendarId === calendarId && multEvent.useCalendarColor === true);
+	check("event trigger logs the event under the user stream", (await davLog(`cal:${userId}`, `mce_${stamp}`)) === "created");
+	check("default can switch back to the base calendar", (await setDefaultCalendar(db, userId, `cal:${userId}`)).ok);
+	const removed = await deleteCalendar(db, userId, calendarId, { mode: "move", toCalendarId: `cal:${userId}` });
+	const [movedEvent] = await db.select({ calendarId: calendarEvents.calendarId }).from(calendarEvents).where(eq(calendarEvents.id, `mce_${stamp}`));
+	check("delete calendar moves events and logs the calendar destroyed", removed.ok && removed.done && removed.moved === 1 && movedEvent?.calendarId === null && (await davLog(`cal:${userId}`, calendarId)).endsWith("destroyed"));
+}
 
 const contactBody = { mailboxId: `mbx_${stamp}`, format: "vcard" as const, items: [
 	{ vcard: "BEGIN:VCARD\nVERSION:3.0\nFN:Smoke Person\nEMAIL:smoke-a@example.com\nEMAIL:smoke-b@example.com\nTEL:+1 555 0100\nORG:Acme\nEND:VCARD", hasPhoto: true },

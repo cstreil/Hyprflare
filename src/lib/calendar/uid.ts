@@ -1,8 +1,10 @@
-import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, or } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import type { AppDatabase } from "@/db";
 import { getDb } from "@/db";
+import { schemaDialect, type DatabaseDialect } from "@/db/dialect";
+import { isExternalDatabase } from "@/db/external";
 import { kit } from "@/db/schema/kits";
-import { calendarEventNotifications, calendarEvents, calendarItipOutbox, davCalendarObjects, messageAttachments } from "@/db/schema";
+import { calendarEvents, calendarItipOutbox, davCalendarObjects, messageAttachments } from "@/db/schema";
 import { isMissingColumnError, isMissingTableError } from "@/lib/database-errors";
 import { parseInvite } from "./invite";
 import { findInviteAttachment, MAX_INVITE_BYTES } from "./invite-attachment";
@@ -12,7 +14,8 @@ import { maskICloudSecret } from "./icloud-reply";
 /**
  * UID and schema-capability helpers shared by every calendar writer and reader.
  * The new columns/tables may not exist yet during a deploy (migrations run after code), so every
- * selection uses `calendarEventColumns(ready)` and every writer strips new columns when not ready.
+ * selection uses `calendarEventColumns(ready, multipleReady)` and every writer strips calendar columns the
+ * database does not have yet.
  */
 
 export type CalendarEventRow = typeof calendarEvents.$inferSelect;
@@ -76,9 +79,17 @@ export const fullCalendarEventColumns = {
 	extra: calendarEvents.extra,
 };
 
+/** The columns that exist once the calendar app's multiple-calendars migration and the core collection triggers ran. */
+export const multipleCalendarEventColumns = {
+	...fullCalendarEventColumns,
+	calendarId: calendarEvents.calendarId,
+	useCalendarColor: calendarEvents.useCalendarColor,
+};
+
 /** The column map to select for the schema the database actually has. */
-export function calendarEventColumns(ready: boolean) {
-	return ready ? fullCalendarEventColumns : legacyCalendarEventColumns;
+export function calendarEventColumns(ready: boolean, multipleReady = false) {
+	if (!ready) return legacyCalendarEventColumns;
+	return multipleReady ? multipleCalendarEventColumns : fullCalendarEventColumns;
 }
 
 /**
@@ -121,9 +132,62 @@ const legacyCalendarEvents = kit.table("calendar_events", {
 	updatedAt: kit.timestamp("updated_at").notNull().$defaultFn(() => new Date()),
 }) as unknown as typeof calendarEvents;
 
-/** The table object to INSERT through: the full schema only once the calendar migration is applied. */
-export function calendarEventsWriteTable(ready: boolean): typeof calendarEvents {
-	return ready ? calendarEvents : legacyCalendarEvents;
+/**
+ * The table shape after the JMAP calendar migration but before multiple calendars: Drizzle writes every column of
+ * the table it is given, so inserts must not name calendar_id/use_calendar_color until both migrations ran.
+ */
+const jmapCalendarEvents = kit.table("calendar_events", {
+	id: kit.text("id").primaryKey(),
+	userId: kit.text("user_id").notNull(),
+	mailboxId: kit.text("mailbox_id"),
+	title: kit.text("title").notNull(),
+	description: kit.text("description").notNull().default(""),
+	location: kit.text("location").notNull().default(""),
+	attendees: kit.text("attendees").notNull().default("[]"),
+	color: kit.text("color").notNull().default("blue"),
+	repeat: kit.text("repeat").notNull().default("none"),
+	repeatDays: kit.text("repeat_days").notNull().default("[]"),
+	repeatAnchorDay: kit.integer("repeat_anchor_day"),
+	repeatUntil: kit.timestamp("repeat_until"),
+	repeatInterval: kit.integer("repeat_interval").notNull().default(1),
+	repeatWeekday: kit.integer("repeat_weekday"),
+	repeatWeek: kit.integer("repeat_week"),
+	excludedOccurrences: kit.text("excluded_occurrences").notNull().default("[]"),
+	timeZone: kit.text("time_zone"),
+	startsAt: kit.timestamp("starts_at").notNull(),
+	endsAt: kit.timestamp("ends_at").notNull(),
+	reminderMinutes: kit.integer("reminder_minutes"),
+	lastRemindedStart: kit.timestamp("last_reminded_start"),
+	responseStatus: kit.text("response_status"),
+	inviteMessageId: kit.text("invite_message_id"),
+	inviteSender: kit.text("invite_sender"),
+	inviteSequence: kit.integer("invite_sequence"),
+	eventSequence: kit.integer("event_sequence").notNull().default(0),
+	attendeeResponses: kit.text("attendee_responses"),
+	rrule: kit.text("rrule"),
+	recurrenceId: kit.timestamp("recurrence_id"),
+	davObjectId: kit.text("dav_object_id"),
+	allDay: kit.bool("all_day").notNull().default(false),
+	uid: kit.text("uid"),
+	organizer: kit.text("organizer"),
+	privacy: kit.text("privacy"),
+	eventStatus: kit.text("event_status"),
+	participants: kit.text("participants"),
+	alerts: kit.text("alerts"),
+	freeBusyStatus: kit.text("free_busy_status"),
+	inviteDtstamp: kit.timestamp("invite_dtstamp"),
+	isDraft: kit.bool("is_draft").notNull().default(false),
+	useDefaultAlerts: kit.bool("use_default_alerts").notNull().default(false),
+	extra: kit.text("extra"),
+	sentUid: kit.text("sent_uid"),
+	createdAt: kit.timestamp("created_at").notNull().$defaultFn(() => new Date()),
+	updatedAt: kit.timestamp("updated_at").notNull().$defaultFn(() => new Date()),
+}) as unknown as typeof calendarEvents;
+
+/** The table object to INSERT through: the full schema only once both the JMAP and multiple-calendar migrations ran. */
+export function calendarEventsWriteTable(ready: boolean, multipleReady = false): typeof calendarEvents {
+	if (!ready) return legacyCalendarEvents;
+	return multipleReady ? calendarEvents : jmapCalendarEvents;
 }
 
 type ReadySource = AppDatabase | { DB?: D1Database } | D1Database;
@@ -150,22 +214,16 @@ function resolveProbe(source: ReadySource): { probe: Probe; cacheKey: object } {
  * notification/outbox tables exist. True is cached per database binding; false is re-checked so applying the
  * migration while the process is running starts the new paths without a restart.
  */
+// One statement checks the event columns and both tables, so a first request on a fresh binding stays in its budget.
+const SCHEMA_READY_PROBE = "SELECT (SELECT id FROM calendar_events WHERE uid IS NULL AND sent_uid IS NULL AND organizer IS NULL AND privacy IS NULL AND event_status IS NULL AND participants IS NULL AND alerts IS NULL AND free_busy_status IS NULL AND invite_dtstamp IS NULL AND is_draft IS NULL AND use_default_alerts IS NULL AND extra IS NULL LIMIT 1) AS event_id, (SELECT id FROM calendar_event_notifications LIMIT 1) AS notification_id, (SELECT id FROM calendar_itip_outbox LIMIT 1) AS outbox_id";
 export async function calendarSchemaReady(source: ReadySource): Promise<boolean> {
 	const { probe, cacheKey } = resolveProbe(source);
 	if (readyCache.has(cacheKey)) return true;
 	if (probe.kind === "none") return false;
 	try {
-		if (probe.kind === "drizzle") {
-			await probe.db.select({ id: calendarEvents.id, uid: calendarEvents.uid, sentUid: calendarEvents.sentUid, organizer: calendarEvents.organizer, privacy: calendarEvents.privacy, eventStatus: calendarEvents.eventStatus, participants: calendarEvents.participants, alerts: calendarEvents.alerts, freeBusyStatus: calendarEvents.freeBusyStatus, inviteDtstamp: calendarEvents.inviteDtstamp, isDraft: calendarEvents.isDraft, useDefaultAlerts: calendarEvents.useDefaultAlerts, extra: calendarEvents.extra }).from(calendarEvents).limit(1);
-			await probe.db.select({ id: calendarEventNotifications.id }).from(calendarEventNotifications).limit(1);
-			await probe.db.select({ id: calendarItipOutbox.id }).from(calendarItipOutbox).limit(1);
-			sentUidCache.set(cacheKey, { ready: true, at: Date.now() });
-		} else {
-			await probe.database.prepare("SELECT uid, sent_uid, organizer, privacy, event_status, participants, alerts, free_busy_status, invite_dtstamp, is_draft, use_default_alerts, extra FROM calendar_events LIMIT 1").first();
-			await probe.database.prepare("SELECT id FROM calendar_event_notifications LIMIT 1").first();
-			await probe.database.prepare("SELECT id FROM calendar_itip_outbox LIMIT 1").first();
-			sentUidCache.set(cacheKey, { ready: true, at: Date.now() });
-		}
+		if (probe.kind === "drizzle") await probe.db.all(sql.raw(SCHEMA_READY_PROBE));
+		else await probe.database.prepare(SCHEMA_READY_PROBE).first();
+		sentUidCache.set(cacheKey, { ready: true, at: Date.now() });
 		readyCache.set(cacheKey, true);
 		return true;
 	} catch (error) {
@@ -174,6 +232,67 @@ export async function calendarSchemaReady(source: ReadySource): Promise<boolean>
 		if (error instanceof TypeError) return false;
 		throw error;
 	}
+}
+
+const multipleReadyCache = new WeakMap<object, true>();
+
+/** One statement per dialect checks the event columns, `calendar_options` and the core collection trigger. */
+const MULTIPLE_READY_PROBES: Record<DatabaseDialect, string> = {
+	sqlite: "SELECT (SELECT id FROM calendar_events WHERE calendar_id IS NULL AND use_calendar_color IS NULL LIMIT 1) AS event_id, (SELECT collection_id FROM calendar_options LIMIT 1) AS option_id, (SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'dav_changes_collections_ai') AS trigger_text",
+	postgres: "SELECT (SELECT id FROM calendar_events WHERE calendar_id IS NULL AND use_calendar_color IS NULL LIMIT 1) AS event_id, (SELECT collection_id FROM calendar_options LIMIT 1) AS option_id, (SELECT prosrc FROM pg_proc WHERE proname = 'mailflare_dav_collection_changed' LIMIT 1) AS trigger_text",
+	mysql: "SELECT (SELECT id FROM calendar_events WHERE calendar_id IS NULL AND use_calendar_color IS NULL LIMIT 1) AS event_id, (SELECT collection_id FROM calendar_options LIMIT 1) AS option_id, (SELECT ACTION_STATEMENT FROM information_schema.triggers WHERE trigger_schema = DATABASE() AND trigger_name = 'dav_changes_collections_ai' LIMIT 1) AS trigger_text",
+};
+
+function drizzleDialectName(db: AppDatabase): string {
+	if (typeof db !== "object" || db === null || !("dialect" in db)) return "";
+	const dialect = db.dialect;
+	if (typeof dialect !== "object" || dialect === null || !("constructor" in dialect)) return "";
+	const constructor = dialect.constructor;
+	return typeof constructor === "function" && typeof constructor.name === "string" ? constructor.name : "";
+}
+
+function probeDialect(probe: Probe): DatabaseDialect {
+	if (probe.kind === "raw") return isExternalDatabase(probe.database) ? probe.database.config.dialect : "sqlite";
+	const name = probe.kind === "drizzle" ? drizzleDialectName(probe.db) : "";
+	if (/postgres|pg/i.test(name)) return "postgres";
+	if (/mysql|maria/i.test(name)) return "mysql";
+	if (/sqlite|d1/i.test(name)) return "sqlite";
+	return schemaDialect();
+}
+
+async function multipleReadyProbe(probe: Probe, query: string): Promise<boolean> {
+	if (probe.kind === "none") return false;
+	const rows = probe.kind === "drizzle"
+		? await probe.db.all<{ trigger_text?: string | null }>(sql.raw(query))
+		: await probe.database.prepare(query).all<{ trigger_text?: string | null }>().then((result) => (Array.isArray(result.results) ? result.results : []));
+	const trigger = rows[0]?.trigger_text;
+	return typeof trigger === "string" && /\bcalendar\b/i.test(trigger);
+}
+
+/**
+ * Whether multiple calendars are ready: the calendar app's 0005 migration (the event columns and calendar_options)
+ * and the core collection-trigger migration have both run. True is cached per database binding like
+ * `calendarSchemaReady`; false is re-checked so applying the migrations while the process runs enables the new paths.
+ */
+export async function calendarMultipleReady(source: ReadySource): Promise<boolean> {
+	const { probe, cacheKey } = resolveProbe(source);
+	if (multipleReadyCache.has(cacheKey)) return true;
+	if (probe.kind === "none") return false;
+	try {
+		if (!await multipleReadyProbe(probe, MULTIPLE_READY_PROBES[probeDialect(probe)])) return false;
+		multipleReadyCache.set(cacheKey, true);
+		return true;
+	} catch (error) {
+		if (isMissingColumnError(error) || isMissingTableError(error)) return false;
+		if (error instanceof TypeError) return false;
+		throw error;
+	}
+}
+
+/** Both readiness levels in one call. */
+export async function calendarSchemaState(source: ReadySource): Promise<{ schemaReady: boolean; multipleReady: boolean }> {
+	const schemaReady = await calendarSchemaReady(source);
+	return { schemaReady, multipleReady: schemaReady && await calendarMultipleReady(source) };
 }
 
 /** Whether calendar_events.sent_uid (migration 0004) exists; false is re-checked after a short delay for live migrations. */
@@ -257,21 +376,23 @@ export async function calendarOutboxId(input: { eventId: string; uid: string; me
 export type UidConflict = { id: string; name: string; master: CalendarEventRow; viaLegacy: boolean };
 
 /** Who already holds this UID among the user's master rows (including objects/legacy/invitation hashes). */
-export async function findCalendarUidConflict(db: AppDatabase, userId: string, uid: string, exceptId: string | null = null, options: { ready?: boolean } = {}): Promise<UidConflict | null> {
+export async function findCalendarUidConflict(db: AppDatabase, userId: string, uid: string, exceptId: string | null = null, options: { ready?: boolean; multipleReady?: boolean } = {}): Promise<UidConflict | null> {
 	const ready = options.ready ?? await calendarSchemaReady(db);
+	const multipleReady = ready && (options.multipleReady ?? await calendarMultipleReady(db));
+	const columns = calendarEventColumns(ready, multipleReady);
 	const withName = async (master: CalendarEventRow, viaLegacy = false): Promise<UidConflict> => {
 		const [object] = await db.select({ name: davCalendarObjects.name }).from(davCalendarObjects).where(eq(davCalendarObjects.id, master.id)).limit(1);
 		return { id: master.id, name: object?.name ?? `${master.id}.ics`, master, viaLegacy };
 	};
 	if (ready) {
-		const [byEvent] = await db.select(calendarEventColumns(true)).from(calendarEvents).where(and(
+		const [byEvent] = await db.select(columns).from(calendarEvents).where(and(
 			eq(calendarEvents.userId, userId),
 			eq(calendarEvents.uid, uid),
 			exceptId === null ? undefined : ne(calendarEvents.id, exceptId),
 		)).limit(1);
 		if (byEvent) return withName(byEvent as CalendarEventRow);
 	}
-	const [byObject] = await db.select({ event: calendarEventColumns(ready), name: davCalendarObjects.name })
+	const [byObject] = await db.select({ event: columns, name: davCalendarObjects.name })
 		.from(davCalendarObjects)
 		.innerJoin(calendarEvents, eq(calendarEvents.id, davCalendarObjects.id))
 		.where(and(eq(davCalendarObjects.userId, userId), eq(davCalendarObjects.uid, uid))).limit(1);
@@ -279,14 +400,14 @@ export async function findCalendarUidConflict(db: AppDatabase, userId: string, u
 	if (uid.endsWith(NATIVE_UID_SUFFIX)) {
 		const nativeId = uid.slice(0, -NATIVE_UID_SUFFIX.length);
 		if (nativeId && nativeId !== exceptId) {
-			const [native] = await db.select(calendarEventColumns(ready)).from(calendarEvents)
+			const [native] = await db.select(columns).from(calendarEvents)
 				.where(and(eq(calendarEvents.id, nativeId), eq(calendarEvents.userId, userId))).limit(1);
 			if (native) return withName(native as CalendarEventRow, true);
 		}
 	}
 	const invitedId = await inviteEventId(userId, uid);
 	if (invitedId !== exceptId) {
-		const [invited] = await db.select(calendarEventColumns(ready)).from(calendarEvents)
+		const [invited] = await db.select(columns).from(calendarEvents)
 			.where(and(eq(calendarEvents.id, invitedId), eq(calendarEvents.userId, userId))).limit(1);
 		if (invited) return withName(invited as CalendarEventRow, false);
 	}

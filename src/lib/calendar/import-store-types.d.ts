@@ -37,6 +37,9 @@ export type CalendarImportRow = {
 	participants?: string | null;
 	/** Set on an imported override row (RECURRENCE-ID). */
 	recurrenceId?: Date | null;
+	/** Target calendar collection id when multiple calendars are configured; null is the base calendar. */
+	calendarId?: string | null;
+	useCalendarColor?: boolean;
 };
 
 export type CalendarImportPlan = {

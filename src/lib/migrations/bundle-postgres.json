@@ -815,6 +815,18 @@
         "CREATE OR REPLACE FUNCTION mailflare_contact_card_state_link() RETURNS trigger AS $$\nBEGIN\n\tIF OLD.dav_card_id IS NOT NULL AND NEW.dav_card_id IS NULL THEN\n\t\tINSERT INTO contact_card_state (contact_id, card_blocked, avatar_uploaded) VALUES (OLD.id, true, false)\n\t\tON CONFLICT (contact_id) DO UPDATE SET card_blocked = true;\n\tELSIF NEW.dav_card_id IS NOT NULL THEN\n\t\tINSERT INTO contact_card_state (contact_id, card_blocked, avatar_uploaded) VALUES (NEW.id, false, false)\n\t\tON CONFLICT (contact_id) DO UPDATE SET card_blocked = false;\n\tEND IF;\n\tRETURN NULL;\nEND;\n$$ LANGUAGE plpgsql;",
         "CREATE TRIGGER contacts_card_state_link AFTER UPDATE OF dav_card_id ON contacts\nFOR EACH ROW WHEN (OLD.dav_card_id IS DISTINCT FROM NEW.dav_card_id) EXECUTE FUNCTION mailflare_contact_card_state_link();"
       ]
+    },
+    {
+      "name": "0054_calendar_collection_triggers.sql",
+      "statements": [
+        "CREATE OR REPLACE FUNCTION mailflare_dav_collection_changed() RETURNS trigger AS $$\nBEGIN\n\tIF TG_OP = 'INSERT' THEN\n\t\tINSERT INTO dav_changes (collection_id, object_key, change_type)\n\t\tVALUES (CASE WHEN NEW.kind = 'calendar' THEN 'cal:' || NEW.user_id ELSE NEW.id END, NEW.id, 'created');\n\tELSIF TG_OP = 'UPDATE' THEN\n\t\tIF OLD.kind IS DISTINCT FROM NEW.kind OR OLD.user_id IS DISTINCT FROM NEW.user_id THEN\n\t\t\tINSERT INTO dav_changes (collection_id, object_key, change_type)\n\t\t\tVALUES (CASE WHEN OLD.kind = 'calendar' THEN 'cal:' || OLD.user_id ELSE OLD.id END, OLD.id, 'destroyed');\n\t\t\tINSERT INTO dav_changes (collection_id, object_key, change_type)\n\t\t\tVALUES (CASE WHEN NEW.kind = 'calendar' THEN 'cal:' || NEW.user_id ELSE NEW.id END, NEW.id, 'created');\n\t\tELSE\n\t\t\tINSERT INTO dav_changes (collection_id, object_key, change_type)\n\t\t\tVALUES (CASE WHEN NEW.kind = 'calendar' THEN 'cal:' || NEW.user_id ELSE NEW.id END, NEW.id, 'updated');\n\t\tEND IF;\n\tELSE\n\t\tINSERT INTO dav_changes (collection_id, object_key, change_type)\n\t\tVALUES (CASE WHEN OLD.kind = 'calendar' THEN 'cal:' || OLD.user_id ELSE OLD.id END, OLD.id, 'destroyed');\n\tEND IF;\n\tRETURN NULL;\nEND;\n$$ LANGUAGE plpgsql;",
+        "DROP TRIGGER IF EXISTS dav_changes_collections_ai ON dav_collections;",
+        "DROP TRIGGER IF EXISTS dav_changes_collections_au ON dav_collections;",
+        "DROP TRIGGER IF EXISTS dav_changes_collections_ad ON dav_collections;",
+        "CREATE TRIGGER dav_changes_collections_ai AFTER INSERT ON dav_collections\nFOR EACH ROW EXECUTE FUNCTION mailflare_dav_collection_changed();",
+        "CREATE TRIGGER dav_changes_collections_au AFTER UPDATE ON dav_collections\nFOR EACH ROW WHEN ((OLD.display_name, OLD.description, OLD.sort_order, OLD.color, OLD.dead_props, OLD.kind, OLD.user_id) IS DISTINCT FROM (NEW.display_name, NEW.description, NEW.sort_order, NEW.color, NEW.dead_props, NEW.kind, NEW.user_id)) EXECUTE FUNCTION mailflare_dav_collection_changed();",
+        "CREATE TRIGGER dav_changes_collections_ad AFTER DELETE ON dav_collections\nFOR EACH ROW EXECUTE FUNCTION mailflare_dav_collection_changed();"
+      ]
     }
   ]
 }

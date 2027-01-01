@@ -1,11 +1,13 @@
-import { and, eq, exists, inArray, sql } from "drizzle-orm";
+import { and, eq, exists, inArray, ne, sql } from "drizzle-orm";
 import type { AppDatabase } from "@/db";
 import { calendarEvents, davCalendarObjects, davSyncState } from "@/db/schema";
+import { storedCalendarIdForWrite } from "./calendars";
 import {
 	buildParticipantsJson,
 	calendarEventColumns,
 	calendarEventUid,
 	calendarEventsWriteTable,
+	calendarMultipleReady,
 	calendarRowsHash,
 	calendarSchemaReady,
 	defaultCalendarUid,
@@ -23,11 +25,13 @@ import {
 
 const NEW_KEYS = ["uid", "organizer", "privacy", "eventStatus", "participants", "alerts", "freeBusyStatus", "inviteDtstamp", "isDraft", "useDefaultAlerts", "extra"] as const;
 const NEW_KEY_SET = new Set<string>(NEW_KEYS);
+const MULTIPLE_KEYS = ["calendarId", "useCalendarColor"] as const;
+const MULTIPLE_KEY_SET = new Set<string>(MULTIPLE_KEYS);
 
 export type CalendarEventValues = Record<string, unknown> & { id: string; userId: string };
 export type CalendarEventPatch = Record<string, unknown>;
 export type CalendarRawBody = { body: string; uid?: string | null; name?: string | null; rowsHash?: string | null };
-export type CalendarWriteOptions = { schemaReady?: boolean; rawBody?: CalendarRawBody | null; checkUid?: boolean; existing?: CalendarEventRow | null; now?: Date; rawOverrides?: Partial<CalendarEventRow>[]; syncLegacy?: boolean; /** Conditional update on the sequence read before planning: a concurrent edit loses the batch. */ expectedSequence?: number; /** When given, the write statements are appended here instead of executed so the caller batches them with its own statements. */ batch?: unknown[] };
+export type CalendarWriteOptions = { schemaReady?: boolean; multipleReady?: boolean; rawBody?: CalendarRawBody | null; checkUid?: boolean; existing?: CalendarEventRow | null; now?: Date; rawOverrides?: Partial<CalendarEventRow>[]; syncLegacy?: boolean; /** Conditional update on the sequence read before planning: a concurrent edit loses the batch. */ expectedSequence?: number; /** When given, the write statements are appended here instead of executed so the caller batches them with its own statements. */ batch?: unknown[] };
 
 /** Thrown when a master row already has the uid (JMAP answers alreadyExists, CalDAV 403 no-uid-conflict). */
 export class CalendarUidConflictError extends Error {
@@ -48,9 +52,19 @@ export function stripNewCalendarColumns<T extends Record<string, unknown>>(value
 	return result as T;
 }
 
-/** DAV batch helper: keep the new columns only when the calendar migration is applied. */
-export function withCalendarSchemaColumns<T extends Record<string, unknown>>(values: T, ready: boolean): T {
-	return ready ? values : stripNewCalendarColumns(values);
+/** Drops calendar_id/use_calendar_color when the multiple-calendar migrations are not both applied. */
+export function stripMultipleCalendarColumns<T extends Record<string, unknown>>(values: T): T {
+	const result: Record<string, unknown> = {};
+	for (const [key, value] of Object.entries(values)) if (!MULTIPLE_KEY_SET.has(key)) result[key] = value;
+	return result as T;
+}
+
+/** DAV batch helper: keep only the calendar columns the database actually has. */
+export function withCalendarSchemaColumns<T extends Record<string, unknown>>(values: T, ready: boolean, multipleReady = false): T {
+	let result = values;
+	if (!ready) result = stripNewCalendarColumns(result);
+	if (!ready || !multipleReady) result = stripMultipleCalendarColumns(result);
+	return result;
 }
 
 function participantPatch(values: Record<string, unknown>, existing: CalendarEventRow | null | undefined, ready: boolean, syncLegacy: boolean): Record<string, unknown> {
@@ -104,18 +118,19 @@ export function upsertCalendarObjectStatement(db: AppDatabase, input: { id: stri
  */
 export async function insertCalendarEvent(db: AppDatabase, userId: string, input: CalendarEventValues, options: CalendarWriteOptions = {}): Promise<Record<string, unknown>> {
 	const ready = options.schemaReady ?? await calendarSchemaReady(db);
+	const multipleReady = ready && (options.multipleReady ?? await calendarMultipleReady(db));
 	const now = options.now ?? new Date();
 	const id = String(input.id);
 	let values: Record<string, unknown> = { createdAt: now, updatedAt: now, ...input, id, userId };
+	const override = isOverrideRow({ id, davObjectId: values.davObjectId as string | null | undefined, recurrenceId: values.recurrenceId as Date | null | undefined });
 	if (ready) {
-		const override = isOverrideRow({ id, davObjectId: values.davObjectId as string | null | undefined, recurrenceId: values.recurrenceId as Date | null | undefined });
 		let uid: string | null = null;
 		if (override) {
 			values.uid = null;
 		} else {
 			uid = typeof values.uid === "string" && values.uid ? values.uid : options.rawBody?.uid?.trim() || defaultCalendarUid(id);
 			if (options.checkUid !== false) {
-				const conflict = await findCalendarUidConflict(db, userId, uid, null, { ready });
+				const conflict = await findCalendarUidConflict(db, userId, uid, null, { ready, multipleReady });
 				if (conflict) throw new CalendarUidConflictError(conflict.id, conflict.name);
 			}
 			values.uid = uid;
@@ -124,7 +139,30 @@ export async function insertCalendarEvent(db: AppDatabase, userId: string, input
 	} else {
 		values = stripNewCalendarColumns(values);
 	}
-	const insertStatement = db.insert(calendarEventsWriteTable(ready)).values(values as typeof calendarEvents.$inferInsert);
+	if (multipleReady) {
+		if (override) {
+			const masterId = typeof values.davObjectId === "string" && values.davObjectId ? values.davObjectId : id;
+			const [master] = await db
+				.select({ calendarId: calendarEvents.calendarId, useCalendarColor: calendarEvents.useCalendarColor })
+				.from(calendarEvents)
+				.where(and(eq(calendarEvents.id, masterId), eq(calendarEvents.userId, userId)))
+				.limit(1);
+			if (master) {
+				values.calendarId = master.calendarId ?? null;
+				values.useCalendarColor = master.useCalendarColor ?? true;
+			} else {
+				const requested = values.calendarId as string | null | undefined;
+				values.calendarId = typeof requested === "string" || requested === null ? await storedCalendarIdForWrite(db, userId, requested) : await storedCalendarIdForWrite(db, userId, undefined);
+				values.useCalendarColor = typeof values.useCalendarColor === "boolean" ? values.useCalendarColor : true;
+			}
+		} else {
+			values.calendarId = await storedCalendarIdForWrite(db, userId, values.calendarId as string | null | undefined);
+			values.useCalendarColor = typeof values.useCalendarColor === "boolean" ? values.useCalendarColor : true;
+		}
+	} else {
+		values = stripMultipleCalendarColumns(values);
+	}
+	const insertStatement = db.insert(calendarEventsWriteTable(ready, multipleReady)).values(values as typeof calendarEvents.$inferInsert);
 	let objectStatement: unknown = null;
 	if (options.rawBody) {
 		const storedUid = ready && typeof values.uid === "string" && values.uid ? values.uid : options.rawBody.uid?.trim() || defaultCalendarUid(id);
@@ -148,18 +186,19 @@ export async function insertCalendarEvent(db: AppDatabase, userId: string, input
  */
 export async function updateCalendarEvent(db: AppDatabase, where: { id: string; userId: string }, input: CalendarEventPatch, options: CalendarWriteOptions = {}): Promise<Record<string, unknown>> {
 	const ready = options.schemaReady ?? await calendarSchemaReady(db);
+	const multipleReady = ready && (options.multipleReady ?? await calendarMultipleReady(db));
 	const now = options.now ?? new Date();
 	const existing = options.existing ?? (ready
-		? (await db.select(calendarEventColumns(true)).from(calendarEvents).where(and(eq(calendarEvents.id, where.id), eq(calendarEvents.userId, where.userId))).limit(1))[0] as CalendarEventRow | undefined
+		? (await db.select(calendarEventColumns(true, multipleReady)).from(calendarEvents).where(and(eq(calendarEvents.id, where.id), eq(calendarEvents.userId, where.userId))).limit(1))[0] as CalendarEventRow | undefined
 		: undefined);
 	let values: Record<string, unknown> = { ...input };
+	const override = existing ? isOverrideRow(existing) : isOverrideRow({ id: where.id, davObjectId: values.davObjectId as string | null | undefined, recurrenceId: values.recurrenceId as Date | null | undefined });
 	if (ready) {
-		const override = existing ? isOverrideRow(existing) : isOverrideRow({ id: where.id, davObjectId: values.davObjectId as string | null | undefined, recurrenceId: values.recurrenceId as Date | null | undefined });
 		if (override) delete values.uid;
 		// Legacy rows keep uid NULL until the backfill recovers their original UID from the stored object/body/mail.
 		else if (existing && !existing.uid) delete values.uid;
 		else if (typeof values.uid === "string" && values.uid && values.uid !== existing?.uid && options.checkUid !== false) {
-			const conflict = await findCalendarUidConflict(db, where.userId, values.uid, where.id, { ready });
+			const conflict = await findCalendarUidConflict(db, where.userId, values.uid, where.id, { ready, multipleReady });
 			if (conflict) throw new CalendarUidConflictError(conflict.id, conflict.name);
 		}
 		values = participantPatch(values, existing, true, options.syncLegacy !== false);
@@ -168,12 +207,38 @@ export async function updateCalendarEvent(db: AppDatabase, where: { id: string; 
 		values = stripNewCalendarColumns(values);
 		if (Object.keys(values).length && !("updatedAt" in values)) values.updatedAt = now;
 	}
+	if (multipleReady) {
+		if (override) {
+			delete values.calendarId;
+			delete values.useCalendarColor;
+		} else {
+			if (Object.hasOwn(values, "calendarId")) {
+				if (values.calendarId === undefined) delete values.calendarId;
+				else values.calendarId = await storedCalendarIdForWrite(db, where.userId, values.calendarId as string | null);
+			}
+			if (Object.hasOwn(values, "useCalendarColor") && typeof values.useCalendarColor !== "boolean") delete values.useCalendarColor;
+		}
+	} else {
+		values = stripMultipleCalendarColumns(values);
+	}
 	const updateCondition = options.expectedSequence === undefined
 		? and(eq(calendarEvents.id, where.id), eq(calendarEvents.userId, where.userId))
 		: and(eq(calendarEvents.id, where.id), eq(calendarEvents.userId, where.userId), eq(calendarEvents.eventSequence, options.expectedSequence));
 	const updateStatement = Object.keys(values).length
 		? db.update(calendarEvents).set(values as Partial<typeof calendarEvents.$inferInsert>).where(updateCondition)
 		: null;
+	// Keep the master's override rows on the master's calendar and colour flag.
+	let overrideStatement: unknown = null;
+	if (multipleReady && Object.hasOwn(values, "calendarId") || multipleReady && Object.hasOwn(values, "useCalendarColor")) {
+		const patch: Record<string, unknown> = {};
+		if (Object.hasOwn(values, "calendarId")) patch.calendarId = values.calendarId;
+		if (Object.hasOwn(values, "useCalendarColor")) patch.useCalendarColor = values.useCalendarColor;
+		overrideStatement = db.update(calendarEvents).set(patch as Partial<typeof calendarEvents.$inferInsert>).where(and(
+			eq(calendarEvents.userId, where.userId),
+			eq(calendarEvents.davObjectId, where.id),
+			ne(calendarEvents.id, where.id),
+		));
+	}
 	let objectStatement: unknown = null;
 	let uidStatement: unknown = null;
 	if (options.rawBody) {
@@ -185,11 +250,13 @@ export async function updateCalendarEvent(db: AppDatabase, where: { id: string; 
 	}
 	if (options.batch) {
 		if (updateStatement) options.batch.push(updateStatement);
+		if (overrideStatement) options.batch.push(overrideStatement);
 		if (objectStatement) options.batch.push(objectStatement);
 		if (uidStatement) options.batch.push(uidStatement);
 		return values;
 	}
 	if (updateStatement) await updateStatement;
+	if (overrideStatement) await overrideStatement;
 	if (objectStatement) await objectStatement;
 	if (uidStatement) await uidStatement;
 	return values;
@@ -238,8 +305,9 @@ export async function deleteCalendarEvent(db: AppDatabase, userId: string, id: s
 }
 
 /** Reads one event in the schema the database actually has. */
-export async function findCalendarEvent(db: AppDatabase, userId: string, id: string, options: { schemaReady?: boolean } = {}): Promise<CalendarEventRow | null> {
+export async function findCalendarEvent(db: AppDatabase, userId: string, id: string, options: { schemaReady?: boolean; multipleReady?: boolean } = {}): Promise<CalendarEventRow | null> {
 	const ready = options.schemaReady ?? await calendarSchemaReady(db);
-	const [row] = await db.select(calendarEventColumns(ready)).from(calendarEvents).where(and(eq(calendarEvents.id, id), eq(calendarEvents.userId, userId))).limit(1);
+	const multipleReady = ready && (options.multipleReady ?? await calendarMultipleReady(db));
+	const [row] = await db.select(calendarEventColumns(ready, multipleReady)).from(calendarEvents).where(and(eq(calendarEvents.id, id), eq(calendarEvents.userId, userId))).limit(1);
 	return (row as CalendarEventRow | undefined) ?? null;
 }

@@ -36,7 +36,8 @@ async function save<T>(env: CloudflareEnv, domain: DomainRow, name: "view" | "re
 }
 
 const ZONE_RECORDS = {
-	mx: { type: "MX", matches: /./ },
+	// A lone dot is a null MX: the domain says it takes no mail.
+	mx: { type: "MX", matches: /[^.\s]/ },
 	spf: { type: "TXT", matches: /v=spf1/i },
 	dkim: { type: "TXT", matches: /(^|;|")\s*(k|p)=/i },
 	dmarc: { type: "TXT", matches: /v=DMARC1/i },

@@ -5,13 +5,14 @@ import { useLanguage } from "@/components/language-provider";
 import { alertDialog } from "@/components/ui/confirm-dialog";
 import { authFetch } from "@/lib/auth/client";
 import { confirmMxReplacement } from "./api";
-import type { DnsAuthRecord, Domain, DomainDnsCache, DomainDnsView, ReceivingProvider, SendingProvider } from "./types";
+import type { DnsAuthRecord, Domain, DomainDnsCache, DomainDnsView, DomainPlatform, ReceivingProvider, SendingProvider } from "./types";
+import { domainSummaryRecords } from "./utils";
 
 /**
  * One domain's DNS view and the changes made to it. The view is kept for the whole visit and only asked for again
  * after a change or a recheck, so going back to a domain shows it at once.
  */
-export function useDomainDns(id: string | undefined) {
+export function useDomainDns(id: string | undefined, platform: DomainPlatform) {
   const { t } = useLanguage();
   const qc = useQueryClient();
   const [setupRecord, setSetupRecord] = useState<DnsAuthRecord | null>(null);
@@ -153,8 +154,9 @@ export function useDomainDns(id: string | undefined) {
 
   const recheck = useMutation({
     mutationFn: (domainId: string) => loadDns(domainId, true, true),
-    onSuccess: ({ dns }, domainId) => {
-      const records = Object.values(dns.audit ?? {});
+    onSuccess: ({ domain, dns }, domainId) => {
+      // Only what this domain needs: another provider may bring its own MX and SPF.
+      const records = dns.audit ? domainSummaryRecords(domain, platform).map((record) => dns.audit![record]) : [];
       const waiting = records.filter((item) => item.inZone).map((item) => item.label);
       const absent = records.filter((item) => item.inZone === false).map((item) => item.label);
       if (absent.length) toast.error(t("domains.recordsNotInZone", { list: absent.join(", ") }), { id: "dns-recheck", duration: 8000 });

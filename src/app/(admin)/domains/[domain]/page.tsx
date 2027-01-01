@@ -50,7 +50,7 @@ function DomainSetup({ domain, summary, platform }: { domain: Domain; summary?: 
 	const { t } = useLanguage();
 	const queryClient = useQueryClient();
 	const { mailOff, incomplete } = useDomainChecks(domain, summary, platform);
-	const dns = useDomainDns(domain.id);
+	const dns = useDomainDns(domain.id, platform);
 	const ignored = !!domain.dnsCheckIgnored;
 	const ignoreCheck = useMutation({
 		mutationFn: (next: boolean) => requestJson(`/api/domains/${domain.id}`, "PATCH", { dnsCheckIgnored: next }),

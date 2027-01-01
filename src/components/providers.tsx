@@ -10,7 +10,7 @@ import { NewMessagePopup } from "@/components/new-message-popup";
 import { AppFrame } from "@/components/app-rail";
 import { PwaServiceWorker } from "@/components/pwa-service-worker";
 import { PluginSlot } from "@/plugins/plugin-slot";
-import { BootCssCleanup } from "@/plugins/use-enabled-plugins";
+import { BootCssCleanup, clearEnabledPluginsCache } from "@/plugins/use-enabled-plugins";
 import { ThemeSync } from "@/components/theme-sync";
 import { useMessagePolling } from "@/hooks/use-message-polling";
 import { clearMessageClientState } from "@/hooks/utils";
@@ -40,6 +40,7 @@ export function Providers({ children, initialBranding, initialSignedIn = false }
 
 	useEffect(() => {
 		function resetUserScopedState(event: Event) {
+			clearEnabledPluginsCache();
 			setSession((value) => value + 1);
 			client.clear();
 			clearMailboxClientState();

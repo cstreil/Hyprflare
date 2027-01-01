@@ -21,6 +21,11 @@ function loadEnabledPlugins(): Promise<ReadonlySet<string>> {
 	return ids;
 }
 
+/** Forgets the answer, which depends on who is signed in. */
+export function clearEnabledPluginsCache(): void {
+	cached = null;
+}
+
 /** Ids of the plugins that are in the build and switched on. Empty until known; asks nothing when `needed` is false. */
 export function useEnabledPlugins(needed: boolean): ReadonlySet<string> {
 	const [enabled, setEnabled] = useState<ReadonlySet<string>>(NONE);
@@ -39,12 +44,11 @@ export function useEnabledPlugins(needed: boolean): ReadonlySet<string> {
 	return enabled;
 }
 
-/** Once the list of switched-on plugins is known, removes what other plugins left to apply at page load. */
+/** Removes what switched-off plugins left to apply at page load. Asks nothing when no plugin left anything. */
 export function BootCssCleanup() {
-	const enabled = useEnabledPlugins(true);
 	useEffect(() => {
-		// NONE is "not known yet", which is different from an empty list.
-		if (enabled !== NONE) removeStaleBootCss(enabled);
-	}, [enabled]);
+		if (!document.querySelector("style[data-boot-css]")) return;
+		loadEnabledPlugins().then(removeStaleBootCss).catch(() => undefined);
+	}, []);
 	return null;
 }

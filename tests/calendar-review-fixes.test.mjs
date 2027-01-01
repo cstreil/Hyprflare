@@ -339,9 +339,11 @@ test("9. P3: mail cannot change or cancel imported events on old schema, before 
 		const group = ["BEGIN:VEVENT", `UID:${uid}`, "DTSTART:20300107T100000Z", "DTEND:20300107T110000Z", "SUMMARY:Imported", "ORGANIZER:mailto:owner@example.test", "ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:guest@example.com", "END:VEVENT"].join("\r\n");
 		const imported = await app.importCalendarGroups(f.db, { userId: "u1", userZone: "UTC", ownAddresses: ["owner@example.test"], color: "#16a34a", reminders: true, skipDeclined: true, groups: [group] });
 		assert.equal(imported.imported, 1, state);
-		const row = f.sqlite.prepare("SELECT id, updated_at, title, response_status FROM calendar_events WHERE title = 'Imported'").get();
+		const row = f.sqlite.prepare("SELECT id FROM calendar_events WHERE title = 'Imported'").get();
 		if (state !== "old") migrate(f.sqlite);
 		if (state === "backfilled") await app.backfillCalendarUids(f.env, { pageSize: 500 });
+		// The backfill may write; a fixed old time afterwards shows any write by mail.
+		f.sqlite.prepare("UPDATE calendar_events SET updated_at = 1 WHERE id = ?").run(row.id);
 		await deliverInvite(f.env, { messageId: `u-${state}`, sender: "owner@example.test", text: requestIcs(["UID:" + uid, "DTSTAMP:20261231T110000Z", "SEQUENCE:1", "DTSTART:20300107T120000Z", "DTEND:20300107T130000Z", "SUMMARY:Changed by mail", "ORGANIZER:mailto:owner@example.test", "ATTENDEE:mailto:guest@example.com"]) });
 		await deliverInvite(f.env, { messageId: `c-${state}`, sender: "owner@example.test", text: cancelIcs(["UID:" + uid, "DTSTAMP:20261231T120000Z", "SEQUENCE:2", "DTSTART:20300107T100000Z", "ORGANIZER:mailto:owner@example.test", "ATTENDEE:mailto:guest@example.com"]) });
 		await deliverInvite(f.env, { messageId: `r-${state}`, sender: "guest@example.com", text: replyIcs(["UID:" + uid, "DTSTAMP:20261231T130000Z", "SEQUENCE:0", "DTSTART:20300107T100000Z", "ORGANIZER:mailto:owner@example.test", "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.com"]) });
@@ -350,7 +352,7 @@ test("9. P3: mail cannot change or cancel imported events on old schema, before 
 		assert.equal(after.title, "Imported", `${state}: title unchanged`);
 		assert.equal(after.response_status, null, `${state}: status unchanged`);
 		assert.equal(after.attendee_responses, null, `${state}: reply ignored`);
-		assert.equal(after.updated_at, row.updated_at, `${state}: no write happened`);
+		assert.equal(after.updated_at, 1, `${state}: no write happened`);
 		if (state === "migrated") {
 			const messageUid = `import-route-${state}@example.test`;
 			const routeGroup = group.replace(uid, messageUid);

@@ -1899,6 +1899,7 @@
 	"calendar.agenda.guests": "الضيوف",
 	"calendar.agenda.noAnswer": "لا رد بعد",
 	"calendar.agenda.eventNotFound": "لم يتم العثور على هذا الحدث.",
+	"calendar.agenda.yourAnswer": "إجابتك",
 	"invite.pending": "دعوة بانتظار ردك",
 	"invite.openMessage": "فتح البريد الإلكتروني",
 	"invite.cancelled": "حدث ملغى",

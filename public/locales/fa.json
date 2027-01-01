@@ -1850,6 +1850,7 @@
 	"calendar.agenda.guests": "مهمانان",
 	"calendar.agenda.noAnswer": "هنوز پاسخی نیست",
 	"calendar.agenda.eventNotFound": "این رویداد پیدا نشد.",
+	"calendar.agenda.yourAnswer": "پاسخ شما",
 	"invite.pending": "دعوت‌نامه در انتظار پاسخ شما",
 	"invite.openMessage": "باز کردن ایمیل",
 	"invite.cancelled": "رویداد لغوشده",

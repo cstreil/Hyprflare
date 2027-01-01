@@ -1848,6 +1848,7 @@
 	"calendar.agenda.guests": "অতিথিরা",
 	"calendar.agenda.noAnswer": "এখনো কোনো উত্তর নেই",
 	"calendar.agenda.eventNotFound": "এই ইভেন্টটি পাওয়া যায়নি।",
+	"calendar.agenda.yourAnswer": "তোমার উত্তর",
 	"invite.pending": "আমন্ত্রণ আপনার উত্তরের অপেক্ষায়",
 	"invite.openMessage": "ইমেইল খুলুন",
 	"invite.cancelled": "বাতিল হওয়া ইভেন্ট",

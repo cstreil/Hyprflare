@@ -1839,6 +1839,7 @@
 	"calendar.agenda.guests": "参与者",
 	"calendar.agenda.noAnswer": "尚未回复",
 	"calendar.agenda.eventNotFound": "未找到此日程。",
+	"calendar.agenda.yourAnswer": "你的回复",
 	"invite.pending": "邀请正在等待你的回复",
 	"invite.openMessage": "打开邮件",
 	"invite.cancelled": "已取消的日程",

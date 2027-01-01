@@ -1851,6 +1851,7 @@
 	"calendar.agenda.guests": "Gasten",
 	"calendar.agenda.noAnswer": "Nog geen antwoord",
 	"calendar.agenda.eventNotFound": "Deze afspraak is niet gevonden.",
+	"calendar.agenda.yourAnswer": "Je antwoord",
 	"invite.pending": "Uitnodiging wacht op je antwoord",
 	"invite.openMessage": "E-mail openen",
 	"invite.cancelled": "Geannuleerd evenement",

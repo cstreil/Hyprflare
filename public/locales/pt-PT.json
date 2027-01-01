@@ -1862,6 +1862,7 @@
 	"calendar.agenda.guests": "Convidados",
 	"calendar.agenda.noAnswer": "Ainda sem resposta",
 	"calendar.agenda.eventNotFound": "Evento não encontrado.",
+	"calendar.agenda.yourAnswer": "A sua resposta",
 	"invite.pending": "Convite a aguardar a sua resposta",
 	"invite.openMessage": "Abrir o email",
 	"invite.cancelled": "Evento cancelado",

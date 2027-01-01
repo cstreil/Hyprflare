@@ -1850,6 +1850,7 @@
 	"calendar.agenda.guests": "मेहमान",
 	"calendar.agenda.noAnswer": "अभी तक कोई जवाब नहीं",
 	"calendar.agenda.eventNotFound": "यह इवेंट नहीं मिला।",
+	"calendar.agenda.yourAnswer": "आपका जवाब",
 	"invite.pending": "आमंत्रण आपके उत्तर की प्रतीक्षा में है",
 	"invite.openMessage": "ईमेल खोलें",
 	"invite.cancelled": "रद्द किया गया इवेंट",

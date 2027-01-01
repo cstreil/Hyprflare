@@ -1850,6 +1850,7 @@
 	"calendar.agenda.guests": "අමුත්තන්",
 	"calendar.agenda.noAnswer": "තවම පිළිතුරක් නැත",
 	"calendar.agenda.eventNotFound": "මෙම සිදුවීම හමු නොවීය.",
+	"calendar.agenda.yourAnswer": "ඔබේ පිළිතුර",
 	"invite.pending": "ආරාධනය ඔබේ පිළිතුර බලා සිටී",
 	"invite.openMessage": "තැපෑල විවෘත කරන්න",
 	"invite.cancelled": "අවලංගු කළ සිදුවීම",

@@ -1839,6 +1839,7 @@
 	"calendar.agenda.guests": "ゲスト",
 	"calendar.agenda.noAnswer": "まだ回答がありません",
 	"calendar.agenda.eventNotFound": "この予定は見つかりませんでした。",
+	"calendar.agenda.yourAnswer": "あなたの回答",
 	"invite.pending": "招待があなたの返答を待っています",
 	"invite.openMessage": "メールを開く",
 	"invite.cancelled": "キャンセルされた予定",

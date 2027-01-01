@@ -2156,6 +2156,7 @@
 	"calendar.agenda.guests": "Guests",
 	"calendar.agenda.noAnswer": "No answer yet",
 	"calendar.agenda.eventNotFound": "This event was not found.",
+	"calendar.agenda.yourAnswer": "Your answer",
 	"invite.pending": "Invitation waiting for your answer",
 	"invite.openMessage": "Open the email",
 	"invite.cancelled": "Cancelled event",

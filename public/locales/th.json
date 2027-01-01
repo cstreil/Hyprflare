@@ -1849,6 +1849,7 @@
 	"calendar.agenda.guests": "ผู้เข้าร่วม",
 	"calendar.agenda.noAnswer": "ยังไม่มีการตอบกลับ",
 	"calendar.agenda.eventNotFound": "ไม่พบกิจกรรมนี้",
+	"calendar.agenda.yourAnswer": "คำตอบของคุณ",
 	"invite.pending": "คำเชิญที่รอคำตอบจากคุณ",
 	"invite.openMessage": "เปิดอีเมล",
 	"invite.cancelled": "กิจกรรมที่ถูกยกเลิก",

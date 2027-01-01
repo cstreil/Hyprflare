@@ -1799,6 +1799,7 @@
 	"calendar.agenda.guests": "Konuklar",
 	"calendar.agenda.noAnswer": "Henüz yanıt yok",
 	"calendar.agenda.eventNotFound": "Bu etkinlik bulunamadı.",
+	"calendar.agenda.yourAnswer": "Yanıtınız",
 	"invite.pending": "Yanıtınızı bekleyen davet",
 	"invite.openMessage": "E-postayı aç",
 	"invite.cancelled": "İptal edilen etkinlik",

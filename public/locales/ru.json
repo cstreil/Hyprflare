@@ -1875,6 +1875,7 @@
 	"calendar.agenda.guests": "Гости",
 	"calendar.agenda.noAnswer": "Пока нет ответа",
 	"calendar.agenda.eventNotFound": "Это событие не найдено.",
+	"calendar.agenda.yourAnswer": "Ваш ответ",
 	"invite.pending": "Приглашение ждёт вашего ответа",
 	"invite.openMessage": "Открыть письмо",
 	"invite.cancelled": "Отменённое событие",

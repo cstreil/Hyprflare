@@ -147,7 +147,11 @@ export async function areaChangesSince(
 		const state = await ensureSyncState(env, collectionId);
 		if (parsed.epoch !== state.epoch || parsed.seq < state.floor) return "cannotCalculateChanges";
 		const db = getDb(env);
-		const kind = options.kind === "collection" ? collectionKeyCondition(area, collectionId) : not(collectionKeyCondition(area, collectionId));
+		const kind = options.kind === "collection"
+			? collectionKeyCondition(area, collectionId)
+			: area === "calendars"
+				? and(not(collectionKeyCondition(area, collectionId)), sql`substr(${davChanges.objectKey}, 1, 4) not in ('ntf_', 'dav~')`)!
+				: not(collectionKeyCondition(area, collectionId));
 		// Read the newest seq before the rows and bound the row query by it: a write landing between the
 		// two reads is then never hidden inside newState while missing from the lists.
 		const latest = await newestSeq(env, collectionId, state.floor);

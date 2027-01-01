@@ -127,6 +127,18 @@ function organizerOwnsTransferRow(row: TransferRow | undefined, body: string | n
 	}, own, { organizerFromBody: readEventOrganizer(body) });
 }
 
+/** A stable handover slug derived from the old collection id, so the receiver's own calendars never collide. */
+function handoverCalendarSlug(collectionId: string): string {
+	let first = 0x811c9dc5;
+	let second = 0x9e3779b9;
+	for (let index = 0; index < collectionId.length; index += 1) {
+		const code = collectionId.charCodeAt(index);
+		first = Math.imul(first ^ code, 0x01000193);
+		second = Math.imul(second ^ code, 0x85ebca6b);
+	}
+	return `h-${(first >>> 0).toString(16).padStart(8, "0")}${(second >>> 0).toString(16).padStart(8, "0")}`;
+}
+
 /** Creates the receiving account's copies of the sender's further calendars and copies their visibility/availability options. */
 async function provisionHandoverCalendars(db: AppDatabase, fromId: string, toId: string): Promise<Map<string, string>> {
 	const rows = await db
@@ -143,10 +155,11 @@ async function provisionHandoverCalendars(db: AppDatabase, fromId: string, toId:
 	const map = new Map<string, string>();
 	const now = new Date();
 	for (const row of rows) {
-		const slug = calendarSlugFromCollectionId(fromId, row.id);
-		if (!slug || slug === "default") continue;
-		const targetId = calendarCollectionIdForSlug(toId, slug)
-			?? calendarCollectionIdForSlug(toId, `handover-${slug}`.slice(0, 64));
+		const oldSlug = calendarSlugFromCollectionId(fromId, row.id);
+		if (!oldSlug || oldSlug === "default") continue;
+		let slug = handoverCalendarSlug(row.id);
+		if (slug === oldSlug) slug = `${slug}-2`;
+		const targetId = calendarCollectionIdForSlug(toId, slug);
 		if (!targetId) continue;
 		map.set(row.id, targetId);
 		const [existing] = await db

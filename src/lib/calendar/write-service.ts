@@ -1,7 +1,7 @@
 import { and, eq, exists, inArray, ne, sql } from "drizzle-orm";
 import type { AppDatabase } from "@/db";
 import { calendarEvents, davCalendarObjects, davSyncState } from "@/db/schema";
-import { storedCalendarIdForWrite } from "./calendars";
+import { effectiveCalendarId, storedCalendarIdForWrite } from "./calendars";
 import {
 	buildParticipantsJson,
 	calendarEventColumns,
@@ -148,7 +148,7 @@ export async function insertCalendarEvent(db: AppDatabase, userId: string, input
 				.where(and(eq(calendarEvents.id, masterId), eq(calendarEvents.userId, userId)))
 				.limit(1);
 			if (master) {
-				values.calendarId = master.calendarId ?? null;
+				values.calendarId = await effectiveCalendarId(db, userId, master.calendarId);
 				values.useCalendarColor = master.useCalendarColor ?? true;
 			} else {
 				const requested = values.calendarId as string | null | undefined;
@@ -229,7 +229,7 @@ export async function updateCalendarEvent(db: AppDatabase, where: { id: string; 
 		: null;
 	// Keep the master's override rows on the master's calendar and colour flag.
 	let overrideStatement: unknown = null;
-	if (multipleReady && Object.hasOwn(values, "calendarId") || multipleReady && Object.hasOwn(values, "useCalendarColor")) {
+	if (multipleReady && (Object.hasOwn(values, "calendarId") || Object.hasOwn(values, "useCalendarColor"))) {
 		const patch: Record<string, unknown> = {};
 		if (Object.hasOwn(values, "calendarId")) patch.calendarId = values.calendarId;
 		if (Object.hasOwn(values, "useCalendarColor")) patch.useCalendarColor = values.useCalendarColor;

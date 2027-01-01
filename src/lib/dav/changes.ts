@@ -16,9 +16,10 @@ export const calendarCollectionId = (userId: string) => calendarStreamId(userId)
 export const addressBookCollectionId = (userId: string) => `card:${userId}`;
 /** The base calendar's DAV slug: no further calendar may use it. */
 export const BASE_CALENDAR_SLUG = "default";
-/** `[A-Za-z0-9_-]{1,64}`, never `default` and never the user id. */
+/** `[A-Za-z0-9_-]{1,64}`, never `default` and never the user id (reserved names compare without case). */
 export const CALENDAR_SLUG_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
-export const isValidCalendarSlug = (slug: string, userId: string) => CALENDAR_SLUG_PATTERN.test(slug) && slug !== BASE_CALENDAR_SLUG && slug !== userId;
+export const isValidCalendarSlug = (slug: string, userId: string) =>
+	CALENDAR_SLUG_PATTERN.test(slug) && slug.toLowerCase() !== BASE_CALENDAR_SLUG && slug.toLowerCase() !== userId.toLowerCase();
 /** Collection id of a calendar of this user: the base calendar or a further one with this slug. */
 export function calendarCollectionIdForSlug(userId: string, slug: string): string | null {
 	if (slug === BASE_CALENDAR_SLUG) return calendarCollectionId(userId);
@@ -34,6 +35,13 @@ export function calendarSlugFromCollectionId(userId: string, collectionId: strin
 }
 /** Whether a change-log key names a calendar collection of the user's calendar stream (base or a further calendar). */
 export const isCalendarCollectionKey = (streamId: string, objectKey: string) => objectKey === streamId || objectKey.startsWith(`${streamId}:`);
+/** A moved resource whose name changed leaves a destroyed row under its own `dav~…` object key carrying the old resource name. */
+export const CALENDAR_TOMBSTONE_PREFIX = "dav~";
+export const calendarTombstoneKey = (name: string) => `${CALENDAR_TOMBSTONE_PREFIX}${name}`;
+export const isCalendarTombstoneKey = (objectKey: string) => objectKey.startsWith(CALENDAR_TOMBSTONE_PREFIX);
+/** Whether a change-log key is a calendar event object (not a collection row, a notification row or a move tombstone). */
+export const isCalendarObjectKey = (streamId: string, objectKey: string) =>
+	!isCalendarCollectionKey(streamId, objectKey) && !objectKey.startsWith("ntf_") && !isCalendarTombstoneKey(objectKey);
 
 /** Rows older than this are pruned (the newest row of each live object is kept). Older sync tokens force a resync. */
 export const CHANGE_RETENTION_DAYS = 30;

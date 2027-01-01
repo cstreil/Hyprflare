@@ -7,8 +7,12 @@ import { memoryBucket } from "./helpers/memory-bucket.mjs";
 
 const root = join(import.meta.dirname, "..");
 const { app, newDatabase } = await loadApp("calendar-multiple", `
-	export { listCalendars, resolveCalendar, getCalendar, getDefaultCalendar, createCalendar, updateCalendar, setDefaultCalendar, deleteCalendar, moveCalendarEvents, countCalendarEvents, storedCalendarIdForWrite, defaultCalendarIdsForUsers, CalendarNotFoundError } from "./src/lib/calendar/calendars.ts";
+	export { listCalendars, resolveCalendar, getCalendar, getCalendarBySlug, getCalendarByJmapId, getDefaultCalendar, createCalendar, createCalendarStatements, updateCalendar, updateCalendarStatements, setDefaultCalendar, setDefaultCalendarStatements, deleteCalendar, finalDeleteCalendarStatements, moveCalendarEvents, countCalendarEvents, storedCalendarIdForWrite, effectiveCalendarId, calendarMembershipCondition, moveCalendarEventStatements, calendarMoveTombstoneStatement, defaultCalendarIdsForUsers, CalendarNotFoundError } from "./src/lib/calendar/calendars.ts";
 	export { calendarSchemaReady, calendarMultipleReady, calendarSchemaState, calendarEventsWriteTable, calendarEventColumns } from "./src/lib/calendar/uid.ts";
+	export { calendarEvents, davCollections, davChanges } from "./src/db/schema/index.ts";
+	export { and, eq } from "drizzle-orm";
+	export { changesSince, ensureSyncState, formatSyncToken } from "./src/lib/dav/changes.ts";
+	export { PATCH as eventPatch } from "./extensions/plugin-app-calendar/src/routes/calendar/events/[eventId]/route.ts";
 	export { insertCalendarEvent, updateCalendarEvent, findCalendarEvent } from "./src/lib/calendar/write-service.ts";
 	export { importCalendarGroups } from "./extensions/plugin-app-calendar/src/system/lib/calendar/import-store.ts";
 	export { createBookedCalendarEvents, createBookedCalendarEventsWithUid, hostBusyChecker, cancelBookedCalendarEvents } from "./extensions/plugin-app-calendar/src/system/lib/calendar/booking-service.ts";
@@ -194,6 +198,16 @@ test("calendar service: list, create, slug rules, name bytes, case-sensitive res
 	assert.equal(second.calendar.slug, "work-2");
 	const explicit = await app.createCalendar(db, "u1", { name: "Mixed", slug: "Mixed_Case-1" });
 	assert.equal(explicit.calendar.id, "cal:u1:Mixed_Case-1");
+	assert.equal((await app.createCalendar(db, "u1", { name: "Case", slug: "WORK" })).error, "slugTaken", "slug variants are refused on every dialect");
+	assert.equal((await app.createCalendar(db, "u1", { name: "Reserved", slug: "Default" })).error, "invalidSlug");
+	const ambiguous = await app.createCalendar(db, "u1", { name: "Collides with jmap", slug: "cal-work" });
+	assert.equal(ambiguous.ok, true);
+	assert.equal((await app.getCalendarByJmapId(db, "u1", "cal-work")).calendar.id, "cal:u1:work", "JMAP lookup ignores the slug with the same text");
+	assert.equal((await app.getCalendarBySlug(db, "u1", "cal-work")).calendar.id, ambiguous.calendar.id, "slug lookup ignores the JMAP id with the same text");
+	assert.equal((await app.getCalendarBySlug(db, "u1", "Work")).ok, false, "exact slug lookup compares case-sensitively");
+	assert.equal((await app.getCalendarBySlug(db, "u1", "default")).calendar.id, "cal:u1");
+	assert.equal((await app.getCalendarByJmapId(db, "u1", "cal-u1")).calendar.id, "cal:u1");
+	assert.equal((await app.getCalendarByJmapId(db, "u1", "cal-u1:Work")).ok, false);
 	assert.equal((await app.resolveCalendar(db, "u1", "mixed_case-1")).ok, false, "slugs resolve case-sensitively");
 	assert.equal((await app.resolveCalendar(db, "u1", "Mixed_Case-1")).calendar.id, "cal:u1:Mixed_Case-1");
 	assert.equal((await app.resolveCalendar(db, "u1", "cal-Mixed_Case-1")).calendar.id, "cal:u1:Mixed_Case-1", "JMAP id resolves");
@@ -223,13 +237,23 @@ test("calendar service: list, create, slug rules, name bytes, case-sensitive res
 	for (let i = 0; i < 49; i += 1) limited.sqlite.prepare("INSERT INTO dav_collections (id, user_id, kind, display_name, created_at, updated_at) VALUES (?, 'u1', 'calendar', ?, 1, 1)").run(`cal:u1:c${i}`, `C${i}`);
 	const over = await app.createCalendar(limited.db, "u1", { name: "Fifty-first" });
 	assert.equal(over.error, "limitReached");
+	// Parallel creates with one slot left: exactly one wins and the other answers limitReached.
+	const parallel = await fixture(t);
+	for (let i = 0; i < 48; i += 1) parallel.sqlite.prepare("INSERT INTO dav_collections (id, user_id, kind, display_name, created_at, updated_at) VALUES (?, 'u1', 'calendar', ?, 1, 1)").run(`cal:u1:p${i}`, `P${i}`);
+	const raced = await Promise.all([
+		app.createCalendar(parallel.db, "u1", { name: "One" }),
+		app.createCalendar(parallel.db, "u1", { name: "Two" }),
+	]);
+	assert.equal(raced.filter((result) => result.ok).length, 1);
+	assert.equal(raced.filter((result) => !result.ok && result.error === "limitReached").length, 1);
+	assert.equal((await app.listCalendars(parallel.db, "u1")).length, 50);
 });
 
 test("calendar service: set default logs both rows, move events and delete both modes resume", async (t) => {
 	const { env, sqlite, db } = await fixture(t);
 	const created = await app.createCalendar(db, "u1", { name: "Work" });
 	const workId = created.calendar.id;
-	await app.createCalendar(db, "u1", { name: "Home" });
+	const homeId = (await app.createCalendar(db, "u1", { name: "Home" })).calendar.id;
 	assert.equal((await app.getDefaultCalendar(db, "u1")).id, "cal:u1");
 	clearChanges(sqlite);
 	const set = await app.setDefaultCalendar(db, "u1", workId);
@@ -241,6 +265,17 @@ test("calendar service: set default logs both rows, move events and delete both 
 	assert.deepEqual(defaultLog.map((row) => [row.k, row.t]).sort(), [["cal:u1", "updated"], [workId, "updated"]], "both the old and new default show up as changed");
 	assert.equal((await app.getDefaultCalendar(db, "u1")).id, workId);
 	assert.equal((await app.setDefaultCalendar(db, "u1", "cal:u2")).error, "notFound");
+	// Two stale default rows are both cleared; parallel default switches leave exactly one default.
+	sqlite.prepare("UPDATE calendar_options SET is_default = 1 WHERE collection_id = 'cal:u1'").run();
+	assert.equal(sqlite.prepare("SELECT count(*) AS n FROM calendar_options WHERE user_id = 'u1' AND is_default = 1").get().n, 2);
+	assert.equal((await app.setDefaultCalendar(db, "u1", homeId)).ok, true);
+	assert.deepEqual(sqlite.prepare("SELECT collection_id FROM calendar_options WHERE user_id = 'u1' AND is_default = 1").all(), [{ collection_id: homeId }]);
+	assert.equal((await app.setDefaultCalendar(db, "u1", "cal:u1")).ok, true);
+	const racedDefaults = await Promise.all([app.setDefaultCalendar(db, "u1", workId), app.setDefaultCalendar(db, "u1", homeId)]);
+	assert.ok(racedDefaults.every((result) => result.ok));
+	const trueDefaults = sqlite.prepare("SELECT collection_id FROM calendar_options WHERE user_id = 'u1' AND is_default = 1").all();
+	assert.equal(trueDefaults.length, 1, "parallel default switches leave one default");
+	assert.equal((await app.setDefaultCalendar(db, "u1", workId)).ok, true);
 
 	// Shared insert semantics: undefined = default (Work), null = base; explicit foreign id is refused.
 	const byDefault = await app.insertCalendarEvent(db, "u1", eventInput("d1"));
@@ -282,11 +317,11 @@ test("calendar service: set default logs both rows, move events and delete both 
 	await app.updateCalendar(delDb.db, "u1", doomed, { isVisible: false });
 	for (const id of ["d1", "d2", "d3"]) await app.insertCalendarEvent(delDb.db, "u1", eventInput(id, { calendarId: doomed }));
 	const part = await app.deleteCalendar(delDb.db, "u1", doomed, { mode: "delete-events" }, { maxEvents: 2, chunkSize: 1 });
-	assert.deepEqual(part, { ok: true, done: false, deleted: 2, moved: 0 });
+	assert.deepEqual(part, { ok: true, done: false, deleted: 2, moved: 0, deletedEvents: [{ id: "d1", title: "d1", attendees: "[]" }, { id: "d2", title: "d2", attendees: "[]" }] });
 	assert.ok(delDb.sqlite.prepare("SELECT 1 FROM dav_collections WHERE id = ?").get(doomed), "calendar row stays while events remain");
 	assert.equal(await app.countCalendarEvents(delDb.db, "u1", doomed).then((r) => r.count), 1);
 	const finish = await app.deleteCalendar(delDb.db, "u1", doomed, { mode: "delete-events" });
-	assert.deepEqual(finish, { ok: true, done: true, deleted: 1, moved: 0 });
+	assert.deepEqual(finish, { ok: true, done: true, deleted: 1, moved: 0, deletedEvents: [{ id: "d3", title: "d3", attendees: "[]" }] });
 	assert.equal(delDb.sqlite.prepare("SELECT 1 FROM dav_collections WHERE id = ?").get(doomed), undefined);
 	assert.equal(delDb.sqlite.prepare("SELECT 1 FROM calendar_options WHERE collection_id = ?").get(doomed), undefined);
 	assert.equal((await app.resolveCalendar(delDb.db, "u1", doomed)).ok, false);
@@ -298,7 +333,7 @@ test("calendar service: set default logs both rows, move events and delete both 
 	await app.insertCalendarEvent(moveDb.db, "u1", eventInput("k1", { calendarId: moving }));
 	await app.insertCalendarEvent(moveDb.db, "u1", eventInput("k2", { calendarId: moving }));
 	const movedDelete = await app.deleteCalendar(moveDb.db, "u1", moving, { mode: "move", toCalendarId: target });
-	assert.deepEqual(movedDelete, { ok: true, done: true, deleted: 0, moved: 2 });
+	assert.deepEqual(movedDelete, { ok: true, done: true, deleted: 0, moved: 2, deletedEvents: [] });
 	assert.equal(moveDb.sqlite.prepare("SELECT count(*) AS n FROM calendar_events WHERE calendar_id = ?").get(target).n, 2);
 	assert.equal((await app.deleteCalendar(moveDb.db, "u1", target, { mode: "move", toCalendarId: "cal:u1" })).moved, 2);
 	assert.equal(moveDb.sqlite.prepare("SELECT count(*) AS n FROM calendar_events WHERE calendar_id IS NULL").get().n, 2);
@@ -317,6 +352,7 @@ test("old database without migration 0005: every write path still works and igno
 	assert.equal(await app.calendarSchemaReady(db), true);
 	assert.equal(await app.calendarMultipleReady(db), false);
 	assert.equal(await app.calendarMultipleReady(env), false);
+	assert.equal((await app.setDefaultCalendar(db, "u1", "cal:u1")).error, "unavailable");
 	// Shared insert ignores the new fields on the old schema.
 	await app.insertCalendarEvent(db, "u1", eventInput("old-shared", { calendarId: "cal:u1:missing", useCalendarColor: false }));
 	let row = rowOf(sqlite, "old-shared");
@@ -371,6 +407,7 @@ test("old database without migration 0005: every write path still works and igno
 test("JMAP and DAV on the new schema use the third shape and copy calendar membership into overrides", async (t) => {
 	const { env, sqlite, db } = await fixture(t);
 	const work = (await app.createCalendar(db, "u1", { name: "Work" })).calendar.id;
+	await app.setDefaultCalendar(db, "u1", work);
 	const davKey = await app.generateAppPassword();
 	sqlite.prepare("INSERT INTO api_keys (id, user_id, name, prefix, key_hash, key_sha256, kind, scopes, created_at) VALUES ('k-new', 'u1', 'phone', ?, ?, ?, 'app', '[\"dav\",\"jmap\"]', 1)").run(davKey.prefix, davKey.hash, davKey.sha256);
 	const basic = `Basic ${Buffer.from(`one@example.test:${davKey.fullKey}`).toString("base64")}`;
@@ -384,6 +421,17 @@ test("JMAP and DAV on the new schema use the third shape and copy calendar membe
 	const rows = sqlite.prepare("SELECT id, calendar_id, dav_object_id FROM calendar_events WHERE dav_object_id = ? OR id = ? ORDER BY id").all(masterId, masterId);
 	assert.equal(rows.length, 2);
 	assert.ok(rows.every((row) => row.calendar_id === work), "master kept its calendar and overrides copied it");
+	// A dangling inherited calendar id counts as base on the next DAV PUT.
+	const danglingPath = "https://mail.example.test/dav/calendars/u1/default/dangling.ics";
+	const danglingBody = body("Dangling").replaceAll("dav-new@example.test", "dav-dangling@example.test");
+	const danglingPut = (text) => app.handleDavRequest(new Request(danglingPath, { method: "PUT", body: text, headers: { Authorization: basic, "Content-Type": "text/calendar" } }), env);
+	assert.equal((await danglingPut(danglingBody)).status, 201);
+	const danglingMaster = sqlite.prepare("SELECT id FROM calendar_events WHERE title = 'Dangling'").get().id;
+	sqlite.prepare("UPDATE calendar_events SET calendar_id = 'cal:u1:gone' WHERE id = ?").run(danglingMaster);
+	assert.equal((await danglingPut(danglingBody)).status, 204);
+	const danglingRows = sqlite.prepare("SELECT calendar_id FROM calendar_events WHERE id = ? OR dav_object_id = ?").all(danglingMaster, danglingMaster);
+	assert.equal(danglingRows.length, 2);
+	assert.ok(danglingRows.every((row) => row.calendar_id === null), "dangling inherited calendar falls back to base");
 	// JMAP create writes explicit base calendar and colour flag.
 	const jmapKey = await app.generateAppPassword();
 	sqlite.prepare("INSERT INTO api_keys (id, user_id, name, prefix, key_hash, key_sha256, kind, scopes, created_at) VALUES ('k-jmap-new', 'u1', 'jmap', ?, ?, ?, 'app', '[\"jmap\"]', 1)").run(jmapKey.prefix, jmapKey.hash, jmapKey.sha256);
@@ -396,10 +444,10 @@ test("JMAP and DAV on the new schema use the third shape and copy calendar membe
 	const jmapCreated = await response.json();
 	assert.ok(jmapCreated.methodResponses[0][1].created?.c, JSON.stringify(jmapCreated));
 	const jmapRow = sqlite.prepare("SELECT calendar_id, use_calendar_color FROM calendar_events WHERE title = 'New JMAP'").get();
-	assert.deepEqual(jmapRow, { calendar_id: null, use_calendar_color: 1 });
+	assert.deepEqual(jmapRow, { calendar_id: work, use_calendar_color: 1 });
 });
 
-test("account handover creates calendars first, copies options without the default, rewrites events and retries safely", async (t) => {
+test("account handover creates distinctly named calendars before events move, copies options without the default, and retries safely", async (t) => {
 	const { env, sqlite, db } = await fixture(t);
 	const work = (await app.createCalendar(db, "u1", { name: "Work", color: "#16a34a", description: "Team" })).calendar.id;
 	const personal = (await app.createCalendar(db, "u1", { name: "Personal" })).calendar.id;
@@ -408,12 +456,10 @@ test("account handover creates calendars first, copies options without the defau
 	await app.insertCalendarEvent(db, "u1", eventInput("e-work", { calendarId: work, useCalendarColor: false }));
 	await app.insertCalendarEvent(db, "u1", eventInput("e-work-override", { calendarId: work, davObjectId: "e-work", recurrenceId: new Date("2030-01-08T10:00:00Z") }));
 	await app.insertCalendarEvent(db, "u1", eventInput("e-personal", { calendarId: personal }));
-	// The new owner has its own default calendar and keeps it.
-	const own = (await app.createCalendar(db, "u2", { name: "Mine" })).calendar.id;
-	await app.setDefaultCalendar(db, "u2", own);
-	// A previous interrupted run already created the target Work calendar: the retry must reuse it.
-	sqlite.prepare("INSERT INTO dav_collections (id, user_id, kind, display_name, color, description, created_at, updated_at) VALUES ('cal:u2:work', 'u2', 'calendar', 'Work', '#16a34aff', 'Team', 1, 1)").run();
-	// Record the SQL order to prove calendars are created before any event moves.
+	// Both users own a calendar named Work; the receiver's own calendar must stay untouched.
+	const ownWork = (await app.createCalendar(db, "u2", { name: "Work", color: "#0000ff" })).calendar.id;
+	const ownDefault = (await app.createCalendar(db, "u2", { name: "Mine" })).calendar.id;
+	await app.setDefaultCalendar(db, "u2", ownDefault);
 	const log = [];
 	const raw = env.DB;
 	const proxy = new Proxy(raw, {
@@ -425,29 +471,39 @@ test("account handover creates calendars first, copies options without the defau
 	});
 	const transferEnv = { ...env, DB: proxy };
 	await app.transferCalendarData(transferEnv, "u1", "u2");
-	const targetCalendars = sqlite.prepare("SELECT id, display_name, color FROM dav_collections WHERE user_id = 'u2' AND kind = 'calendar' ORDER BY id").all();
-	assert.deepEqual(targetCalendars.map((row) => row.id), ["cal:u2:mine", "cal:u2:personal", "cal:u2:work"]);
-	const workRow = targetCalendars.find((row) => row.id === "cal:u2:work");
-	assert.equal(workRow.display_name, "Work", "an existing target calendar is kept on retry");
+	const targetCalendars = sqlite.prepare("SELECT id, display_name, color, description FROM dav_collections WHERE user_id = 'u2' AND kind = 'calendar' ORDER BY id").all();
+	assert.equal(targetCalendars.length, 4);
+	const derivedWork = targetCalendars.find((row) => row.display_name === "Work" && row.id !== ownWork);
+	const derivedPersonal = targetCalendars.find((row) => row.display_name === "Personal");
+	assert.match(derivedWork.id, /^cal:u2:h-[0-9a-f]{16}$/);
+	assert.match(derivedPersonal.id, /^cal:u2:h-[0-9a-f]{16}$/);
+	assert.deepEqual([derivedWork.color, derivedWork.description], ["#16a34aff", "Team"]);
+	assert.equal(targetCalendars.find((row) => row.id === ownWork).display_name, "Work", "the receiver's own Work calendar keeps its name");
+	assert.equal(targetCalendars.find((row) => row.id === ownWork).color, "#0000ffff");
 	const targetOptions = sqlite.prepare("SELECT collection_id, is_visible, in_availability, is_default FROM calendar_options WHERE user_id = 'u2' ORDER BY collection_id").all();
-	const workOptions = targetOptions.find((row) => row.collection_id === "cal:u2:work");
+	const workOptions = targetOptions.find((row) => row.collection_id === derivedWork.id);
 	assert.deepEqual([workOptions.is_visible, workOptions.in_availability, workOptions.is_default], [0, 0, 0]);
-	assert.equal(targetOptions.find((row) => row.collection_id === own).is_default, 1, "the new owner's default stays");
+	assert.equal(targetOptions.find((row) => row.collection_id === ownDefault).is_default, 1, "the new owner's default stays");
 	const events = Object.fromEntries(sqlite.prepare("SELECT id, user_id, calendar_id FROM calendar_events ORDER BY id").all().map((row) => [row.id, row]));
 	assert.equal(events["e-base"].user_id, "u2");
 	assert.equal(events["e-base"].calendar_id, null, "base events go to the new owner's base calendar");
-	assert.equal(events["e-work"].calendar_id, "cal:u2:work");
-	assert.equal(events["e-work-override"].calendar_id, "cal:u2:work");
-	assert.equal(events["e-personal"].calendar_id, "cal:u2:personal");
+	assert.equal(events["e-work"].calendar_id, derivedWork.id);
+	assert.equal(events["e-work-override"].calendar_id, derivedWork.id);
+	assert.equal(events["e-personal"].calendar_id, derivedPersonal.id);
+	assert.notEqual(events["e-work"].calendar_id, ownWork, "the sender's Work is not merged into the receiver's Work");
 	const firstEventUpdate = log.findIndex((sql) => /update\s+"?calendar_events"?/i.test(sql) || /update\s+`calendar_events`/i.test(sql));
 	const calendarInsert = log.findIndex((sql) => /insert\s+into\s+"?dav_collections"?/i.test(sql) || /insert\s+into\s+`dav_collections`/i.test(sql));
 	assert.ok(calendarInsert >= 0 && firstEventUpdate > calendarInsert, "calendars are created before any event moves");
-	// Retry is a no-op for calendars and data.
-	const before = sqlite.prepare("SELECT count(*) AS n FROM calendar_options WHERE user_id = 'u2'").get().n;
+	// A retry finds the derived calendars, keeps their metadata and moves events added since.
+	sqlite.prepare("UPDATE dav_collections SET display_name = 'Kept on retry' WHERE id = ?").run(derivedWork.id);
+	await app.insertCalendarEvent(db, "u1", eventInput("e-work-2", { calendarId: work }));
+	const optionsBefore = sqlite.prepare("SELECT count(*) AS n FROM calendar_options WHERE user_id = 'u2'").get().n;
 	await app.transferCalendarData(env, "u1", "u2");
-	assert.equal(sqlite.prepare("SELECT count(*) AS n FROM dav_collections WHERE user_id = 'u2' AND kind = 'calendar'").get().n, 3);
-	assert.equal(sqlite.prepare("SELECT count(*) AS n FROM calendar_options WHERE user_id = 'u2'").get().n, before);
-	assert.equal(sqlite.prepare("SELECT count(*) AS n FROM calendar_events WHERE user_id = 'u2'").get().n, 4);
+	assert.equal(sqlite.prepare("SELECT count(*) AS n FROM dav_collections WHERE user_id = 'u2' AND kind = 'calendar'").get().n, 4);
+	assert.equal(sqlite.prepare("SELECT count(*) AS n FROM calendar_options WHERE user_id = 'u2'").get().n, optionsBefore);
+	assert.equal(sqlite.prepare("SELECT display_name FROM dav_collections WHERE id = ?").get(derivedWork.id).display_name, "Kept on retry", "an existing target calendar keeps its metadata");
+	assert.equal(sqlite.prepare("SELECT calendar_id FROM calendar_events WHERE id = 'e-work-2'").get().calendar_id, derivedWork.id);
+	assert.equal(sqlite.prepare("SELECT count(*) AS n FROM calendar_events WHERE user_id = 'u2'").get().n, 5);
 });
 
 test("backup includes calendar_options and old backups restore the colour flag rule", async (t) => {
@@ -482,6 +538,106 @@ test("backup includes calendar_options and old backups restore the colour flag r
 	assert.deepEqual([oldEvents.blue.use_calendar_color, oldEvents.blue.calendar_id], [1, null]);
 	assert.deepEqual([oldEvents.own.use_calendar_color, oldEvents.own.calendar_id], [0, null], "a chosen colour keeps its own colour even after restore");
 	assert.equal(oldTarget.sqlite.prepare("SELECT count(*) AS n FROM calendar_options").get().n, 0);
+});
+
+test("effective calendar membership, copied dangling ids, statement builders, tombstones and delete guards", async (t) => {
+	const { env, sqlite, db } = await fixture(t);
+	const work = (await app.createCalendar(db, "u1", { name: "Work", slug: "Work" })).calendar.id;
+	const calendars = await app.listCalendars(db, "u1");
+	const baseCalendar = calendars.find((entry) => entry.isBase);
+	const workCalendar = calendars.find((entry) => entry.id === work);
+	assert.equal(await app.effectiveCalendarId(db, "u1", work), work);
+	assert.equal(await app.effectiveCalendarId(db, "u1", "cal:u1:gone"), null);
+	assert.equal(await app.effectiveCalendarId(db, "u1", "cal:u2:work"), null);
+	assert.equal(await app.effectiveCalendarId(db, "u1", "cal:u1:work"), null, "case variant is dangling");
+	assert.equal(await app.effectiveCalendarId(db, "u1", null), null);
+
+	// Shared insert copies a dangling master id as base; a fork does too.
+	await app.insertCalendarEvent(db, "u1", eventInput("dangling-master", { calendarId: work }));
+	sqlite.prepare("UPDATE calendar_events SET calendar_id = 'cal:u1:gone' WHERE id = 'dangling-master'").run();
+	const override = await app.insertCalendarEvent(db, "u1", eventInput("dangling-override", { davObjectId: "dangling-master", recurrenceId: new Date("2030-01-08T10:00:00Z") }));
+	assert.equal(override.calendarId, null);
+	const danglingMaster = await app.findCalendarEvent(db, "u1", "dangling-master");
+	await app.splitSeriesRows(db, "u1", danglingMaster, new Date("2030-01-10T10:00:00Z"), eventInput("dangling-fork"), { repeatUntil: new Date("2030-01-10T10:00:00Z") });
+	assert.equal(rowOf(sqlite, "dangling-fork").calendar_id, null);
+	// Moving one occurrence over the API copies the dangling master id as base instead of failing.
+	await app.insertCalendarEvent(db, "u1", eventInput("move-master", { calendarId: work, repeat: "daily", repeatDays: "[]" }));
+	sqlite.prepare("UPDATE calendar_events SET calendar_id = 'cal:u1:gone' WHERE id = 'move-master'").run();
+	const occurrenceMs = new Date("2030-01-08T10:00:00Z").getTime();
+	const moveResponse = await app.eventPatch(new Request("https://mail.example.test/api/calendar/events/move-master", {
+		method: "PATCH",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ title: "Moved dangling", startsAt: "2020-01-01T09:00:00.000Z", endsAt: "2020-01-01T09:30:00.000Z", repeat: "daily", timeZone: "UTC", moveOccurrenceToPast: true }),
+	}), { params: Promise.resolve({ eventId: `move-master@${occurrenceMs}` }) });
+	assert.equal(moveResponse.status, 200, await moveResponse.clone().text());
+	const movedRow = sqlite.prepare("SELECT calendar_id FROM calendar_events WHERE title = 'Moved dangling'").get();
+	assert.equal(movedRow.calendar_id, null);
+
+	// Membership condition is exact for further calendars while the base calendar covers null and dangling ids.
+	await app.insertCalendarEvent(db, "u1", eventInput("mem-base", { calendarId: null }));
+	await app.insertCalendarEvent(db, "u1", eventInput("mem-work", { calendarId: work }));
+	await app.insertCalendarEvent(db, "u1", eventInput("mem-dangling", { calendarId: null }));
+	sqlite.prepare("UPDATE calendar_events SET calendar_id = 'cal:u1:gone' WHERE id = 'mem-dangling'").run();
+	await app.insertCalendarEvent(db, "u1", eventInput("mem-case", { calendarId: null }));
+	sqlite.prepare("UPDATE calendar_events SET calendar_id = 'cal:u1:work' WHERE id = 'mem-case'").run();
+	const idsIn = async (calendar) => (await db
+		.select({ id: app.calendarEvents.id })
+		.from(app.calendarEvents)
+		.where(app.and(app.eq(app.calendarEvents.userId, "u1"), app.calendarMembershipCondition("u1", calendar))))
+		.map((row) => row.id)
+		.filter((id) => id.startsWith("mem-"))
+		.sort();
+	assert.deepEqual(await idsIn(baseCalendar), ["mem-base", "mem-case", "mem-dangling"]);
+	assert.deepEqual(await idsIn(workCalendar), ["mem-work"]);
+
+	// Statement builders run inside a caller's batch.
+	const builtCreate = await app.createCalendarStatements(db, "u1", { name: "Built", slug: "built" });
+	assert.equal(builtCreate.ok, true);
+	await db.batch(builtCreate.statements);
+	assert.equal((await app.getCalendarBySlug(db, "u1", "built")).calendar.id, "cal:u1:built");
+	const builtUpdate = await app.updateCalendarStatements(db, "u1", "cal:u1:built", { name: "Built 2", isVisible: false });
+	assert.equal(builtUpdate.ok, true);
+	await db.batch(builtUpdate.statements);
+	assert.equal((await app.getCalendarBySlug(db, "u1", "built")).calendar.name, "Built 2");
+	const builtDefault = await app.setDefaultCalendarStatements(db, "u1", "cal:u1:built");
+	assert.equal(builtDefault.ok, true);
+	await db.batch(builtDefault.statements);
+	assert.equal((await app.getDefaultCalendar(db, "u1")).id, "cal:u1:built");
+	assert.equal((await app.setDefaultCalendar(db, "u1", "cal:u1")).ok, true);
+
+	// Final delete guards refuse a calendar that is default or still has events.
+	await app.insertCalendarEvent(db, "u1", eventInput("guard-event", { calendarId: "cal:u1:built" }));
+	const builtCalendar = (await app.getCalendarBySlug(db, "u1", "built")).calendar;
+	await db.batch(app.finalDeleteCalendarStatements(db, "u1", builtCalendar));
+	assert.ok(sqlite.prepare("SELECT 1 FROM dav_collections WHERE id = 'cal:u1:built'").get(), "calendar with events is kept");
+	assert.ok(sqlite.prepare("SELECT 1 FROM calendar_options WHERE collection_id = 'cal:u1:built'").get(), "its options are kept");
+	await app.deleteCalendar(db, "u1", "cal:u1:built", { mode: "move", toCalendarId: "cal:u1" });
+	assert.equal(sqlite.prepare("SELECT 1 FROM dav_collections WHERE id = 'cal:u1:built'").get(), undefined);
+	const defaultGuard = (await app.createCalendar(db, "u1", { name: "DefaultGuard" })).calendar.id;
+	await app.setDefaultCalendar(db, "u1", defaultGuard);
+	await db.batch(app.finalDeleteCalendarStatements(db, "u1", { id: defaultGuard, isBase: false }));
+	assert.ok(sqlite.prepare("SELECT 1 FROM dav_collections WHERE id = ?").get(defaultGuard), "the default calendar is kept by the final batch");
+	await app.setDefaultCalendar(db, "u1", "cal:u1");
+	await db.batch(app.finalDeleteCalendarStatements(db, "u1", { id: defaultGuard, isBase: false }));
+	assert.equal(sqlite.prepare("SELECT 1 FROM dav_collections WHERE id = ?").get(defaultGuard), undefined);
+
+	// Single-event move updates master and override rows; the tombstone carries the old name.
+	const moveWork = (await app.createCalendar(db, "u1", { name: "MoveWork" })).calendar.id;
+	await app.insertCalendarEvent(db, "u1", eventInput("mv-master", { calendarId: moveWork }));
+	await app.insertCalendarEvent(db, "u1", eventInput("mv-override", { davObjectId: "mv-master", recurrenceId: new Date("2030-01-08T10:00:00Z") }));
+	await db.batch(app.moveCalendarEventStatements(db, "u1", "mv-master", null));
+	const movedRows = sqlite.prepare("SELECT calendar_id FROM calendar_events WHERE id = 'mv-master' OR dav_object_id = 'mv-master'").all();
+	assert.equal(movedRows.length, 2);
+	assert.ok(movedRows.every((row) => row.calendar_id === null));
+	const sync = await app.ensureSyncState(env, "cal:u1");
+	const token = app.formatSyncToken("https://mail.example.test", "cal:u1", sync.epoch, 0);
+	const beforeTombstone = await app.readAreaState(env, "calendars", "u1");
+	await db.batch([app.calendarMoveTombstoneStatement(db, "u1", "old.ics")]);
+	const stream = await app.changesSince(env, "cal:u1", token);
+	const tombstone = stream === "invalid" ? null : stream.changes.find((change) => change.objectKey === "dav~old.ics");
+	assert.deepEqual(tombstone, { objectKey: "dav~old.ics", type: "destroyed", name: "old.ics" });
+	const objectChanges = await app.areaChangesSince(env, "calendars", "u1", beforeTombstone.state, 100, { kind: "object" });
+	assert.ok(objectChanges !== "cannotCalculateChanges" && !objectChanges.destroyed.includes("dav~old.ics") && !objectChanges.created.includes("dav~old.ics"));
 });
 
 test("booking uses in_availability in the slot checker and in the atomic conflict count", async (t) => {

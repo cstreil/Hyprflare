@@ -76,6 +76,7 @@ All event changes keep going to the stream `cal:<userId>`. JMAP state, EventSour
 | Account deletion with handover | Calendars are created for the new owner before any event moves, with ids derived from the old ones so a retry finds them; then `calendar_id` is rewritten together with `user_id`. The base calendar's events go to the new owner's base calendar as today. The new owner's default stays. Calendars beyond the limit of 50 are still taken over. |
 | Backup and restore | `calendar_options` is listed in the plugin's tables and the restore order after `dav_collections`. Restoring a backup without `use_calendar_color` applies the migration's colour rule. |
 | Time zone change | Unchanged, covers all calendars. |
+| Deleting a calendar with its events | Same as deleting single events over CalDAV: no mail to guests, and activity logged with the existing delete helper. The calendar service returns each chunk's deleted events (id, title, attendees) so the caller can log them and cancel their video-meeting links the same way its single-event delete does; `maxEvents` keeps each call inside D1's statement budget. |
 
 ## Before the migration has run
 

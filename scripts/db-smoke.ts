@@ -94,7 +94,7 @@ await db.insert(domains).values({ id: `dom_${stamp}`, userId, hostname: `${stamp
 await db.insert(mailboxes).values({ id: `mbx_${stamp}`, userId, domainId: `dom_${stamp}`, localPart: "me" });
 await db.insert(messages).values({ id: `msg_${stamp}`, userId, mailboxId: `mbx_${stamp}`, direction: "inbound", fromAddr: "x@y.z", toAddr: "me@example.com", subject: "Quarterly Report", textBody: "numbers inside", status: "received" } as never);
 const changes = await db.select().from(jmapChanges).where(eq(jmapChanges.mailboxId, `mbx_${stamp}`));
-check("trigger wrote jmap_changes", changes.length >= 1 && changes[0].change === "created");
+check("trigger wrote jmap_changes", changes.some((row) => row.objectType === "email" && row.objectId === `msg_${stamp}` && row.change === "created"));
 const revisions = await db.all<{ revision: number }>(sql`SELECT revision FROM jmap_mailbox_revisions WHERE mailbox_id = ${`mbx_${stamp}`}`);
 check("trigger bumped jmap revision", Number(revisions[0]?.revision) >= 1);
 

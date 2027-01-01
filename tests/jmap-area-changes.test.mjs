@@ -62,9 +62,9 @@ const addCard = (sql, id, collection = "card:u1", userId = "u1", body = "BEGIN:V
 const addChange = (sql, collectionId, objectKey, changeType, at = 1) =>
 	sql.prepare("INSERT INTO dav_changes (collection_id, object_key, change_type, created_at) VALUES (?, ?, ?, ?)").run(collectionId, objectKey, changeType, at);
 
-test("dav_collections inserts, updates and deletes are logged with the collection id as key", async (t) => {
+test("address book inserts, updates and deletes are logged with the collection id as key", async (t) => {
 	const { sql } = await fixture(t);
-	addBook(sql, "card:u1", "u1", "calendar");
+	addBook(sql, "card:u1", "u1", "addressbook");
 	addBook(sql, "card:u2", "u2", "addressbook");
 	assert.deepEqual(log(sql, "card:u1"), [{ c: "card:u1", k: "card:u1", t: "created" }]);
 	sql.prepare("UPDATE dav_collections SET display_name = 'Friends' WHERE id = 'card:u1'").run();
@@ -72,7 +72,7 @@ test("dav_collections inserts, updates and deletes are logged with the collectio
 	sql.prepare("UPDATE dav_collections SET sort_order = 5 WHERE id = 'card:u1'").run();
 	sql.prepare("UPDATE dav_collections SET color = '#112233' WHERE id = 'card:u1'").run();
 	sql.prepare("UPDATE dav_collections SET dead_props = '{\"x\":1}' WHERE id = 'card:u1'").run();
-	sql.prepare("UPDATE dav_collections SET kind = 'addressbook' WHERE id = 'card:u1'").run();
+	// A new owner is a removal and a creation.
 	sql.prepare("UPDATE dav_collections SET user_id = 'u2' WHERE id = 'card:u1'").run();
 	assert.equal(log(sql, "card:u1").length, 8);
 	sql.prepare("DELETE FROM dav_collections WHERE id = 'card:u1'").run();

@@ -1,12 +1,15 @@
-import { and, asc, eq, inArray, isNull, notInArray, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import type { AppDatabase } from "@/db";
-import { calendarEvents, calendarOptions, davCollections } from "@/db/schema";
+import { schemaDialect } from "@/db/dialect";
+import { calendarEvents, calendarOptions, davChanges, davCollections, davSyncState, users } from "@/db/schema";
 import { isMissingTableError, isUniqueConstraintError } from "@/lib/database-errors";
 import {
 	BASE_CALENDAR_SLUG,
 	calendarCollectionId,
 	calendarCollectionIdForSlug,
 	calendarSlugFromCollectionId,
+	calendarStreamId,
+	calendarTombstoneKey,
 	isValidCalendarSlug,
 } from "@/lib/dav/changes";
 import { calendarMultipleReady, calendarSchemaReady } from "./uid";
@@ -119,8 +122,12 @@ export type UpdateCalendarInput = {
 
 export type CalendarDeleteMode = { mode: "delete-events" } | { mode: "move"; toCalendarId: string };
 export type CalendarDeleteOptions = { chunkSize?: number; maxEvents?: number };
+export type CalendarDeletedEvent = { id: string; title: string; attendees: string };
 export type CalendarDeleteResult =
-	| { ok: true; done: boolean; deleted: number; moved: number }
+	| { ok: true; done: boolean; deleted: number; moved: number; deletedEvents: CalendarDeletedEvent[] }
+	| { ok: false; error: CalendarError };
+export type CalendarStatementsResult =
+	| { ok: true; calendar: Calendar; statements: unknown[] }
 	| { ok: false; error: CalendarError };
 
 export type MoveCalendarEventsOptions = { chunkSize?: number; maxEvents?: number };
@@ -268,6 +275,18 @@ export async function resolveCalendar(db: AppDatabase, userId: string, ref: stri
 	return referee ? { ok: true, calendar: referee } : { ok: false, error: "notFound" };
 }
 
+/** Exact slug lookup for CalDAV paths: never falls back to a JMAP id, and compares case-sensitively. */
+export async function getCalendarBySlug(db: AppDatabase, userId: string, slug: string): Promise<ResolveCalendarResult> {
+	const calendar = (await loadState(db, userId)).calendars.find((entry) => entry.slug === slug);
+	return calendar ? { ok: true, calendar } : { ok: false, error: "notFound" };
+}
+
+/** Exact JMAP id lookup: never falls back to a slug, and compares case-sensitively. */
+export async function getCalendarByJmapId(db: AppDatabase, userId: string, jmapId: string): Promise<ResolveCalendarResult> {
+	const calendar = (await loadState(db, userId)).calendars.find((entry) => entry.jmapId === jmapId);
+	return calendar ? { ok: true, calendar } : { ok: false, error: "notFound" };
+}
+
 /** Reads one calendar of this user; any other user's id is `notFound`. */
 export async function getCalendar(db: AppDatabase, userId: string, ref: string): Promise<ResolveCalendarResult> {
 	return resolveCalendar(db, userId, ref);
@@ -325,6 +344,32 @@ export async function storedCalendarIdForWrite(db: AppDatabase, userId: string, 
 	return resolved.calendar.isBase ? null : resolved.calendar.id;
 }
 
+/** Stored calendar id for a value copied from an existing row: a dangling or foreign id counts as the base calendar. */
+export async function effectiveCalendarId(db: AppDatabase, userId: string, calendarId: string | null | undefined): Promise<string | null> {
+	if (!calendarId || calendarId === baseIdOf(userId)) return null;
+	const slug = calendarSlugFromCollectionId(userId, calendarId);
+	if (!slug || slug === BASE_CALENDAR_SLUG) return null;
+	const [row] = await db
+		.select({ id: davCollections.id })
+		.from(davCollections)
+		.where(and(eq(davCollections.id, calendarId), eq(davCollections.userId, userId), eq(davCollections.kind, "calendar")))
+		.limit(1);
+	return row?.id === calendarId ? row.id : null;
+}
+
+/** SQL condition for rows that belong to `calendar`: the base calendar also covers null and dangling ids. */
+export function calendarMembershipCondition(userId: string, calendar: Pick<Calendar, "id" | "isBase">): SQL {
+	if (calendar.isBase) {
+		const sameId = schemaDialect() === "mysql"
+			? sql`cast(dc.${sql.identifier("id")} as binary) = cast(${calendarEvents.calendarId} as binary)`
+			: sql`dc.${sql.identifier("id")} = ${calendarEvents.calendarId}`;
+		return sql`not exists (select 1 from ${davCollections} dc where dc.${sql.identifier("user_id")} = ${calendarEvents.userId} and dc.${sql.identifier("kind")} = 'calendar' and dc.${sql.identifier("id")} <> ${baseIdOf(userId)} and ${sameId})`;
+	}
+	return schemaDialect() === "mysql"
+		? sql`cast(${calendarEvents.calendarId} as binary) = cast(${calendar.id} as binary)`
+		: sql`${calendarEvents.calendarId} = ${calendar.id}`;
+}
+
 /** Calendar ids and the ones excluded from busy checks, for a set of users (booking). Empty maps before migration. */
 export async function calendarAvailabilityForUsers(db: AppDatabase, userIds: string[]): Promise<CalendarAvailability> {
 	const unique = [...new Set(userIds)];
@@ -377,7 +422,7 @@ function generatedSlug(base: string, userId: string, index: number, taken: Set<s
 		const suffix = bump > 1 ? `-${bump}` : "";
 		const trimmed = base.slice(0, Math.max(1, 64 - suffix.length)).replace(/-+$/g, "") || "calendar";
 		const candidate = `${trimmed}${suffix}`;
-		if (isValidCalendarSlug(candidate, userId) && !taken.has(candidate)) return candidate;
+		if (isValidCalendarSlug(candidate, userId) && !taken.has(candidate.toLowerCase())) return candidate;
 		bump += 1;
 	}
 }
@@ -404,8 +449,42 @@ async function commit(db: AppDatabase, statements: unknown[]): Promise<void> {
 	await db.batch(statements as never);
 }
 
-/** Creates a further calendar, making a slug from the name when none is given. At most 50 calendars per user. */
-export async function createCalendar(db: AppDatabase, userId: string, input: CreateCalendarInput): Promise<CalendarActionResult> {
+/** Serialises in-process calendar create/default batches on one database binding; the database guards stay the authority. */
+const calendarWriteLocks = new WeakMap<object, Promise<unknown>>();
+function withCalendarWriteLock<T>(db: object, run: () => Promise<T>): Promise<T> {
+	const previous = calendarWriteLocks.get(db) ?? Promise.resolve();
+	const next = previous.catch(() => undefined).then(run);
+	calendarWriteLocks.set(db, next.catch(() => undefined));
+	return next;
+}
+
+function calendarCreateGuardStatements(db: AppDatabase, userId: string, id: string): unknown[] {
+	const token = crypto.randomUUID();
+	const first = `guard:${token}:a`;
+	const second = `guard:${token}:b`;
+	const baseId = baseIdOf(userId);
+	// Inserting this row must not pass 49 further calendars or take a slug that differs only by case.
+	const invalid = sql`((select count(*) from ${davCollections} dc
+		where dc.${sql.identifier("user_id")} = ${userId} and dc.${sql.identifier("kind")} = 'calendar'
+			and dc.${sql.identifier("id")} <> ${baseId}) > ${MAX_CALENDARS_PER_USER - 1})
+		or exists (select 1 from ${davCollections} dup
+			where dup.${sql.identifier("user_id")} = ${userId} and dup.${sql.identifier("kind")} = 'calendar'
+				and lower(dup.${sql.identifier("id")}) = lower(${id}) and dup.${sql.identifier("id")} <> ${id})`;
+	return [
+		db.insert(davSyncState).values([
+			{ collectionId: first, epoch: "guard", floor: 0 },
+			{ collectionId: sql`case when ${invalid} then ${first} else ${second} end` as unknown as string, epoch: "guard", floor: 0 },
+		]),
+		db.delete(davSyncState).where(inArray(davSyncState.collectionId, [first, second])),
+	];
+}
+
+/**
+ * Statements that create a further calendar, for callers that must put them in a batch next to their own guard
+ * statements. The insert only writes while the user has fewer than 50 calendars, so parallel creates cannot pass
+ * the limit; a unique guard aborts the batch when the insert did not happen.
+ */
+export async function createCalendarStatements(db: AppDatabase, userId: string, input: CreateCalendarInput): Promise<CalendarStatementsResult> {
 	const state = await loadState(db, userId);
 	if (!state.multipleReady) return { ok: false, error: "unavailable" };
 	if (!input || typeof input !== "object") return { ok: false, error: "invalidInput" };
@@ -421,68 +500,75 @@ export async function createCalendar(db: AppDatabase, userId: string, input: Cre
 	if (input.description !== undefined && input.description !== null && typeof input.description !== "string") return { ok: false, error: "invalidInput" };
 	const isVisible = input.isVisible ?? true;
 	const inAvailability = input.inAvailability ?? true;
-	let explicitSlug = false;
+	const takenSlugs = new Set(state.calendars.map((calendar) => calendar.slug.toLowerCase()));
 	let slug: string;
-	const taken = new Set(state.calendars.map((calendar) => calendar.id));
 	if (input.slug !== undefined && input.slug !== null) {
 		if (typeof input.slug !== "string" || !isValidCalendarSlug(input.slug, userId)) return { ok: false, error: "invalidSlug" };
-		explicitSlug = true;
 		slug = input.slug;
-		if (taken.has(calendarCollectionIdForSlug(userId, slug) ?? "")) return { ok: false, error: "slugTaken" };
+		if (takenSlugs.has(slug.toLowerCase())) return { ok: false, error: "slugTaken" };
 	} else {
-		const base = slugBaseFromName(name);
-		const takenSlugs = new Set(state.calendars.map((calendar) => calendar.slug));
-		slug = generatedSlug(base, userId, 1, takenSlugs);
+		slug = generatedSlug(slugBaseFromName(name), userId, 1, takenSlugs);
 	}
+	const id = calendarCollectionIdForSlug(userId, slug);
+	if (!id) return { ok: false, error: "invalidSlug" };
+	const description = typeof input.description === "string" ? input.description : null;
 	const now = new Date();
-	const maxAttempts = explicitSlug ? 1 : MAX_CALENDARS_PER_USER;
-	for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-		const id = calendarCollectionIdForSlug(userId, slug);
-		if (!id) return { ok: false, error: "invalidSlug" };
-		const statements: unknown[] = [
-			db.insert(davCollections).values({
-				id,
-				userId,
-				kind: "calendar",
-				displayName: name,
-				description: typeof input.description === "string" ? input.description : null,
-				color,
-				sortOrder,
-				createdAt: now,
-				updatedAt: now,
-			}),
-		];
-		if (!isVisible || !inAvailability) {
-			statements.push(db.insert(calendarOptions).values({ collectionId: id, userId, isVisible, inAvailability, isDefault: false }));
-		}
-		try {
-			await commit(db, statements);
-				const calendar: Calendar = {
-					id,
-					slug,
-					jmapId: furtherJmapId(slug),
-					name,
-					description: typeof input.description === "string" ? input.description : null,
-					color: calendarVisibleColor(color),
-					sortOrder,
-					isVisible,
-					inAvailability,
-					isDefault: false,
-					isBase: false,
-				};
-			return { ok: true, calendar };
-		} catch (error) {
-			if (!isUniqueConstraintError(error)) throw error;
-			if (explicitSlug) return { ok: false, error: "slugTaken" };
-			const takenSlugs = new Set([...state.calendars.map((calendar) => calendar.slug), slug]);
-			slug = generatedSlug(slugBaseFromName(name), userId, attempt + 2, takenSlugs);
-		}
+	const statements: unknown[] = [
+		// Serialises concurrent creates for this user on every database before the count is read.
+		db.update(users).set({ name: sql`name` } as never).where(eq(users.id, userId)),
+		db.insert(davCollections).values({
+			id,
+			userId,
+			kind: "calendar",
+			displayName: name,
+			description,
+			color,
+			sortOrder,
+			createdAt: now,
+			updatedAt: now,
+		}),
+	];
+	if (!isVisible || !inAvailability) {
+		statements.push(db.insert(calendarOptions).values({ collectionId: id, userId, isVisible, inAvailability, isDefault: false }));
 	}
-	return { ok: false, error: "slugTaken" };
+	statements.push(...calendarCreateGuardStatements(db, userId, id));
+	const calendar: Calendar = {
+		id,
+		slug,
+		jmapId: furtherJmapId(slug),
+		name,
+		description,
+		color: calendarVisibleColor(color),
+		sortOrder,
+		isVisible,
+		inAvailability,
+		isDefault: false,
+		isBase: false,
+	};
+	return { ok: true, calendar, statements };
 }
 
-/** Updates metadata and/or options of a calendar of this user. */
-export async function updateCalendar(db: AppDatabase, userId: string, ref: string, input: UpdateCalendarInput): Promise<CalendarActionResult> {
+/** Creates a further calendar, making a slug from the name when none is given. At most 50 calendars per user. */
+export async function createCalendar(db: AppDatabase, userId: string, input: CreateCalendarInput): Promise<CalendarActionResult> {
+	return withCalendarWriteLock(db, async () => {
+		for (let attempt = 0; attempt < MAX_CALENDARS_PER_USER; attempt += 1) {
+			const built = await createCalendarStatements(db, userId, input);
+			if (!built.ok) return built;
+			try {
+				await commit(db, built.statements);
+				return { ok: true, calendar: built.calendar };
+			} catch (error) {
+				// The guarded insert refused: a parallel create took the slot or the slug, so read the new state again.
+				if (!isUniqueConstraintError(error)) throw error;
+			}
+		}
+		const last = await createCalendarStatements(db, userId, input);
+		return last.ok ? { ok: false, error: "slugTaken" } : last;
+	});
+}
+
+/** Statements that update a calendar's metadata and/or options, for callers that batch them with their own guards. */
+export async function updateCalendarStatements(db: AppDatabase, userId: string, ref: string, input: UpdateCalendarInput): Promise<CalendarStatementsResult> {
 	const state = await loadState(db, userId);
 	const current = resolveInList(state.calendars, ref);
 	if (!current) return { ok: false, error: "notFound" };
@@ -518,7 +604,7 @@ export async function updateCalendar(db: AppDatabase, userId: string, ref: strin
 	const nextAvailability = input.inAvailability ?? current.inAvailability;
 	const metadataChanged = nextName !== current.name || nextDescription !== current.description || nextColor !== current.color || nextSortOrder !== current.sortOrder;
 	const optionsChanged = state.multipleReady && (nextVisible !== current.isVisible || nextAvailability !== current.inAvailability);
-	if (!metadataChanged && !optionsChanged) return { ok: true, calendar: current };
+	if (!metadataChanged && !optionsChanged) return { ok: true, calendar: current, statements: [] };
 	const now = new Date();
 	const statements: unknown[] = [];
 	if (metadataChanged) {
@@ -555,7 +641,6 @@ export async function updateCalendar(db: AppDatabase, userId: string, ref: strin
 			statements.push(db.insert(calendarOptions).values(values));
 		}
 	}
-	await commit(db, statements);
 	return {
 		ok: true,
 		calendar: {
@@ -567,53 +652,74 @@ export async function updateCalendar(db: AppDatabase, userId: string, ref: strin
 			isVisible: nextVisible,
 			inAvailability: nextAvailability,
 		},
+		statements,
 	};
 }
 
-/** Makes one calendar of this user the default. Writes the old and the new default option rows in one batch. */
-export async function setDefaultCalendar(db: AppDatabase, userId: string, ref: string): Promise<CalendarActionResult> {
-	const state = await loadState(db, userId);
-	const target = resolveInList(state.calendars, ref);
-	if (!target) return { ok: false, error: "notFound" };
-	if (target.isDefault) return { ok: true, calendar: target };
-	if (!state.multipleReady) return { ok: false, error: "notFound" };
-	const previous = state.calendars.find((calendar) => calendar.isDefault);
-	const previousId = previous?.id ?? baseIdOf(userId);
-	const previousOption = state.options.get(previousId);
-	const targetOption = state.options.get(target.id);
-	const statements: unknown[] = [
-		db.insert(calendarOptions).values({
-			collectionId: previousId,
-			userId,
-			isVisible: previousOption?.isVisible ?? true,
-			inAvailability: previousOption?.inAvailability ?? true,
-			isDefault: false,
-		}).onConflictDoUpdate({ target: calendarOptions.collectionId, set: { isDefault: false } }),
-		db.insert(calendarOptions).values({
-			collectionId: target.id,
-			userId,
-			isVisible: targetOption?.isVisible ?? true,
-			inAvailability: targetOption?.inAvailability ?? true,
-			isDefault: true,
-		}).onConflictDoUpdate({ target: calendarOptions.collectionId, set: { isDefault: true } }),
-	];
-	await commit(db, statements);
-	return { ok: true, calendar: { ...target, isDefault: true } };
+/** Updates metadata and/or options of a calendar of this user. */
+export async function updateCalendar(db: AppDatabase, userId: string, ref: string, input: UpdateCalendarInput): Promise<CalendarActionResult> {
+	const built = await updateCalendarStatements(db, userId, ref, input);
+	if (!built.ok) return built;
+	if (built.statements.length) await commit(db, built.statements);
+	return { ok: true, calendar: built.calendar };
 }
 
-function eventRowsForCalendar(db: AppDatabase, userId: string, calendar: Calendar, furtherIds: string[], chunk: number): Promise<Array<{ id: string; calendarId: string | null }>> {
-	const condition = calendar.isBase
-		? (furtherIds.length ? or(isNull(calendarEvents.calendarId), notInArray(calendarEvents.calendarId, furtherIds)) : undefined)
-		: eq(calendarEvents.calendarId, calendar.id);
+/** Statements that make one calendar the default: clear every default, then the implicit base row, then the target. */
+export async function setDefaultCalendarStatements(db: AppDatabase, userId: string, ref: string): Promise<CalendarStatementsResult> {
+	const state = await loadState(db, userId);
+	if (!state.multipleReady) return { ok: false, error: "unavailable" };
+	const target = resolveInList(state.calendars, ref);
+	if (!target) return { ok: false, error: "notFound" };
+	if (target.isDefault) return { ok: true, calendar: target, statements: [] };
+	const implicitBase = ![...state.options.values()].some((option) => option.isDefault);
+	const statements: unknown[] = [
+		// Serialises concurrent default switches for this user before the old default is cleared.
+		db.update(users).set({ name: sql`name` } as never).where(eq(users.id, userId)),
+		db.update(calendarOptions).set({ isDefault: false }).where(and(eq(calendarOptions.userId, userId), eq(calendarOptions.isDefault, true))),
+	];
+	if (implicitBase) {
+		const baseOption = state.options.get(baseIdOf(userId));
+		statements.push(db.insert(calendarOptions).values({
+			collectionId: baseIdOf(userId),
+			userId,
+			isVisible: baseOption?.isVisible ?? true,
+			inAvailability: baseOption?.inAvailability ?? true,
+			isDefault: false,
+		}).onConflictDoUpdate({ target: calendarOptions.collectionId, set: { isDefault: false } }));
+	}
+	const targetOption = state.options.get(target.id);
+	statements.push(db.insert(calendarOptions).values({
+		collectionId: target.id,
+		userId,
+		isVisible: targetOption?.isVisible ?? true,
+		inAvailability: targetOption?.inAvailability ?? true,
+		isDefault: true,
+	}).onConflictDoUpdate({ target: calendarOptions.collectionId, set: { isDefault: true } }));
+	return { ok: true, calendar: { ...target, isDefault: true }, statements };
+}
+
+/** Makes one calendar of this user the default. Clears every old default and writes the target in one batch. */
+export async function setDefaultCalendar(db: AppDatabase, userId: string, ref: string): Promise<CalendarActionResult> {
+	return withCalendarWriteLock(db, async () => {
+		const built = await setDefaultCalendarStatements(db, userId, ref);
+		if (!built.ok) return built;
+		if (built.statements.length) await commit(db, built.statements);
+		return { ok: true, calendar: built.calendar };
+	});
+}
+
+type CalendarEventRef = { id: string; calendarId: string | null; title: string; attendees: string };
+
+function eventRowsForCalendar(db: AppDatabase, userId: string, calendar: Calendar, chunk: number): Promise<CalendarEventRef[]> {
 	return db
-		.select({ id: calendarEvents.id, calendarId: calendarEvents.calendarId })
+		.select({ id: calendarEvents.id, calendarId: calendarEvents.calendarId, title: calendarEvents.title, attendees: calendarEvents.attendees })
 		.from(calendarEvents)
-		.where(and(eq(calendarEvents.userId, userId), condition))
+		.where(and(eq(calendarEvents.userId, userId), calendarMembershipCondition(userId, calendar)))
 		.orderBy(asc(calendarEvents.id))
 		.limit(chunk);
 }
 
-function exactEventIds(rows: Array<{ id: string; calendarId: string | null }>, calendar: Calendar): string[] {
+function exactEventIds(rows: CalendarEventRef[], calendar: Calendar): string[] {
 	if (calendar.isBase) return rows.map((row) => row.id);
 	return rows.filter((row) => row.calendarId === calendar.id).map((row) => row.id);
 }
@@ -656,14 +762,15 @@ export async function deleteCalendar(
 	let deleted = 0;
 	let moved = 0;
 	let processed = 0;
+	const deletedEvents: CalendarDeletedEvent[] = [];
 	for (;;) {
 		if (processed >= maxEvents) {
-			const more = await eventRowsForCalendar(db, userId, target, [], 1);
+			const more = await eventRowsForCalendar(db, userId, target, 1);
 			if (!more.length) break;
-			return { ok: true, done: false, deleted, moved };
+			return { ok: true, done: false, deleted, moved, deletedEvents };
 		}
 		const take = Math.min(chunkSize, maxEvents - processed);
-		const rows = await eventRowsForCalendar(db, userId, target, [], take);
+		const rows = await eventRowsForCalendar(db, userId, target, take);
 		const ids = exactEventIds(rows, target);
 		if (!ids.length) break;
 		if (destination) {
@@ -672,16 +779,47 @@ export async function deleteCalendar(
 		} else {
 			await db.delete(calendarEvents).where(and(eq(calendarEvents.userId, userId), inArray(calendarEvents.id, ids)));
 			deleted += ids.length;
+			const gone = new Set(ids);
+			for (const row of rows) if (gone.has(row.id)) deletedEvents.push({ id: row.id, title: row.title, attendees: row.attendees });
 		}
 		processed += ids.length;
 	}
-	const finalStatements: unknown[] = [];
-	if (state.multipleReady) {
-		finalStatements.push(db.delete(calendarOptions).where(and(eq(calendarOptions.collectionId, target.id), eq(calendarOptions.userId, userId))));
+	await commit(db, finalDeleteCalendarStatements(db, userId, target));
+	const [remaining] = await db.select({ id: davCollections.id }).from(davCollections).where(and(eq(davCollections.id, target.id), eq(davCollections.userId, userId))).limit(1);
+	if (remaining) {
+		const fresh = resolveInList((await loadState(db, userId)).calendars, target.id);
+		if (fresh?.isDefault) return { ok: false, error: "cannotDeleteDefault" };
+		return { ok: true, done: false, deleted, moved, deletedEvents };
 	}
-	finalStatements.push(db.delete(davCollections).where(and(eq(davCollections.id, target.id), eq(davCollections.userId, userId))));
-	await commit(db, finalStatements);
-	return { ok: true, done: true, deleted, moved };
+	return { ok: true, done: true, deleted, moved, deletedEvents };
+}
+
+/**
+ * Statements that delete a further calendar row after its events are gone. Both deletes refuse while an event still
+ * names this calendar or an option row still marks it as the default, so a race inside the final batch deletes nothing.
+ */
+export function finalDeleteCalendarStatements(db: AppDatabase, userId: string, target: Pick<Calendar, "id" | "isBase">): unknown[] {
+	if (target.isBase) return [];
+	const eventInTarget = (alias: string) => schemaDialect() === "mysql"
+		? sql`cast(${sql.identifier(alias)}.${sql.identifier("calendar_id")} as binary) = cast(${target.id} as binary)`
+		: sql`${sql.identifier(alias)}.${sql.identifier("calendar_id")} = ${target.id}`;
+	const noEvents = () => sql`not exists (select 1 from ${calendarEvents} ev where ev.${sql.identifier("user_id")} = ${userId} and ${eventInTarget("ev")})`;
+	const noDefault = () => sql`not exists (select 1 from ${calendarOptions} opt where opt.${sql.identifier("collection_id")} = ${target.id} and opt.${sql.identifier("user_id")} = ${userId} and opt.${sql.identifier("is_default")} = ${true})`;
+	return [
+		db.delete(calendarOptions).where(and(
+			eq(calendarOptions.collectionId, target.id),
+			eq(calendarOptions.userId, userId),
+			eq(calendarOptions.isDefault, false),
+			noEvents(),
+		)),
+		db.delete(davCollections).where(and(
+			eq(davCollections.id, target.id),
+			eq(davCollections.userId, userId),
+			eq(davCollections.kind, "calendar"),
+			noEvents(),
+			noDefault(),
+		)),
+	];
 }
 
 /** Moves all events of one calendar of this user to another in chunks. `maxEvents` makes it resumable. */
@@ -699,7 +837,6 @@ export async function moveCalendarEvents(
 	if (!destination) return { ok: false, error: "destinationNotFound" };
 	if (source.id === destination.id) return { ok: false, error: "sameCalendar" };
 	if (!state.multipleReady) return { ok: false, error: "unavailable" };
-	const furtherIds = state.calendars.filter((calendar) => !calendar.isBase).map((calendar) => calendar.id);
 	const destinationCalendarId = destination.isBase ? null : destination.id;
 	const { chunkSize, maxEvents } = eventChunkOptions(options);
 	const now = new Date();
@@ -707,12 +844,12 @@ export async function moveCalendarEvents(
 	let processed = 0;
 	for (;;) {
 		if (processed >= maxEvents) {
-			const more = await eventRowsForCalendar(db, userId, source, furtherIds, 1);
+			const more = await eventRowsForCalendar(db, userId, source, 1);
 			if (!more.length) break;
 			return { ok: true, done: false, moved };
 		}
 		const take = Math.min(chunkSize, maxEvents - processed);
-		const rows = await eventRowsForCalendar(db, userId, source, furtherIds, take);
+		const rows = await eventRowsForCalendar(db, userId, source, take);
 		const ids = exactEventIds(rows, source);
 		if (!ids.length) break;
 		await db.update(calendarEvents).set({ calendarId: destinationCalendarId, updatedAt: now }).where(and(eq(calendarEvents.userId, userId), inArray(calendarEvents.id, ids)));
@@ -727,10 +864,6 @@ export async function countCalendarEvents(db: AppDatabase, userId: string, ref: 
 	const state = await loadState(db, userId);
 	const calendar = resolveInList(state.calendars, ref);
 	if (!calendar) return { ok: false, error: "notFound" };
-	const furtherIds = state.calendars.filter((entry) => !entry.isBase).map((entry) => entry.id);
-	const calendarCondition = calendar.isBase
-		? (furtherIds.length ? or(isNull(calendarEvents.calendarId), notInArray(calendarEvents.calendarId, furtherIds)) : undefined)
-		: eq(calendarEvents.calendarId, calendar.id);
 	const [row] = await db
 		.select({ count: sql<number>`count(*)` })
 		.from(calendarEvents)
@@ -738,8 +871,36 @@ export async function countCalendarEvents(db: AppDatabase, userId: string, ref: 
 			eq(calendarEvents.userId, userId),
 			or(isNull(calendarEvents.davObjectId), eq(calendarEvents.davObjectId, calendarEvents.id)),
 			isNull(calendarEvents.recurrenceId),
-			calendarCondition,
+			calendarMembershipCondition(userId, calendar),
 		));
 	return { ok: true, count: Number(row?.count ?? 0) };
+}
+
+/**
+ * Statements that move one event resource (master and its DAV override rows) to another calendar. The caller checks
+ * the target and writes the calendar membership update together with its guards in one batch.
+ */
+export function moveCalendarEventStatements(
+	db: AppDatabase,
+	userId: string,
+	eventId: string,
+	calendarId: string | null,
+	options: { now?: Date } = {},
+): unknown[] {
+	const now = options.now ?? new Date();
+	return [db.update(calendarEvents).set({ calendarId, updatedAt: now }).where(and(
+		eq(calendarEvents.userId, userId),
+		or(eq(calendarEvents.id, eventId), eq(calendarEvents.davObjectId, eventId)),
+	))];
+}
+
+/** Statement that writes the `dav~<old name>` destroyed row when a move gives a DAV resource a new name. */
+export function calendarMoveTombstoneStatement(db: AppDatabase, userId: string, oldName: string): unknown {
+	return db.insert(davChanges).values({
+		collectionId: calendarStreamId(userId),
+		objectKey: calendarTombstoneKey(oldName),
+		changeType: "destroyed",
+		resourceName: oldName,
+	});
 }
 

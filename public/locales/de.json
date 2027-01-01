@@ -4246,5 +4246,7 @@
 	"calendar.deliveryUnknownConfirm": "Zustellung konnte nicht bestätigt werden. Einladung trotzdem erneut senden?",
 	"calendar.deliveryRetry": "Erneut senden",
 	"calendar.deliveryRetrySent": "Einladung erneut gesendet",
-	"calendar.deliveryRetryFailed": "Einladung konnte nicht erneut gesendet werden"
+	"calendar.deliveryRetryFailed": "Einladung konnte nicht erneut gesendet werden",
+	"calendar.cancelledNotDelivered": "Absage nicht zugestellt (Gäste: {count})",
+	"calendar.cancelledDismiss": "Ausblenden"
 }

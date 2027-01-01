@@ -87,6 +87,8 @@ export default {
 		const env = withDatabase(withStorage(rawEnv));
 		// One budget per batch, so the reverse lookups of every DMARC report in it stay within the invocation's subrequests.
 		const reportBudget = createBatchBudget();
+		// Built-in plugin jobs share one statement budget across the whole queue invocation (D1 allows 1,000).
+		const pluginJobBudget = { statements: 0, maxStatements: 1000, deferred: false };
 		for (const msg of batch.messages) {
 			try {
 				if (isInboundQueueMessage(msg.body)) {
@@ -98,7 +100,13 @@ export default {
 				} else if (isImportJobMessage(msg.body)) {
 					await processImportJob(env, { ...msg.body, attempt: msg.attempts });
 				} else if (isPluginJobMessage(msg.body)) {
-					await processPluginJob(env, msg.body);
+					pluginJobBudget.deferred = false;
+					await processPluginJob(env, msg.body, pluginJobBudget);
+					if (pluginJobBudget.deferred) {
+						pluginJobBudget.deferred = false;
+						msg.retry({ delaySeconds: 5 });
+						continue;
+					}
 				} else if (typeof msg.body === "object" && msg.body !== null && (msg.body as { kind?: unknown }).kind === "email.scheduled") {
 					await processOutboundQueue(env, msg.body as OutboundQueueMessage);
 				} else {

@@ -4267,5 +4267,7 @@
 	"calendar.deliveryUnknownConfirm": "No se pudo confirmar la entrega. ¿Enviar la invitación de nuevo de todos modos?",
 	"calendar.deliveryRetry": "Enviar de nuevo",
 	"calendar.deliveryRetrySent": "Invitación enviada de nuevo",
-	"calendar.deliveryRetryFailed": "No se pudo enviar la invitación de nuevo"
+	"calendar.deliveryRetryFailed": "No se pudo enviar la invitación de nuevo",
+	"calendar.cancelledNotDelivered": "No se pudo enviar la cancelación a {count} invitado(s)",
+	"calendar.cancelledDismiss": "Ocultar"
 }

@@ -4246,5 +4246,7 @@
 	"calendar.deliveryUnknownConfirm": "ترسیل کی تصدیق نہیں ہو سکی۔ کیا دعوت دوبارہ بھیجیں؟",
 	"calendar.deliveryRetry": "دوبارہ بھیجیں",
 	"calendar.deliveryRetrySent": "دعوت دوبارہ بھیج دی گئی",
-	"calendar.deliveryRetryFailed": "دعوت دوبارہ نہیں بھیجی جا سکی"
+	"calendar.deliveryRetryFailed": "دعوت دوبارہ نہیں بھیجی جا سکی",
+	"calendar.cancelledNotDelivered": "{count} مہمانوں کو منسوخی نہیں بھیجی جا سکی",
+	"calendar.cancelledDismiss": "چھپائیں"
 }

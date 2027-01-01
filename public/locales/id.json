@@ -4246,5 +4246,7 @@
 	"calendar.deliveryUnknownConfirm": "Pengiriman tidak dapat dikonfirmasi. Kirim undangan lagi?",
 	"calendar.deliveryRetry": "Kirim lagi",
 	"calendar.deliveryRetrySent": "Undangan terkirim lagi",
-	"calendar.deliveryRetryFailed": "Undangan tidak dapat dikirim lagi"
+	"calendar.deliveryRetryFailed": "Undangan tidak dapat dikirim lagi",
+	"calendar.cancelledNotDelivered": "Pembatalan kepada {count} tamu tidak terkirim",
+	"calendar.cancelledDismiss": "Sembunyikan"
 }

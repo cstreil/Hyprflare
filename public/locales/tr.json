@@ -4246,5 +4246,7 @@
 	"calendar.deliveryUnknownConfirm": "Teslim doğrulanamadı. Daveti yine de tekrar gönder?",
 	"calendar.deliveryRetry": "Tekrar gönder",
 	"calendar.deliveryRetrySent": "Davet tekrar gönderildi",
-	"calendar.deliveryRetryFailed": "Davet tekrar gönderilemedi"
+	"calendar.deliveryRetryFailed": "Davet tekrar gönderilemedi",
+	"calendar.cancelledNotDelivered": "{count} davetliye iptal bildirimi gönderilemedi",
+	"calendar.cancelledDismiss": "Gizle"
 }

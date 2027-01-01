@@ -59,6 +59,8 @@ const { app, newDatabase } = await loadApp("calendar-jmap", `
 const ORIGIN = "https://mail.example.test";
 const CAL = "/dav/calendars/u1/default/";
 const USING = ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:calendars", "urn:ietf:params:jmap:calendars:parse"];
+const VENDOR_CAPABILITY = "https://hyprflare.app/jmap/calendars";
+const USING_VENDOR = [...USING, VENDOR_CAPABILITY];
 const USER_SEED = `
 	INSERT INTO users (id, email, password_hash, name, role, calendar_enabled, time_zone, created_at) VALUES
 		('u1', 'owner@example.test', 'h', 'Owner', 'user', 1, 'Europe/Berlin', 1),
@@ -228,6 +230,7 @@ test("calendar capabilities and session types follow app, account switch and mig
 	const old = await fixture(t, { migrate: false });
 	const oldSession = await session(old);
 	assert.equal(oldSession.capabilities["urn:ietf:params:jmap:calendars"], undefined, "hidden before the migrations are applied");
+	assert.equal(oldSession.capabilities[VENDOR_CAPABILITY], undefined, "vendor capability hidden before the migrations are applied");
 	const oldCall = await call(old, "Calendar/get", {});
 	assert.equal(oldCall.error.type, "accountNotSupportedByMethod");
 
@@ -235,13 +238,16 @@ test("calendar capabilities and session types follow app, account switch and mig
 	const before = await session(f);
 	assert.deepEqual(before.capabilities["urn:ietf:params:jmap:calendars"], {});
 	assert.deepEqual(before.capabilities["urn:ietf:params:jmap:calendars:parse"], {});
+	assert.deepEqual(before.capabilities[VENDOR_CAPABILITY], {});
 	const account = before.accounts.u1;
 	assert.deepEqual(account.accountCapabilities["urn:ietf:params:jmap:calendars"], {
 		maxCalendarsPerEvent: 1, minDateTime: "1900-01-01T00:00:00Z", maxDateTime: "2200-01-01T00:00:00Z",
 		maxExpandedQueryDuration: "PT0S", maxParticipantsPerEvent: 100, mayCreateCalendar: false,
 	});
 	assert.deepEqual(account.accountCapabilities["urn:ietf:params:jmap:calendars:parse"], {});
+	assert.deepEqual(account.accountCapabilities[VENDOR_CAPABILITY], {});
 	assert.equal(before.primaryAccounts["urn:ietf:params:jmap:calendars"], "u1");
+	assert.equal(before.primaryAccounts[VENDOR_CAPABILITY], "u1");
 	assert.equal(before.capabilities["urn:ietf:params:jmap:principals:availability"], undefined);
 
 	const created = await createEvent(f, baseEvent());
@@ -269,12 +275,14 @@ test("calendar capabilities and session types follow app, account switch and mig
 	const disabledSession = await session(f);
 	assert.equal(disabledSession.capabilities["urn:ietf:params:jmap:calendars"], undefined);
 	assert.equal(disabledSession.capabilities["urn:ietf:params:jmap:calendars:parse"], undefined);
+	assert.equal(disabledSession.capabilities[VENDOR_CAPABILITY], undefined);
 	assert.equal((await call(f, "Calendar/get", {})).error.type, "accountNotSupportedByMethod");
 
 	// The app being off removes it from dispatch entirely (unknownMethod).
 	const off = await fixture(t, { appOff: true });
 	const offSession = await session(off);
 	assert.equal(offSession.capabilities["urn:ietf:params:jmap:calendars"], undefined);
+	assert.equal(offSession.capabilities[VENDOR_CAPABILITY], undefined);
 	const offCall = await call(off, "Calendar/get", {});
 	assert.equal(offCall.error.type, "unknownMethod");
 });
@@ -665,22 +673,74 @@ test("JMAP iCloud gone answer reports unconfirmed gone and exposes inviteStatus 
 		p1: { "@type": "Participant", calendarAddress: "mailto:owner@example.test", email: "owner@example.test", participationStatus: "needs-action", role: "required" },
 		p2: { "@type": "Participant", calendarAddress: `mailto:${organizer}`, email: organizer, isOwner: true, role: "chair", participationStatus: "accepted" },
 	};
-	f.sqlite.prepare(`INSERT INTO calendar_events (id, user_id, title, starts_at, ends_at, time_zone, repeat, repeat_days, excluded_occurrences, attendees, response_status, invite_message_id, invite_sender, invite_sequence, event_sequence, uid, organizer, privacy, event_status, participants, is_draft, use_default_alerts, created_at, updated_at)
-		VALUES ('evt_gone', 'u1', 'Gone invite', ?, ?, 'Europe/Berlin', 'none', '[]', '[]', ?, 'needs-action', 'msg-gone', ?, 2, 0, 'ical-gone-test', ?, 'public', 'confirmed', ?, 0, 0, ?, ?)`)
-		.run(now + 300000, now + 303600, JSON.stringify(["owner@example.test", organizer]), organizer, organizer, JSON.stringify(participants), now, now);
+	const seedGone = (id, uid) => f.sqlite.prepare(`INSERT INTO calendar_events (id, user_id, title, starts_at, ends_at, time_zone, repeat, repeat_days, excluded_occurrences, attendees, response_status, invite_message_id, invite_sender, invite_sequence, event_sequence, uid, organizer, privacy, event_status, participants, is_draft, use_default_alerts, created_at, updated_at)
+		VALUES (?, 'u1', 'Gone invite', ?, ?, 'Europe/Berlin', 'none', '[]', '[]', ?, 'needs-action', 'msg-gone', ?, 2, 0, ?, ?, 'public', 'confirmed', ?, 0, 0, ?, ?)`)
+		.run(id, now + 300000, now + 303600, JSON.stringify(["owner@example.test", organizer]), organizer, uid, organizer, JSON.stringify(participants), now, now);
+	seedGone("evt_gone", "ical-gone-test");
 	const originalFetch = globalThis.fetch;
 	globalThis.fetch = async () => new Response(null, { status: 404 });
 	t.after(() => { globalThis.fetch = originalFetch; });
-	const reply = await call(f, "CalendarEvent/set", { sendSchedulingMessages: true, update: { evt_gone: { "participants/p1/participationStatus": "accepted" } } });
+	const plainReply = await call(f, "CalendarEvent/set", { sendSchedulingMessages: true, update: { evt_gone: { "participants/p1/participationStatus": "tentative" } } });
+	assert.equal(plainReply.error, undefined, JSON.stringify(plainReply));
+	assert.ok(plainReply.updated?.evt_gone, JSON.stringify(plainReply));
+	assert.equal("unconfirmed" in plainReply, false, "unconfirmed needs the vendor capability in using");
+	assert.equal(JSON.stringify(plainReply).includes(token), false, "the iCloud token never appears in the JMAP answer");
+	assert.equal(f.sqlite.prepare("SELECT status FROM calendar_itip_outbox WHERE event_id = 'evt_gone' AND method = 'REPLY'").get().status, "refused");
+	const plainGot = await call(f, "CalendarEvent/get", { ids: ["evt_gone"], properties: ["id", "inviteStatus"] });
+	assert.equal(plainGot.list[0]?.inviteStatus, undefined, "inviteStatus is not returned without the vendor capability");
+	const vendorReplyBody = await api(f, [["CalendarEvent/set", { accountId: "u1", sendSchedulingMessages: true, update: { evt_gone: { "participants/p1/participationStatus": "accepted" } } }, "c1"]], USING_VENDOR);
+	const reply = vendorReplyBody.methodResponses[0][1];
 	assert.equal(reply.error, undefined, JSON.stringify(reply));
 	assert.ok(reply.updated?.evt_gone, JSON.stringify(reply));
 	assert.deepEqual(reply.unconfirmed, [{ recipient: "[masked]@imip.me.com", reason: "gone" }]);
 	assert.equal(JSON.stringify(reply).includes(token), false, "the iCloud token never appears in the JMAP answer");
-	assert.equal(f.sqlite.prepare("SELECT status FROM calendar_itip_outbox WHERE event_id = 'evt_gone' AND method = 'REPLY'").get().status, "refused");
-	const got = await call(f, "CalendarEvent/get", { ids: ["evt_gone"], properties: ["id", "inviteStatus"] });
-	const status = got.list[0]?.inviteStatus?.["[masked]@imip.me.com"];
-	assert.equal(status?.state, "refused", JSON.stringify(got));
-	assert.equal(status?.reason, "gone", JSON.stringify(got));
+	assert.equal(f.sqlite.prepare("SELECT status FROM calendar_itip_outbox WHERE event_id = 'evt_gone' AND method = 'REPLY' ORDER BY sequence DESC").get().status, "refused");
+	const vendorGotBody = await api(f, [["CalendarEvent/get", { accountId: "u1", ids: ["evt_gone"], properties: ["id", "inviteStatus"] }, "c1"]], USING_VENDOR);
+	const status = vendorGotBody.methodResponses[0][1].list[0]?.inviteStatus;
+	assert.deepEqual(Object.keys(status ?? {}), ["p2"], "keys are participant ids; the masked relay address is not a key");
+	assert.equal(status.p2.state, "refused", JSON.stringify(vendorGotBody));
+	assert.equal(status.p2.reason, "gone", JSON.stringify(vendorGotBody));
+});
+
+test("calendars vendor capability maps inviteStatus to participant ids and refuses client writes", async (t) => {
+	const f = await fixture(t);
+	const created = await createEvent(f, baseEvent({
+		title: "Vendor data",
+		participants: {
+			g1: { "@type": "Participant", calendarAddress: "mailto:guest@example.test", email: "guest@example.test", role: "required", participationStatus: "needs-action" },
+			p2: { "@type": "Participant", calendarAddress: "mailto:owner@example.test", email: "owner@example.test", role: "chair", participationStatus: "accepted", isOwner: true },
+		},
+	}));
+	const seeded = JSON.stringify({ inviteStatus: { "guest@example.test": { state: "sent", revision: 2, updatedAt: 1700000000 } } });
+	f.sqlite.prepare("UPDATE calendar_events SET extra = ? WHERE id = ?").run(seeded, created.id);
+
+	const plainFull = await readEvent(f, created.id);
+	assert.equal(plainFull.inviteStatus, undefined, "full get without using omits inviteStatus");
+	assert.equal(JSON.stringify(plainFull).includes("inviteStatus"), false);
+	const plainProps = await readEvent(f, created.id, ["id", "inviteStatus"]);
+	assert.equal(plainProps.inviteStatus, undefined, "properties request without using omits inviteStatus");
+	const vendorBody = await api(f, [["CalendarEvent/get", { accountId: "u1", ids: [created.id], properties: ["id", "inviteStatus"] }, "c1"]], USING_VENDOR);
+	const vendorGot = vendorBody.methodResponses[0][1].list[0];
+	assert.deepEqual(vendorGot.inviteStatus, { g1: { state: "sent", revision: 2, updatedAt: 1700000000 } }, "keys are participant ids, not e-mail addresses");
+
+	const forged = await call(f, "CalendarEvent/set", { create: { c: baseEvent({ title: "Forged", inviteStatus: { g1: { state: "refused" } } }) } });
+	assert.equal(forged.notCreated?.c?.type, "invalidProperties", JSON.stringify(forged));
+	assert.deepEqual(forged.notCreated.c.properties, ["inviteStatus"]);
+	const forgedNull = await call(f, "CalendarEvent/set", { create: { c: baseEvent({ title: "Forged null", inviteStatus: null }) } });
+	assert.equal(forgedNull.notCreated?.c?.type, "invalidProperties", JSON.stringify(forgedNull));
+	assert.deepEqual(forgedNull.notCreated.c.properties, ["inviteStatus"]);
+	const wholePatch = await call(f, "CalendarEvent/set", { update: { [created.id]: { inviteStatus: { g1: { state: "refused" } } } } });
+	assert.equal(wholePatch.notUpdated?.[created.id]?.type, "invalidProperties", JSON.stringify(wholePatch));
+	assert.deepEqual(wholePatch.notUpdated[created.id].properties, ["inviteStatus"]);
+	const nestedPatch = await call(f, "CalendarEvent/set", { update: { [created.id]: { "inviteStatus/g1/state": "refused" } } });
+	assert.equal(nestedPatch.notUpdated?.[created.id]?.type, "invalidProperties", JSON.stringify(nestedPatch));
+	assert.deepEqual(nestedPatch.notUpdated[created.id].properties, ["inviteStatus"]);
+	assert.equal(f.sqlite.prepare("SELECT extra FROM calendar_events WHERE id = ?").get(created.id).extra, seeded, "rejected writes leave stored inviteStatus unchanged");
+
+	const priority = await call(f, "CalendarEvent/set", { update: { [created.id]: { priority: 5 } } });
+	assert.ok(priority.updated?.[created.id], JSON.stringify(priority));
+	const vendorAfter = await api(f, [["CalendarEvent/get", { accountId: "u1", ids: [created.id], properties: ["id", "inviteStatus"] }, "c1"]], USING_VENDOR);
+	assert.deepEqual(vendorAfter.methodResponses[0][1].list[0].inviteStatus, { g1: { state: "sent", revision: 2, updatedAt: 1700000000 } }, "ordinary updates keep server-set inviteStatus");
 });
 
 test("two halves of a series split in one CalendarEvent/set call mail independently", async (t) => {
@@ -1942,6 +2002,238 @@ test("a series REQUEST adding EXDATE removes a moved occurrence override in the 
 	const feedBody = await feed.text();
 	assert.ok(!feedBody.includes("RECURRENCE-ID"), "feed has no stale override");
 	assert.ok(!feedBody.includes("SUMMARY:Moved"), "feed drops the moved occurrence");
+});
+
+test("web time change dedupes overrides and moves COUNT and UNTIL ends across DST", async (t) => {
+	const f = await fixture(t);
+	f.sqlite.exec("UPDATE app_settings SET dav_enabled = 1 WHERE id = 'default'");
+	app.clearDavEnabledCache();
+	const davKey = await newKey(f, ["dav"]);
+	const feedKey = await newKey(f, ["calendar:read"]);
+	const basic = `Basic ${Buffer.from(`owner@example.test:${davKey}`).toString("base64")}`;
+	const davEnv = { ...f.env, MAILFLARE_RUNTIME: undefined };
+	const put = async (name, lines) => {
+		const response = await app.handleDavRequest(new Request(`${ORIGIN}${CAL}${name}`, {
+			method: "PUT", headers: { Authorization: basic, "Content-Type": "text/calendar", "If-None-Match": "*" },
+			body: ics("BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Test//EN", ...lines, "END:VCALENDAR"),
+		}), davEnv);
+		assert.equal(response.status, 201, await response.clone().text());
+		return f.sqlite.prepare("SELECT id FROM dav_calendar_objects WHERE name = ?").get(name).id;
+	};
+	const patchWeb = async (id, body) => {
+		const response = await app.eventPatch(new Request(`${ORIGIN}/api/calendar/events/${id}`, {
+			method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+		}), { params: Promise.resolve({ eventId: id }) });
+		assert.equal(response.status, 200, await response.clone().text());
+	};
+	const feedRowOf = async (uid) => {
+		const response = await app.feedGet(new Request(`${ORIGIN}/api/calendar/feed?key=${encodeURIComponent(feedKey)}`));
+		const body = await response.text();
+		const doc = app.readComponent(body, "VCALENDAR");
+		assert.ok(doc);
+		const events = doc.children.filter((child) => child.name === "VEVENT" && app.firstProp(child, "UID")?.value === uid);
+		assert.ok(events.length, `feed has ${uid}`);
+		const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", ...events.flatMap((event) => ["BEGIN:VEVENT", ...event.props.map((property) => property.raw), "END:VEVENT"]), "END:VCALENDAR"];
+		const parsed = app.parseCalendarObject(`${lines.join("\r\n")}\r\n`, "Europe/Berlin", []);
+		assert.ok(!("error" in parsed), JSON.stringify(parsed));
+		return { parsed, body };
+	};
+	const expandParsed = (parsed) => {
+		const master = parsed.master;
+		const row = {
+			startsAt: master.startsAt, endsAt: master.endsAt, timeZone: master.timeZone, repeat: master.repeat, rrule: master.rrule,
+			repeatDays: master.repeatDays, repeatAnchorDay: master.repeatAnchorDay, repeatUntil: master.repeatUntil, repeatInterval: 1,
+			repeatWeekday: null, repeatWeek: null, excludedOccurrences: JSON.stringify(Array.isArray(master.excludedOccurrences) ? master.excludedOccurrences : []),
+		};
+		return [
+			...app.expandEvent(row, new Date("2027-03-01T00:00:00Z"), new Date("2027-05-01T00:00:00Z"), 100).starts.map((date) => date.toISOString()),
+			...parsed.overrides.map((override) => override.startsAt.toISOString()),
+		].sort();
+	};
+
+	// COUNT series crossing the 28 March 2027 DST change: shifting 10:00 -> 11:00 keeps 12 occurrences, moves the
+	// exclusive bound (and stored body) and replaces the old RECURRENCE-ID with the new one in JMAP and CalDAV.
+	const countId = await put("count.ics", [
+		"BEGIN:VEVENT", "UID:web-count@example.test", "DTSTAMP:20270301T000000Z", "DTSTART;TZID=Europe/Berlin:20270318T100000", "DTEND;TZID=Europe/Berlin:20270318T110000",
+		"RRULE:FREQ=DAILY;COUNT=12", "SUMMARY:Count series", "END:VEVENT",
+		"BEGIN:VEVENT", "UID:web-count@example.test", "DTSTAMP:20270301T000000Z", "RECURRENCE-ID;TZID=Europe/Berlin:20270320T100000", "DTSTART;TZID=Europe/Berlin:20270320T140000", "DTEND;TZID=Europe/Berlin:20270320T150000", "SUMMARY:Moved row", "END:VEVENT",
+	]);
+	await patchWeb(countId, {
+		title: "Count series", startsAt: "2027-03-18T10:00:00.000Z", endsAt: "2027-03-18T11:00:00.000Z",
+		repeat: "daily", timeZone: "Europe/Berlin", attendees: [],
+	});
+	const countRow = f.sqlite.prepare("SELECT repeat_until FROM calendar_events WHERE id = ?").get(countId);
+	assert.equal(new Date(countRow.repeat_until * 1000).toISOString(), "2027-03-29T09:00:01.000Z", "COUNT bound follows 11:00 local across DST");
+	const countJmap = await call(f, "CalendarEvent/get", { ids: [countId] });
+	const countEvent = countJmap.list[0];
+	assert.deepEqual(Object.keys(countEvent.recurrenceOverrides ?? {}), ["2027-03-20T11:00:00"], "old 10:00 override key is gone");
+	assert.equal(countEvent.recurrenceOverrides["2027-03-20T11:00:00"].title, "Moved row");
+	assert.equal(countEvent.recurrenceRule.count, 12, "COUNT stays 12 in JMAP");
+	const countFeed = await feedRowOf("web-count@example.test");
+	const countOccurrences = expandParsed(countFeed.parsed);
+	assert.equal(countOccurrences.length, 12);
+	assert.equal(countOccurrences.at(-1), "2027-03-29T09:00:00.000Z");
+
+	// UNTIL series: the explicit inclusive UNTIL moves from 10:00 to 11:00 local across DST.
+	const untilId = await put("until.ics", [
+		"BEGIN:VEVENT", "UID:web-until@example.test", "DTSTAMP:20270301T000000Z", "DTSTART;TZID=Europe/Berlin:20270318T100000", "DTEND;TZID=Europe/Berlin:20270318T110000",
+		"RRULE:FREQ=DAILY;UNTIL=20270329T080000Z", "SUMMARY:Until series", "END:VEVENT",
+	]);
+	await patchWeb(untilId, {
+		title: "Until series", startsAt: "2027-03-18T10:00:00.000Z", endsAt: "2027-03-18T11:00:00.000Z",
+		repeat: "daily", timeZone: "Europe/Berlin", attendees: [],
+	});
+	const untilJmap = await call(f, "CalendarEvent/get", { ids: [untilId] });
+	assert.equal(untilJmap.list[0].recurrenceRule.until, "2027-03-29T11:00:00", "UNTIL moves to 11:00 local across DST");
+	const untilFeed = await feedRowOf("web-until@example.test");
+	const untilOccurrences = expandParsed(untilFeed.parsed);
+	assert.equal(untilOccurrences.length, 12);
+	assert.equal(untilOccurrences.at(-1), "2027-03-29T09:00:00.000Z");
+
+	// Custom rule UNTIL moves by the same wall-clock delta.
+	const customId = await put("custom.ics", [
+		"BEGIN:VEVENT", "UID:web-custom@example.test", "DTSTAMP:20270301T000000Z", "DTSTART;TZID=Europe/Berlin:20270301T100000", "DTEND;TZID=Europe/Berlin:20270301T110000",
+		"RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;UNTIL=20270401T080000Z", "SUMMARY:Custom series", "END:VEVENT",
+	]);
+	await patchWeb(customId, {
+		title: "Custom series", startsAt: "2027-03-01T10:00:00.000Z", endsAt: "2027-03-01T11:00:00.000Z",
+		repeat: "custom", timeZone: "Europe/Berlin", attendees: [],
+	});
+	const custom = f.sqlite.prepare("SELECT rrule FROM calendar_events WHERE id = ?").get(customId);
+	assert.match(custom.rrule, /UNTIL=20270401T090000Z/, "custom UNTIL moves from 10:00 to 11:00 Berlin");
+});
+
+test("corpus unmapped lines survive mail cancel, mail decline, web and JMAP edits", async (t) => {
+	const corpus = (name) => readFileSync(join(root, `extensions/plugin-app-calendar/tests/fixtures/corpus/${name}`), "utf8");
+	const setup = async () => {
+		const f = await fixture(t);
+		f.sqlite.exec("UPDATE app_settings SET dav_enabled = 1 WHERE id = 'default'");
+		app.clearDavEnabledCache();
+		const davKey = await newKey(f, ["dav"]);
+		const basic = `Basic ${Buffer.from(`owner@example.test:${davKey}`).toString("base64")}`;
+		const davEnv = { ...f.env, MAILFLARE_RUNTIME: undefined };
+		return { f, basic, davEnv };
+	};
+	const put = async (ctx, name, body) => {
+		const response = await app.handleDavRequest(new Request(`${ORIGIN}${CAL}${name}`, {
+			method: "PUT", headers: { Authorization: ctx.basic, "Content-Type": "text/calendar", "If-None-Match": "*" }, body,
+		}), ctx.davEnv);
+		assert.equal(response.status, 201, await response.clone().text());
+		const id = ctx.f.sqlite.prepare("SELECT id FROM dav_calendar_objects WHERE name = ?").get(name).id;
+		return id;
+	};
+	const get = async (ctx, name) => {
+		const response = await app.handleDavRequest(new Request(`${ORIGIN}${CAL}${name}`, { headers: { Authorization: ctx.basic } }), ctx.davEnv);
+		assert.equal(response.status, 200, `${name}: ${await response.clone().text()}`);
+		return response.text();
+	};
+	const assertLines = (body, lines, label) => {
+		for (const line of lines) assert.ok(body.includes(line), `${label}: missing ${line}`);
+	};
+	const jmapHas = async (f, id, properties) => {
+		const result = await call(f, "CalendarEvent/get", { ids: [id], properties: ["id", "iCalendar"] });
+		assert.equal(result.error, undefined, JSON.stringify(result));
+		return JSON.stringify(result.list[0].iCalendar);
+	};
+
+	// Mail cancellation of a moved occurrence: the cancelled override VEVENT goes, every unmapped master line stays.
+	{
+		const ctx = await setup();
+		const id = await put(ctx, "fastmail.ics", corpus("fastmail-series.ics"));
+		await app.registerInboundInvite(ctx.f.env, {
+			userId: "u1", mailboxId: "mb1", messageId: "corpus-cancel", senderAddress: "gina@example.test", dmarc: "pass",
+			attachments: [{ filename: "cancel.ics", type: "text/calendar; charset=utf-8", content: new TextEncoder().encode(ics(
+				"BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Test//EN", "METHOD:CANCEL", "BEGIN:VEVENT", "UID:fastmail-series-1@example.test", "DTSTAMP:20261210T100000Z",
+				"RECURRENCE-ID;TZID=Europe/Berlin:20261214T100000", "DTSTART;TZID=Europe/Berlin:20261214T100000", "DTEND;TZID=Europe/Berlin:20261214T113000",
+				"ORGANIZER:mailto:gina@example.test", "ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:hugo@example.test", "END:VEVENT", "END:VCALENDAR",
+			)).buffer }],
+		});
+		const row = ctx.f.sqlite.prepare("SELECT body, rows_hash FROM dav_calendar_objects WHERE id = ?").get(id);
+		assert.ok(row.body.includes("X-FASTMAIL-CUSTOM:keep fastmail line"), "mail cancel keeps the stored body");
+		assert.equal(row.rows_hash, null, "mail cancel marks only rows_hash stale");
+		const body = await get(ctx, "fastmail.ics");
+		assertLines(body, [
+			"ATTACH;FMTTYPE=text/plain:https://example.test/notes.txt",
+			"URL:https://example.test/review",
+			"CATEGORIES:review,biweekly",
+			"X-FASTMAIL-CUSTOM:keep fastmail line",
+			"TRIGGER:-PT10M", "TRIGGER:-PT1H",
+		], "mail cancel");
+		assert.ok(!body.includes("RECURRENCE-ID"), "cancelled override VEVENT is gone");
+		assert.ok(!body.includes("X-FASTMAIL-OVERRIDE"), "cancelled override's own line is gone");
+		const jmapCancel = await jmapHas(ctx.f, id);
+		assert.ok(jmapCancel.includes("x-fastmail-custom") && jmapCancel.includes("keep fastmail line"), "JMAP iCalendar exposes unmapped master lines");
+	}
+
+	// Mail decline of a moved occurrence through the email invite route, with GEO and X-ALT-DESC in the body.
+	{
+		const ctx = await setup();
+		const id = await put(ctx, "google.ics", corpus("google-meeting.ics").replace("X-GOOGLE-UNKNOWN:keep google line\r\n", "X-GOOGLE-UNKNOWN:keep google line\r\nGEO:37.3318,-122.0312\r\n"));
+		const messageId = "msg-corpus-decline";
+		await seedInviteMessage(ctx.f, messageId, ics(
+			"BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Test//EN", "METHOD:REQUEST", "BEGIN:VEVENT", "UID:google-meet-1@example.test", "DTSTAMP:20261110T100000Z",
+			"RECURRENCE-ID;TZID=America/New_York:20261109T090000", "DTSTART;TZID=America/New_York:20261109T110000", "DTEND;TZID=America/New_York:20261109T120000",
+			"SUMMARY:Team sync", "ORGANIZER:mailto:team-cal@group.calendar.google.com", "ATTENDEE:mailto:owner@example.test", "END:VEVENT", "END:VCALENDAR",
+		), "team-cal@group.calendar.google.com");
+		const declined = await app.invitePost(new Request(`${ORIGIN}/api/messages/${messageId}/invite`, {
+			method: "POST", headers: { "Content-Type": "application/json", Origin: ORIGIN }, body: JSON.stringify({ response: "declined", sendReply: false }),
+		}), { params: Promise.resolve({ messageId }) });
+		assert.equal(declined.status, 200, await declined.clone().text());
+		const row = ctx.f.sqlite.prepare("SELECT body, rows_hash FROM dav_calendar_objects WHERE id = ?").get(id);
+		assert.ok(row.body.includes("X-GOOGLE-UNKNOWN:keep google line"), "mail decline keeps the stored body");
+		assert.equal(row.rows_hash, null, "mail decline marks only rows_hash stale");
+		const body = await get(ctx, "google.ics");
+		assertLines(body, [
+			"ATTACH;FMTTYPE=application/pdf;SIZE=42:https://example.test/agenda.pdf",
+			"CATEGORIES:work,team",
+			"GEO:37.3318,-122.0312",
+			"X-ALT-DESC;FMTTYPE=text/html:<html><body><b>Short agenda</b></body></html>",
+			"X-GOOGLE-CONFERENCE;VALUE=URI;LABEL=\"Google Meet\":https://meet.google.com/abc-defg-hij",
+			"X-GOOGLE-UNKNOWN:keep google line",
+			"TRIGGER:-PT15M",
+		], "mail decline");
+		assert.ok(!body.includes("RECURRENCE-ID"), "declined override VEVENT is gone");
+		assert.ok(!body.includes("X-OVERRIDE"), "declined override's own line is gone");
+	}
+
+	// Web edit of a CalDAV event keeps every unmapped line.
+	{
+		const ctx = await setup();
+		const id = await put(ctx, "outlook.ics", corpus("outlook-windows.ics"));
+		const row = ctx.f.sqlite.prepare("SELECT * FROM calendar_events WHERE id = ?").get(id);
+		const patched = await app.eventPatch(new Request(`${ORIGIN}/api/calendar/events/${id}`, {
+			method: "PATCH", headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				title: "Web renamed", startsAt: new Date(row.starts_at * 1000).toISOString(), endsAt: new Date(row.ends_at * 1000).toISOString(),
+				repeat: row.repeat, repeatDays: JSON.parse(row.repeat_days), timeZone: row.time_zone, attendees: JSON.parse(row.attendees),
+			}),
+		}), { params: Promise.resolve({ eventId: id }) });
+		assert.equal(patched.status, 200, await patched.clone().text());
+		const body = await get(ctx, "outlook.ics");
+		assert.ok(body.includes("SUMMARY:Web renamed"));
+		assertLines(body, [
+			"X-MICROSOFT-CDO-IMPORTANCE:1", "X-MICROSOFT-CDO-APPT-SEQUENCE:1", "X-MICROSOFT-DISALLOW-COUNTER:FALSE",
+			"X-MICROSOFT-CDO-BUSYSTATUS:OOF", "TRIGGER:-PT30M",
+		], "web edit");
+		assert.ok((await jmapHas(ctx.f, id)).includes("x-microsoft-cdo-importance"), "JMAP iCalendar keeps unmapped lines after web edit");
+	}
+
+	// JMAP edit of a CalDAV event keeps every unmapped line, including X-APPLE geo and alarms.
+	{
+		const ctx = await setup();
+		const id = await put(ctx, "icloud.ics", corpus("icloud-request.ics").replace(/^METHOD:REQUEST\r?\n/m, "").replace(/^ORGANIZER.*$/m, "ORGANIZER;CN=Owner:mailto:owner@example.test"));
+		const updated = await call(ctx.f, "CalendarEvent/set", { update: { [id]: { title: "JMAP renamed" } } });
+		assert.ok(updated.updated?.[id], JSON.stringify(updated));
+		const body = await get(ctx, "icloud.ics");
+		assertLines(body, [
+			"SUMMARY:JMAP renamed",
+			"X-APPLE-TRAVEL-ADVISORY-BEHAVIOR:AUTOMATIC",
+			"X-APPLE-STRUCTURED-LOCATION;VALUE=URI;X-APPLE-RADIUS=70:geo:37.3318,-122.0312",
+			"X-APPLE-UNKNOWN:keep exactly",
+			"BEGIN:VALARM",
+		], "JMAP edit");
+		assert.ok((await jmapHas(ctx.f, id)).includes("x-apple-unknown"), "JMAP iCalendar keeps unmapped lines after JMAP edit");
+	}
 });
 
 test("one moved and renamed occurrence appears once for every reader across all four writers", async (t) => {

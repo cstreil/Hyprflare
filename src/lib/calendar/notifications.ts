@@ -217,7 +217,7 @@ function buildEventView(row: CalendarNotificationEventRow, context: { userId: st
 			const parsed: unknown = JSON.parse(row.extra);
 			if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
 				for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
-					if (PER_USER_PROPERTIES.has(key) || key === "endTimeZone" || Object.hasOwn(event, key) || value === undefined) continue;
+					if (key === "inviteStatus" || PER_USER_PROPERTIES.has(key) || key === "endTimeZone" || Object.hasOwn(event, key) || value === undefined) continue;
 					event[key] = value;
 				}
 			}

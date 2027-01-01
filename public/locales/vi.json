@@ -4246,5 +4246,7 @@
 	"calendar.deliveryUnknownConfirm": "Không thể xác nhận việc gửi. Vẫn gửi lại lời mời?",
 	"calendar.deliveryRetry": "Gửi lại",
 	"calendar.deliveryRetrySent": "Đã gửi lại lời mời",
-	"calendar.deliveryRetryFailed": "Không thể gửi lại lời mời"
+	"calendar.deliveryRetryFailed": "Không thể gửi lại lời mời",
+	"calendar.cancelledNotDelivered": "Không thể gửi thông báo hủy đến {count} khách",
+	"calendar.cancelledDismiss": "Ẩn"
 }

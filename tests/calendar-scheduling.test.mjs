@@ -25,6 +25,7 @@ const { app, newDatabase } = await loadApp("calendar-scheduling", `
 	export { POST as videoPost } from "./extensions/plugin-app-calendar/src/routes/calendar/events/[eventId]/video/route.ts";
 	export { POST as resendPost } from "./extensions/plugin-app-calendar/src/routes/calendar/events/[eventId]/resend/route.ts";
 	export { GET as feedGet } from "./extensions/plugin-app-calendar/src/routes/calendar/feed/route.ts";
+	export { GET as outboxFailuresGet, POST as outboxFailuresPost } from "./extensions/plugin-app-calendar/src/routes/calendar/outbox/failures/route.ts";
 	export { handleDavRequest } from "./src/lib/dav/handler.ts";
 	export { clearDavEnabledCache } from "./src/lib/dav/settings.ts";
 	export { generateApiKey, generateAppPassword } from "./src/lib/api-keys.ts";
@@ -848,6 +849,57 @@ test("each claim and mark uses fresh time, not the cron run start; parallel job 
 	assert.deepEqual(f.sent.slice(beforeParallel).map((entry) => entry.to).sort(), ["one@example.test", "two@example.test"]);
 });
 
+test("plans stay in memory after 0001, 0002, 0003 and a failed 0004 until 0004 is complete", async (t) => {
+	const f = await fixture(t, { migrated: false });
+	const stateFor = (index) => state({ id: `evt_partial_${index}`, uid: `evt_partial_${index}@mailflare`, title: `Partial ${index}` });
+	const deliverAt = async (index) => {
+		const event = stateFor(index);
+		const plan = await app.planScheduling({ userId: "u1", env: f.env, sendSchedulingMessages: true, changes: [{ action: "create", eventId: event.id, before: null, after: event }] });
+		assert.equal(plan.ok, true);
+		assert.equal(plan.statements.length, 0, `no outbox statements before 0004 is complete (state ${index})`);
+		await app.getDb(f.env).batch(plan.statements);
+		const delivered = await app.deliverScheduling(f.env, plan.planId);
+		assert.deepEqual(delivered.delivered, ["guest@example.test"]);
+		assert.equal(f.outbox().filter((row) => row.event_id === event.id).length, 0, `in-memory delivery leaves no row (state ${index})`);
+	};
+	for (const name of ["0001_jmap_calendar", "0002_calendar_changelog", "0003_calendar_occurrence_messages"]) {
+		for (const statement of appMigration(name)) f.sqlite.exec(statement);
+		await deliverAt(f.sent.length + 1);
+	}
+	// A 0004 run that failed after adding the outbox columns but before creating the shared content table.
+	const statements0004 = appMigration("0004_calendar_itip_outbox");
+	const failedAt = statements0004.findIndex((statement) => statement.includes("CREATE TABLE"));
+	assert.ok(failedAt > 0);
+	for (const statement of statements0004.slice(0, failedAt)) f.sqlite.exec(statement);
+	await deliverAt(f.sent.length + 1);
+	assert.equal(f.sent.length, 4);
+});
+
+test("pending rows for a deleted event are never sent unless they are CANCEL", async (t) => {
+	const f = await fixture(t);
+	const vanished = state({ id: "evt_vanished", uid: "evt_vanished@mailflare", title: "Vanished" });
+	f.sqlite.prepare(`INSERT INTO calendar_events (id, user_id, mailbox_id, title, description, location, attendees, color, repeat, repeat_days, repeat_interval, excluded_occurrences, time_zone, starts_at, ends_at, event_sequence, uid, organizer, participants, is_draft, use_default_alerts, created_at, updated_at)
+		VALUES ('evt_vanished', 'u1', 'mb1', 'Vanished', '', '', '["guest@example.test"]', 'blue', 'none', '[]', 1, '[]', 'UTC', 1893456000, 1893459600, 0, 'evt_vanished@mailflare', 'owner@example.test', ?, 0, 0, 1, 1)`).run(buildParticipantsForTest([owner(), participant("guest@example.test")]));
+	const pendingPlan = await app.planScheduling({ userId: "u1", env: f.env, sendSchedulingMessages: true, changes: [{ action: "create", eventId: "evt_vanished", before: null, after: vanished }] });
+	assert.equal(pendingPlan.ok, true);
+	await app.getDb(f.env).batch(pendingPlan.statements);
+	assert.equal(f.outbox().filter((row) => row.event_id === "evt_vanished" && row.status === "pending").length, 1);
+	f.sqlite.prepare("DELETE FROM calendar_events WHERE id = 'evt_vanished'").run();
+	const sentBefore = f.sent.length;
+	const job = await app.deliverPendingOutbox(f.env, new Date());
+	assert.equal(f.sent.length, sentBefore, "a REQUEST for a deleted event is not sent");
+	assert.equal(job.expired, 1);
+	assert.equal(f.outbox().find((row) => row.event_id === "evt_vanished").status, "expired");
+	// A pending CANCEL for a deleted event is still allowed and sendable.
+	const cancelled = state({ id: "evt_cancel_missing", uid: "evt_cancel_missing@mailflare", title: "Cancel missing" });
+	const cancelPlan = await app.planScheduling({ userId: "u1", env: f.env, sendSchedulingMessages: true, changes: [{ action: "destroy", eventId: "evt_cancel_missing", before: cancelled, after: null }] });
+	assert.equal(cancelPlan.ok, true);
+	await app.getDb(f.env).batch(cancelPlan.statements);
+	const cancelJob = await app.deliverPendingOutbox(f.env, new Date());
+	assert.equal(cancelJob.delivered, 1);
+	assert.equal(f.sent.length, sentBefore + 1);
+});
+
 test("a plan made before the migration still delivers after the migration is applied", async (t) => {
 	const f = await fixture(t, { migrated: false });
 	const plan = await app.planScheduling({
@@ -1415,6 +1467,81 @@ test("delivery failures stay on the event, show in GET and survive purge; retry 
 	assert.equal(f.sent.length, sentBeforeExpiredRetry + 1);
 	data = await list();
 	assert.equal(data.inviteStatuses[secondId]["guest@example.test"].state, "sent");
+
+	// A later sequence failure is newer than a resend's higher revision at the old sequence.
+	globalThis.__schedFail = () => { throw new Error("request timed out"); };
+	const laterPatch = await app.eventPatch(new Request(`${ORIGIN}/api/calendar/events/${id}`, {
+		method: "PATCH", headers: f.auth,
+		body: JSON.stringify({ title: "Review 3", startsAt: "2030-01-07T10:00:00.000Z", endsAt: "2030-01-07T11:00:00.000Z", mailboxId: "mb1", from: "owner@example.test", attendees: ["guest@example.test"], timeZone: "UTC" }),
+	}), { params: Promise.resolve({ eventId: id }) });
+	assert.equal(laterPatch.status, 200, await laterPatch.text());
+	globalThis.__schedFail = null;
+	data = await list();
+	assert.equal(data.inviteStatuses[id]["guest@example.test"].state, "unknown", "higher sequence beats higher revision at the old sequence");
+});
+
+test("failed cancellations of deleted events stay findable, resend from the stored row, dismiss and live 30 days", async (t) => {
+	const f = await fixture(t);
+	const createWithGuest = async (title) => {
+		const response = await app.eventsPost(new Request(`${ORIGIN}/api/calendar/events`, {
+			method: "POST", headers: f.auth,
+			body: JSON.stringify({ title, startsAt: "2030-01-07T10:00:00.000Z", endsAt: "2030-01-07T11:00:00.000Z", mailboxId: "mb1", from: "owner@example.test", attendees: ["guest@example.test"], timeZone: "UTC" }),
+		}));
+		return (await response.json()).event.id;
+	};
+	const deleteEvent = (id) => app.eventDelete(new Request(`${ORIGIN}/api/calendar/events/${id}`, { method: "DELETE", headers: f.auth, body: JSON.stringify({ from: "owner@example.test" }) }), { params: Promise.resolve({ eventId: id }) });
+	const firstId = await createWithGuest("First");
+	globalThis.__schedFail = () => { throw new Error("request timed out"); };
+	assert.equal((await deleteEvent(firstId)).status, 200);
+	globalThis.__schedFail = null;
+	let failures = (await (await app.outboxFailuresGet(new Request(`${ORIGIN}/api/calendar/outbox/failures`, { headers: f.auth }))).json()).failures;
+	assert.equal(failures.length, 1);
+	assert.equal(failures[0].eventId, firstId);
+	assert.equal(failures[0].status, "unknown");
+	assert.equal(failures[0].title, "First");
+	const listed = await app.outboxFailuresGet(new Request(`${ORIGIN}/api/calendar/outbox/failures`, { headers: f.auth }));
+	assert.equal(listed.status, 200);
+	assert.equal((await listed.json()).failures.length, 1, "the calendar page receives failed cancellations");
+	const unconfirmed = await app.outboxFailuresPost(new Request(`${ORIGIN}/api/calendar/outbox/failures`, { method: "POST", headers: f.auth, body: JSON.stringify({ action: "resend", eventId: firstId }) }));
+	assert.equal(unconfirmed.status, 409);
+	const sentBefore = f.sent.length;
+	const resent = await app.outboxFailuresPost(new Request(`${ORIGIN}/api/calendar/outbox/failures`, { method: "POST", headers: f.auth, body: JSON.stringify({ action: "resend", eventId: firstId, confirmUnknown: true }) }));
+	assert.equal(resent.status, 200, await resent.clone().text());
+	assert.equal(f.sent.length, sentBefore + 1);
+	assert.match(icsText(f.sent.at(-1)), /\r\nMETHOD:CANCEL\r\n/);
+	failures = (await (await app.outboxFailuresGet(new Request(`${ORIGIN}/api/calendar/outbox/failures`, { headers: f.auth }))).json()).failures;
+	assert.equal(failures.length, 0, "a successful resent cancellation clears the notice");
+
+	const secondId = await createWithGuest("Second");
+	globalThis.__schedFail = () => true;
+	await deleteEvent(secondId);
+	// Exhaust the retry window so the stored CANCEL becomes refused.
+	let row = f.outbox().find((entry) => entry.event_id === secondId && entry.method === "CANCEL");
+	for (let round = 0; round < 10 && row.status === "pending"; round++) {
+		await app.deliverPendingOutbox(f.env, new Date((row.next_attempt_at + 1) * 1000));
+		row = f.outbox().find((entry) => entry.id === row.id);
+	}
+	globalThis.__schedFail = null;
+	assert.equal(row.status, "refused");
+	failures = (await (await app.outboxFailuresGet(new Request(`${ORIGIN}/api/calendar/outbox/failures`, { headers: f.auth }))).json()).failures;
+	assert.equal(failures.some((entry) => entry.eventId === secondId), true);
+	f.sqlite.prepare("UPDATE calendar_itip_outbox SET updated_at = ? WHERE id = ?").run(Math.floor(Date.now() / 1000) - 8 * 86_400, row.id);
+	const job8 = await app.deliverPendingOutbox(f.env, new Date());
+	assert.equal(job8.purged, 0, "failed cancellations are kept past 7 days");
+	assert.equal((await (await app.outboxFailuresGet(new Request(`${ORIGIN}/api/calendar/outbox/failures`, { headers: f.auth }))).json()).failures.length, 1);
+	const dismissed = await app.outboxFailuresPost(new Request(`${ORIGIN}/api/calendar/outbox/failures`, { method: "POST", headers: f.auth, body: JSON.stringify({ action: "dismiss", eventId: secondId }) }));
+	assert.equal(dismissed.status, 200);
+	assert.equal((await (await app.outboxFailuresGet(new Request(`${ORIGIN}/api/calendar/outbox/failures`, { headers: f.auth }))).json()).failures.length, 0, "dismiss hides the notice");
+	assert.equal(f.outbox().find((entry) => entry.id === row.id), undefined, "dismiss removes the stored failed row");
+
+	const thirdId = await createWithGuest("Third");
+	globalThis.__schedFail = () => true;
+	await deleteEvent(thirdId);
+	globalThis.__schedFail = null;
+	row = f.outbox().find((entry) => entry.event_id === thirdId && entry.method === "CANCEL");
+	f.sqlite.prepare("UPDATE calendar_itip_outbox SET status = 'refused', updated_at = ? WHERE id = ?").run(Math.floor(Date.now() / 1000) - 31 * 86_400, row.id);
+	const job31 = await app.deliverPendingOutbox(f.env, new Date());
+	assert.equal(job31.purged, 1, "failed cancellations purge after 30 days");
 });
 
 test("iCloud gone is final: declined is done, accepted/tentative is refused with reason gone and no mail", async (t) => {
@@ -1583,6 +1710,37 @@ test("legacy invited events get the main-sent UID in sent_uid backfill and later
 	assert.equal(edit.status, 200, await edit.text());
 	assert.match(icsText(f.sent[0]), /\r\nUID:ics_backfill@mailflare\r\n/);
 	assert.equal(f.event("ics_backfill").sent_uid, "ics_backfill@mailflare");
+
+	// A new CalDAV row with a client uid and a guest but no ORGANIZER keeps its client uid, not <id>@mailflare.
+	const newParticipants = buildParticipantsForTest([participant("guest@example.test")]);
+	f.sqlite.prepare(`INSERT INTO calendar_events (id, user_id, mailbox_id, title, description, location, attendees, color, repeat, repeat_days, repeat_interval, excluded_occurrences, time_zone, starts_at, ends_at, event_sequence, attendee_responses, rrule, is_draft, use_default_alerts, uid, organizer, participants, created_at, updated_at)
+		VALUES ('new_caldav', 'u1', 'mb1', 'New CalDAV', '', '', '["guest@example.test"]', 'blue', 'none', '[]', 1, '[]', 'UTC', 1893456000, 1893459600, 0, NULL, NULL, 0, 0, 'client-uid@example.test', NULL, ?, 1, 1)`).run(newParticipants);
+	await app.backfillCalendarUids(f.env, { pageSize: 500 });
+	const newRow = f.event("new_caldav");
+	assert.equal(newRow.uid, "client-uid@example.test");
+	assert.equal(newRow.sent_uid, null, "new rows are not backfilled as legacy invitations");
+});
+
+test("one Worker queue invocation shares one statement budget across continuation messages", async (t) => {
+	const f = await fixture(t);
+	const guests = Array.from({ length: 30 }, (_, index) => `guest${index}@example.test`);
+	const response = await app.eventsPost(new Request(`${ORIGIN}/api/calendar/events`, {
+		method: "POST", headers: f.auth,
+		body: JSON.stringify({ title: "Budget", startsAt: "2030-11-02T09:00:00.000Z", endsAt: "2030-11-02T10:00:00.000Z", mailboxId: "mb1", from: "owner@example.test", attendees: guests, timeZone: "Europe/Berlin" }),
+	}));
+	assert.equal(response.status, 200);
+	assert.equal(f.sent.length, 5);
+	const budget = { statements: 0, maxStatements: 1000, deferred: false };
+	const first = await app.deliverPendingOutbox(f.env, new Date(), { statementBudget: budget });
+	assert.equal(first.delivered, 20, "first message uses the shared invocation budget");
+	assert.equal(budget.statements, 1000);
+	const second = await app.deliverPendingOutbox(f.env, new Date(), { statementBudget: budget });
+	assert.equal(second.delivered, 0);
+	assert.equal(budget.deferred, true, "a second message in the same invocation defers instead of exceeding 1,000 statements");
+	const nextInvocation = { statements: 0, maxStatements: 1000, deferred: false };
+	const rest = await app.deliverPendingOutbox(f.env, new Date(), { statementBudget: nextInvocation });
+	assert.equal(rest.delivered, 5);
+	assert.equal(f.sent.length, 30);
 });
 
 test("changing an ordinary repeating series time shifts overrides and exclusions for web, feed and CalDAV", async (t) => {

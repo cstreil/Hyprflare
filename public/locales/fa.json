@@ -4246,5 +4246,7 @@
 	"calendar.deliveryUnknownConfirm": "تحویل تأیید نشد. آیا دعوت را دوباره ارسال می‌کنید؟",
 	"calendar.deliveryRetry": "ارسال دوباره",
 	"calendar.deliveryRetrySent": "دعوت دوباره ارسال شد",
-	"calendar.deliveryRetryFailed": "دعوت دوباره ارسال نشد"
+	"calendar.deliveryRetryFailed": "دعوت دوباره ارسال نشد",
+	"calendar.cancelledNotDelivered": "پیام لغو برای {count} مهمان ارسال نشد",
+	"calendar.cancelledDismiss": "پنهان کردن"
 }

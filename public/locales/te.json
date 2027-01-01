@@ -4246,5 +4246,7 @@
 	"calendar.deliveryUnknownConfirm": "డెలివరీని నిర్ధారించలేకపోయాము. ఆహ్వానాన్ని మళ్లీ పంపాలా?",
 	"calendar.deliveryRetry": "మళ్లీ పంపు",
 	"calendar.deliveryRetrySent": "ఆహ్వానం మళ్లీ పంపబడింది",
-	"calendar.deliveryRetryFailed": "ఆహ్వానాన్ని మళ్లీ పంపలేకపోయాము"
+	"calendar.deliveryRetryFailed": "ఆహ్వానాన్ని మళ్లీ పంపలేకపోయాము",
+	"calendar.cancelledNotDelivered": "{count} అతిథులకు రద్దు సమాచారాన్ని పంపలేకపోయాము",
+	"calendar.cancelledDismiss": "దాచు"
 }

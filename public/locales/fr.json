@@ -4267,5 +4267,7 @@
 	"calendar.deliveryUnknownConfirm": "La remise n'a pas pu être confirmée. Envoyer quand même l'invitation à nouveau ?",
 	"calendar.deliveryRetry": "Renvoyer",
 	"calendar.deliveryRetrySent": "Invitation renvoyée",
-	"calendar.deliveryRetryFailed": "L'invitation n'a pas pu être renvoyée"
+	"calendar.deliveryRetryFailed": "L'invitation n'a pas pu être renvoyée",
+	"calendar.cancelledNotDelivered": "L'annulation n'a pas pu être envoyée à {count} invité(s)",
+	"calendar.cancelledDismiss": "Masquer"
 }

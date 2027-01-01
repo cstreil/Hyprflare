@@ -445,7 +445,7 @@ export async function calendarRowsHash(master: Partial<CalendarEventRow>, overri
 
 /* ---------- idempotent paged UID backfill ---------- */
 
-export const CALENDAR_UID_JOB_STATEMENT_BUDGET = 900;
+export const CALENDAR_UID_JOB_STATEMENT_BUDGET = 300;
 export const CALENDAR_UID_JOB_PAGE_BUDGET = 50;
 export type CalendarUidBackfillOptions = { pageSize?: number; now?: Date; userId?: string; queryBudget?: number; maxStatements?: number };
 export type CalendarUidBackfillResult = { scanned: number; updated: number; done: boolean };
@@ -506,22 +506,12 @@ async function backfillCalendarUidsPage(env: CloudflareEnv, options: CalendarUid
 	const now = options.now ?? new Date();
 	let queries = 0;
 	const sentReady = await calendarSentUidColumnReady(env);
-	const sentCandidate = sentReady ? and(
-		isNull(calendarEvents.sentUid),
-		isNull(calendarEvents.responseStatus),
-		isNull(calendarEvents.inviteMessageId),
-		isNotNull(calendarEvents.attendees),
-		ne(calendarEvents.attendees, "[]"),
-		ne(calendarEvents.attendees, ""),
-		eq(calendarEvents.isDraft, false),
-		or(isNull(calendarEvents.uid), isNull(calendarEvents.participants), isNull(calendarEvents.organizer)),
-	) : undefined;
-	const pendingCondition = sentCandidate ? or(isNull(calendarEvents.uid), sentCandidate) : isNull(calendarEvents.uid);
 	const pageColumns = sentReady ? { ...fullCalendarEventColumns, sentUid: calendarEvents.sentUid } : fullCalendarEventColumns;
+	// `sent_uid` is backfilled only on legacy rows that existed before the migration: their stored uid is still NULL.
 	const rows = (await db.select(pageColumns as never).from(calendarEvents)
 		.where(and(
 			options.userId ? eq(calendarEvents.userId, options.userId) : undefined,
-			pendingCondition,
+			isNull(calendarEvents.uid),
 			isNull(calendarEvents.recurrenceId),
 			or(isNull(calendarEvents.davObjectId), eq(calendarEvents.davObjectId, calendarEvents.id)),
 		))
@@ -593,8 +583,8 @@ async function backfillCalendarUidsPage(env: CloudflareEnv, options: CalendarUid
 			attendees: invite ? invite.attendees.map((attendee) => attendee.email) : row.attendees,
 			attendeeResponses: row.attendeeResponses,
 		});
-		// Main sent native ids (`<id>@mailflare`) for invited rows; guests keep that UID in later mails.
-		const sentUid = sentReady ? (row.sentUid ?? (mainInvitedRow(row) ? defaultCalendarUid(row.id) : null)) : null;
+		// Main sent native ids (`<id>@mailflare`) for invited legacy rows; guests keep that UID in later mails.
+		const sentUid = sentReady && mainInvitedRow(row) ? defaultCalendarUid(row.id) : null;
 		prepared.push({
 			row, uid, organizer, participants, sentUid, storeBody,
 			changed: uid !== row.uid || organizer !== row.organizer || participants !== row.participants || (sentReady && sentUid !== (row.sentUid ?? null)),

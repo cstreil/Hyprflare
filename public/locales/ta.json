@@ -4246,5 +4246,7 @@
 	"calendar.deliveryUnknownConfirm": "வழங்கலை உறுதிப்படுத்த முடியவில்லை. அழைப்பை மீண்டும் அனுப்பவா?",
 	"calendar.deliveryRetry": "மீண்டும் அனுப்பு",
 	"calendar.deliveryRetrySent": "அழைப்பு மீண்டும் அனுப்பப்பட்டது",
-	"calendar.deliveryRetryFailed": "அழைப்பை மீண்டும் அனுப்ப முடியவில்லை"
+	"calendar.deliveryRetryFailed": "அழைப்பை மீண்டும் அனுப்ப முடியவில்லை",
+	"calendar.cancelledNotDelivered": "{count} விருந்தினர்களுக்கு ரத்து அறிவிப்பை அனுப்ப முடியவில்லை",
+	"calendar.cancelledDismiss": "மறை"
 }

@@ -4246,5 +4246,7 @@
 	"calendar.deliveryUnknownConfirm": "Penghantaran tidak dapat disahkan. Hantar semula jemputan?",
 	"calendar.deliveryRetry": "Hantar semula",
 	"calendar.deliveryRetrySent": "Jemputan dihantar semula",
-	"calendar.deliveryRetryFailed": "Jemputan tidak dapat dihantar semula"
+	"calendar.deliveryRetryFailed": "Jemputan tidak dapat dihantar semula",
+	"calendar.cancelledNotDelivered": "Pembatalan kepada {count} tetamu tidak dihantar",
+	"calendar.cancelledDismiss": "Sembunyikan"
 }

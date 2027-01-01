@@ -4246,5 +4246,7 @@
 	"calendar.deliveryUnknownConfirm": "ડિલિવરીની પુષ્ટિ થઈ શકી નથી. આમંત્રણ ફરીથી મોકલવું છે?",
 	"calendar.deliveryRetry": "ફરીથી મોકલો",
 	"calendar.deliveryRetrySent": "આમંત્રણ ફરીથી મોકલાયું",
-	"calendar.deliveryRetryFailed": "આમંત્રણ ફરીથી મોકલી શકાયું નથી"
+	"calendar.deliveryRetryFailed": "આમંત્રણ ફરીથી મોકલી શકાયું નથી",
+	"calendar.cancelledNotDelivered": "{count} મહેમાનોને રદ કરવાની સૂચના મોકલી શકાઈ નથી",
+	"calendar.cancelledDismiss": "છુપાવો"
 }

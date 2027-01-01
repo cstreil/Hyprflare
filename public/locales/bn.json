@@ -4246,5 +4246,7 @@
 	"calendar.deliveryUnknownConfirm": "ডেলিভারি নিশ্চিত করা যায়নি। তবুও আমন্ত্রণ আবার পাঠাবেন?",
 	"calendar.deliveryRetry": "আবার পাঠান",
 	"calendar.deliveryRetrySent": "আমন্ত্রণ আবার পাঠানো হয়েছে",
-	"calendar.deliveryRetryFailed": "আমন্ত্রণ আবার পাঠানো যায়নি"
+	"calendar.deliveryRetryFailed": "আমন্ত্রণ আবার পাঠানো যায়নি",
+	"calendar.cancelledNotDelivered": "{count} জন অতিথিকে বাতিলের বার্তা পাঠানো যায়নি",
+	"calendar.cancelledDismiss": "লুকান"
 }

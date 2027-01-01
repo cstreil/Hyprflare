@@ -4334,5 +4334,7 @@
 	"calendar.deliveryUnknownConfirm": "تعذر تأكيد التسليم. هل تريد إرسال الدعوة مرة أخرى على أي حال؟",
 	"calendar.deliveryRetry": "إرسال مرة أخرى",
 	"calendar.deliveryRetrySent": "تم إرسال الدعوة مرة أخرى",
-	"calendar.deliveryRetryFailed": "تعذر إرسال الدعوة مرة أخرى"
+	"calendar.deliveryRetryFailed": "تعذر إرسال الدعوة مرة أخرى",
+	"calendar.cancelledNotDelivered": "لم يتم إرسال الإلغاء إلى {count} ضيف",
+	"calendar.cancelledDismiss": "إخفاء"
 }

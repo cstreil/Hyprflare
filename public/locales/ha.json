@@ -4246,5 +4246,7 @@
 	"calendar.deliveryUnknownConfirm": "Ba a iya tabbatar da isarwa ba. A sake aika gayyatar?",
 	"calendar.deliveryRetry": "Sake aikawa",
 	"calendar.deliveryRetrySent": "An sake aika gayyatar",
-	"calendar.deliveryRetryFailed": "Ba a iya sake aika gayyatar ba"
+	"calendar.deliveryRetryFailed": "Ba a iya sake aika gayyatar ba",
+	"calendar.cancelledNotDelivered": "Ba a iya aika soke zuwa ga baƙi {count}",
+	"calendar.cancelledDismiss": "Ɓoye"
 }

@@ -4290,5 +4290,7 @@
 	"calendar.deliveryUnknownConfirm": "Nie udało się potwierdzić dostarczenia. Wysłać zaproszenie ponownie?",
 	"calendar.deliveryRetry": "Wyślij ponownie",
 	"calendar.deliveryRetrySent": "Zaproszenie wysłane ponownie",
-	"calendar.deliveryRetryFailed": "Nie udało się ponownie wysłać zaproszenia"
+	"calendar.deliveryRetryFailed": "Nie udało się ponownie wysłać zaproszenia",
+	"calendar.cancelledNotDelivered": "Odwołanie do {count} gości nie zostało wysłane",
+	"calendar.cancelledDismiss": "Ukryj"
 }

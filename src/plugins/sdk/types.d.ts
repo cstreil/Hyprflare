@@ -174,7 +174,7 @@ export type HookEvents = {
 	/** Which mailboxes a view over all inboxes loads. May only narrow `mailboxIds`. */
 	"mail:unifiedScope": { event: { userId: string; mailboxIds: string[]; primaryMailboxId: string }; result: { mailboxIds: string[] } | void };
 	cron: { event: { now: Date; schedule: "frequent" | "daily" }; result: void };
-	"queue:job": { event: { job: string; payload: unknown; /** System environment for the built-in apps; absent on older hosts. */ env?: unknown }; result: void };
+	"queue:job": { event: { job: string; payload: unknown; /** System environment for isolated built-in apps only; absent on older hosts and for other plugins. */ env?: unknown; /** Shared statement budget of this queue invocation for built-in apps. */ budget?: { statements: number; maxStatements: number; deferred?: boolean } }; result: void };
 	"plugin:install": { event: Record<string, never>; result: void };
 	"plugin:uninstall": { event: Record<string, never>; result: void };
 	"plugin:enable": { event: Record<string, never>; result: void };

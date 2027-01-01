@@ -4246,5 +4246,7 @@
 	"calendar.deliveryUnknownConfirm": "ವಿತರಣೆಯನ್ನು ದೃಢೀಕರಿಸಲಾಗಲಿಲ್ಲ. ಆಹ್ವಾನವನ್ನು ಮತ್ತೆ ಕಳುಹಿಸುವುದೇ?",
 	"calendar.deliveryRetry": "ಮತ್ತೆ ಕಳುಹಿಸಿ",
 	"calendar.deliveryRetrySent": "ಆಹ್ವಾನವನ್ನು ಮತ್ತೆ ಕಳುಹಿಸಲಾಗಿದೆ",
-	"calendar.deliveryRetryFailed": "ಆಹ್ವಾನವನ್ನು ಮತ್ತೆ ಕಳುಹಿಸಲಾಗಲಿಲ್ಲ"
+	"calendar.deliveryRetryFailed": "ಆಹ್ವಾನವನ್ನು ಮತ್ತೆ ಕಳುಹಿಸಲಾಗಲಿಲ್ಲ",
+	"calendar.cancelledNotDelivered": "{count} ಅತಿಥಿಗಳಿಗೆ ರದ್ದತಿಯನ್ನು ಕಳುಹಿಸಲಾಗಲಿಲ್ಲ",
+	"calendar.cancelledDismiss": "ಮರೆಮಾಡಿ"
 }

@@ -4246,5 +4246,7 @@
 	"calendar.deliveryUnknownConfirm": "无法确认是否送达。仍要重新发送邀请吗？",
 	"calendar.deliveryRetry": "重新发送",
 	"calendar.deliveryRetrySent": "邀请已重新发送",
-	"calendar.deliveryRetryFailed": "无法重新发送邀请"
+	"calendar.deliveryRetryFailed": "无法重新发送邀请",
+	"calendar.cancelledNotDelivered": "未能向 {count} 位来宾发送取消通知",
+	"calendar.cancelledDismiss": "隐藏"
 }

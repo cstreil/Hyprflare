@@ -4246,5 +4246,7 @@
 	"calendar.deliveryUnknownConfirm": "डिलीवरी की पुष्टि नहीं हो सकी। क्या निमंत्रण फिर भी दोबारा भेजें?",
 	"calendar.deliveryRetry": "फिर से भेजें",
 	"calendar.deliveryRetrySent": "निमंत्रण फिर से भेजा गया",
-	"calendar.deliveryRetryFailed": "निमंत्रण फिर से नहीं भेजा जा सका"
+	"calendar.deliveryRetryFailed": "निमंत्रण फिर से नहीं भेजा जा सका",
+	"calendar.cancelledNotDelivered": "{count} मेहमानों को रद्दीकरण नहीं भेजा जा सका",
+	"calendar.cancelledDismiss": "छिपाएं"
 }

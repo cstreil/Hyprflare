@@ -4246,5 +4246,7 @@
 	"calendar.deliveryUnknownConfirm": "Uwasilishaji haukuweza kuthibitishwa. Tuma mwaliko tena?",
 	"calendar.deliveryRetry": "Tuma tena",
 	"calendar.deliveryRetrySent": "Mwaliko umetumwa tena",
-	"calendar.deliveryRetryFailed": "Mwaliko haukuweza kutumwa tena"
+	"calendar.deliveryRetryFailed": "Mwaliko haukuweza kutumwa tena",
+	"calendar.cancelledNotDelivered": "Kughairi hakukutumwa kwa wageni {count}",
+	"calendar.cancelledDismiss": "Ficha"
 }

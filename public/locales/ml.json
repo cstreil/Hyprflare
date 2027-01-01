@@ -4246,5 +4246,7 @@
 	"calendar.deliveryUnknownConfirm": "ഡെലിവറി സ്ഥിരീകരിക്കാനായില്ല. ക്ഷണം വീണ്ടും അയയ്ക്കണോ?",
 	"calendar.deliveryRetry": "വീണ്ടും അയയ്ക്കുക",
 	"calendar.deliveryRetrySent": "ക്ഷണം വീണ്ടും അയച്ചു",
-	"calendar.deliveryRetryFailed": "ക്ഷണം വീണ്ടും അയയ്ക്കാനായില്ല"
+	"calendar.deliveryRetryFailed": "ക്ഷണം വീണ്ടും അയയ്ക്കാനായില്ല",
+	"calendar.cancelledNotDelivered": "{count} അതിഥികൾക്ക് റദ്ദാക്കൽ അയയ്ക്കാനായില്ല",
+	"calendar.cancelledDismiss": "മറയ്ക്കുക"
 }

@@ -4267,5 +4267,7 @@
 	"calendar.deliveryUnknownConfirm": "Não foi possível confirmar a entrega. Enviar novamente o convite?",
 	"calendar.deliveryRetry": "Enviar novamente",
 	"calendar.deliveryRetrySent": "Convite enviado novamente",
-	"calendar.deliveryRetryFailed": "Não foi possível enviar o convite novamente"
+	"calendar.deliveryRetryFailed": "Não foi possível enviar o convite novamente",
+	"calendar.cancelledNotDelivered": "Cancelamento para {count} convidado(s) não foi enviado",
+	"calendar.cancelledDismiss": "Ocultar"
 }

@@ -26,6 +26,8 @@ export type JmapAreaExtraCapability = {
 	capability: string;
 	sessionCapability?: Record<string, unknown>;
 	accountCapability?: Record<string, unknown>;
+	/** Advertise the capability in primaryAccounts too (for account-bound vendor capabilities). */
+	primaryAccount?: boolean;
 };
 export type JmapAreaAdapter = {
 	area: JmapAreaName;

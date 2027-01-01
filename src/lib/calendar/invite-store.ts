@@ -713,7 +713,8 @@ export async function registerInboundInvite(env: CloudflareEnv, input: { userId:
 			const batch: unknown[] = [db.update(calendarEvents).set({ excludedOccurrences: newExcluded, inviteSender, updatedAt: now }).where(where)];
 			if (isDavResource) {
 				batch.push(db.delete(calendarEvents).where(and(eq(calendarEvents.userId, input.userId), eq(calendarEvents.davObjectId, id), eq(calendarEvents.recurrenceId, plan.occurrence))));
-				batch.push(db.update(davCalendarObjects).set({ body: null, rowsHash: null, updatedAt: now }).where(and(eq(davCalendarObjects.id, id), eq(davCalendarObjects.userId, input.userId))));
+				// Keep the client's body (unmapped lines, alarms) and mark only its rows stale so readers merge from rows.
+				batch.push(db.update(davCalendarObjects).set({ rowsHash: null }).where(and(eq(davCalendarObjects.id, id), eq(davCalendarObjects.userId, input.userId))));
 			}
 			// A moved occurrence that is cancelled later must disappear, not win over the new exclusion.
 			await deleteEventOverride(db, id, plan.occurrence.getTime(), { batch, skipParentUpdate: true, now });

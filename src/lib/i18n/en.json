@@ -4246,5 +4246,7 @@
 	"calendar.deliveryUnknownConfirm": "Delivery could not be confirmed. Send the invitation again anyway?",
 	"calendar.deliveryRetry": "Send again",
 	"calendar.deliveryRetrySent": "Invitation sent again",
-	"calendar.deliveryRetryFailed": "The invitation could not be sent again"
+	"calendar.deliveryRetryFailed": "The invitation could not be sent again",
+	"calendar.cancelledNotDelivered": "Cancellation to {count} guest(s) not delivered",
+	"calendar.cancelledDismiss": "Dismiss"
 }

@@ -4267,5 +4267,7 @@
 	"calendar.deliveryUnknownConfirm": "Impossibile confermare la consegna. Inviare comunque di nuovo l'invito?",
 	"calendar.deliveryRetry": "Invia di nuovo",
 	"calendar.deliveryRetrySent": "Invito inviato di nuovo",
-	"calendar.deliveryRetryFailed": "Impossibile inviare di nuovo l'invito"
+	"calendar.deliveryRetryFailed": "Impossibile inviare di nuovo l'invito",
+	"calendar.cancelledNotDelivered": "L'annullamento non è stato inviato a {count} invitato/i",
+	"calendar.cancelledDismiss": "Nascondi"
 }

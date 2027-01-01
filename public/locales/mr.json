@@ -4246,5 +4246,7 @@
 	"calendar.deliveryUnknownConfirm": "वितरणाची पुष्टी झाली नाही. तरीही आमंत्रण पुन्हा पाठवायचे?",
 	"calendar.deliveryRetry": "पुन्हा पाठवा",
 	"calendar.deliveryRetrySent": "आमंत्रण पुन्हा पाठवले",
-	"calendar.deliveryRetryFailed": "आमंत्रण पुन्हा पाठवता आले नाही"
+	"calendar.deliveryRetryFailed": "आमंत्रण पुन्हा पाठवता आले नाही",
+	"calendar.cancelledNotDelivered": "{count} पाहुण्यांना रद्द करण्याची सूचना पाठवता आली नाही",
+	"calendar.cancelledDismiss": "लपवा"
 }

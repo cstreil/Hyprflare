@@ -4246,5 +4246,7 @@
 	"calendar.deliveryUnknownConfirm": "Bezorging kon niet worden bevestigd. Uitnodiging toch opnieuw versturen?",
 	"calendar.deliveryRetry": "Opnieuw versturen",
 	"calendar.deliveryRetrySent": "Uitnodiging opnieuw verzonden",
-	"calendar.deliveryRetryFailed": "Uitnodiging kon niet opnieuw worden verzonden"
+	"calendar.deliveryRetryFailed": "Uitnodiging kon niet opnieuw worden verzonden",
+	"calendar.cancelledNotDelivered": "Annulering aan {count} gast(en) niet verzonden",
+	"calendar.cancelledDismiss": "Verbergen"
 }

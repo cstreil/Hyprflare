@@ -4246,5 +4246,7 @@
 	"calendar.deliveryUnknownConfirm": "配信を確認できませんでした。それでも招待を再送しますか？",
 	"calendar.deliveryRetry": "再送",
 	"calendar.deliveryRetrySent": "招待を再送しました",
-	"calendar.deliveryRetryFailed": "招待を再送できませんでした"
+	"calendar.deliveryRetryFailed": "招待を再送できませんでした",
+	"calendar.cancelledNotDelivered": "{count} 名のゲストにキャンセルを送信できませんでした",
+	"calendar.cancelledDismiss": "非表示"
 }

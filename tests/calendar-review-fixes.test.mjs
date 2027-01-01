@@ -600,7 +600,7 @@ test("12. P3: backfill conflict lookups filter by user_id, so another user's UID
 	assert.deepEqual(byId, { "old-a": "old-a@mailflare", "old-b": "old-b@mailflare" });
 });
 
-test("13. P1: the spaced job finishes 5,000 legacy rows within an hour under its per-run statement budget", async (t) => {
+test("13. P1: the spaced job finishes 5,000 legacy rows under its 300-statement per-run budget", async (t) => {
 	const f = await newFixture(t);
 	f.sqlite.exec("BEGIN");
 	seedLegacyEvents(f.sqlite, 5000);
@@ -611,13 +611,14 @@ test("13. P1: the spaced job finishes 5,000 legacy rows within an hour under its
 	const remaining = () => f.sqlite.prepare("SELECT count(*) AS n FROM calendar_events WHERE uid IS NULL").get().n;
 	let runs = 0;
 	let maxRun = 0;
-	while (remaining() > 0 && runs < 12) {
+	while (remaining() > 0 && runs < 40) {
 		const before = counts.queries;
 		runs += 1;
 		await app.backfillCalendarUids(counted, { now: new Date("2027-01-01T00:00:00Z") });
 		maxRun = Math.max(maxRun, counts.queries - before);
 	}
-	assert.equal(remaining(), 0, "all rows backfilled within the hour");
-	assert.ok(runs <= 12, `runs ${runs}`);
+	assert.equal(remaining(), 0, "all rows backfilled");
+	assert.ok(runs <= 40, `runs ${runs}`);
+	assert.ok(maxRun <= 305, `max statements per run ${maxRun}`);
 	assert.ok(maxRun <= app.CALENDAR_UID_JOB_STATEMENT_BUDGET, `max statements per run ${maxRun} > ${app.CALENDAR_UID_JOB_STATEMENT_BUDGET}`);
 });

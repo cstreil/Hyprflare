@@ -4246,5 +4246,7 @@
 	"calendar.deliveryUnknownConfirm": "ਡਿਲੀਵਰੀ ਦੀ ਪੁਸ਼ਟੀ ਨਹੀਂ ਹੋ ਸਕੀ। ਕੀ ਸੱਦਾ ਦੁਬਾਰਾ ਭੇਜਣਾ ਹੈ?",
 	"calendar.deliveryRetry": "ਦੁਬਾਰਾ ਭੇਜੋ",
 	"calendar.deliveryRetrySent": "ਸੱਦਾ ਦੁਬਾਰਾ ਭੇਜਿਆ ਗਿਆ",
-	"calendar.deliveryRetryFailed": "ਸੱਦਾ ਦੁਬਾਰਾ ਨਹੀਂ ਭੇਜਿਆ ਜਾ ਸਕਿਆ"
+	"calendar.deliveryRetryFailed": "ਸੱਦਾ ਦੁਬਾਰਾ ਨਹੀਂ ਭੇਜਿਆ ਜਾ ਸਕਿਆ",
+	"calendar.cancelledNotDelivered": "{count} ਮਹਿਮਾਨਾਂ ਨੂੰ ਰੱਦ ਕਰਨ ਦੀ ਸੂਚਨਾ ਨਹੀਂ ਭੇਜੀ ਗਈ",
+	"calendar.cancelledDismiss": "ਛੁਪਾਓ"
 }

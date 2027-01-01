@@ -4246,5 +4246,7 @@
 	"calendar.deliveryUnknownConfirm": "ยืนยันการส่งไม่ได้ จะส่งคำเชิญอีกครั้งหรือไม่?",
 	"calendar.deliveryRetry": "ส่งอีกครั้ง",
 	"calendar.deliveryRetrySent": "ส่งคำเชิญอีกครั้งแล้ว",
-	"calendar.deliveryRetryFailed": "ส่งคำเชิญอีกครั้งไม่ได้"
+	"calendar.deliveryRetryFailed": "ส่งคำเชิญอีกครั้งไม่ได้",
+	"calendar.cancelledNotDelivered": "ไม่สามารถส่งการยกเลิกให้แขก {count} คนได้",
+	"calendar.cancelledDismiss": "ซ่อน"
 }

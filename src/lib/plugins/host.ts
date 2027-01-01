@@ -5,13 +5,14 @@ import { messages } from "@/db/schema";
 import { listAccessibleMailboxes } from "@/lib/mailboxes/access";
 import type { DecorateListEvent, HookName, PluginContext, PluginDefinition, SpamSignalsEvent } from "@mailflare/plugin-sdk";
 import { plugins } from "@/plugins/generated";
+import { catalog } from "./catalog";
 import { idsOf, resolveAlias } from "./alias";
 import { pluginsForHook, runHook, type HookRunOptions } from "./bus-utils";
 import { pluginContext } from "./context";
 import { runSpamSignalHook } from "./spam-signals-utils";
 import type { SpamEngine, SpamSignal } from "@/lib/spam/types";
 import { getPluginStates, isEnabledIn, savePluginState } from "./state";
-import type { PluginJobMessage } from "./jobs-types";
+import type { PluginJobBudget, PluginJobMessage } from "./jobs-types";
 
 /** The plugins in this build. */
 export function buildPlugins(): PluginDefinition[] {
@@ -173,11 +174,17 @@ export async function runPluginCron(env: CloudflareEnv, now: Date, schedule: "fr
 	await run(env, "cron", () => ({ now, schedule }));
 }
 
-export async function processPluginJob(env: CloudflareEnv, message: PluginJobMessage): Promise<void> {
+export async function processPluginJob(env: CloudflareEnv, message: PluginJobMessage, budget?: PluginJobBudget): Promise<void> {
 	const plugin = findPlugin(message.pluginId);
 	// A job for a plugin that left the build or is switched off is dropped, not retried forever.
 	if (!plugin?.hooks?.["queue:job"] || !(await isPluginEnabled(env, plugin.id))) return;
-	await plugin.hooks["queue:job"].handler({ job: message.job, payload: message.payload, env }, pluginContext(env, plugin));
+	// Only isolated apps shipped with Mailflare may see the system env and the invocation budget.
+	const builtIn = catalog.available.some((entry) => entry.id === plugin.id && entry.kind === "app" && entry.isolated === true);
+	await plugin.hooks["queue:job"].handler({
+		job: message.job,
+		payload: message.payload,
+		...(builtIn ? { env, ...(budget ? { budget } : {}) } : {}),
+	}, pluginContext(env, plugin));
 }
 
 export async function runLifecycleHook(env: CloudflareEnv, pluginId: string, hook: "plugin:install" | "plugin:uninstall" | "plugin:enable" | "plugin:disable"): Promise<void> {

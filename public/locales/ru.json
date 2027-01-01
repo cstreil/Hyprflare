@@ -4290,5 +4290,7 @@
 	"calendar.deliveryUnknownConfirm": "Не удалось подтвердить доставку. Всё равно отправить приглашение снова?",
 	"calendar.deliveryRetry": "Отправить снова",
 	"calendar.deliveryRetrySent": "Приглашение отправлено снова",
-	"calendar.deliveryRetryFailed": "Не удалось отправить приглашение снова"
+	"calendar.deliveryRetryFailed": "Не удалось отправить приглашение снова",
+	"calendar.cancelledNotDelivered": "Отмена не отправлена {count} гостям",
+	"calendar.cancelledDismiss": "Скрыть"
 }

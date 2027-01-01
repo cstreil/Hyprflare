@@ -4246,5 +4246,7 @@
 	"calendar.deliveryUnknownConfirm": "බෙදාහැරීම තහවුරු කළ නොහැක. ආරාධනය නැවත යවන්නද?",
 	"calendar.deliveryRetry": "නැවත යවන්න",
 	"calendar.deliveryRetrySent": "ආරාධනය නැවත යවන ලදි",
-	"calendar.deliveryRetryFailed": "ආරාධනය නැවත යැවීමට නොහැකි විය"
+	"calendar.deliveryRetryFailed": "ආරාධනය නැවත යැවීමට නොහැකි විය",
+	"calendar.cancelledNotDelivered": "{count} අමුත්තන්ට අවලංගු කිරීම යැවීමට නොහැකි විය",
+	"calendar.cancelledDismiss": "සඟවන්න"
 }

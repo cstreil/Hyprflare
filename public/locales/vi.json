@@ -1828,6 +1828,7 @@
 	"invite.added": "Đã cập nhật lịch",
 	"invite.declined": "Đã xóa khỏi lịch của bạn",
 	"invite.failed": "Không thể cập nhật lời mời",
+	"invite.icloudEventGone": "Người tổ chức đã xóa sự kiện này trên iCloud.",
 	"invite.icloudNotDelivered": "Không thể gửi câu trả lời của bạn đến người tổ chức.",
 	"invite.icloudNotConfirmed": "Apple chưa xác nhận câu trả lời của bạn. Bạn vẫn có thể trả lời trên trang của Apple.",
 	"invite.openAppleInvitation": "Trả lời trên trang của Apple",
@@ -4239,5 +4240,11 @@
 	"contacts.noneSelected": "Chưa chọn người nào",
 	"contacts.unblock": "Bỏ chặn liên hệ",
 	"contacts.viewAll": "Xem tất cả",
-	"contacts.discardConfirm": "Hủy bỏ"
+	"contacts.discardConfirm": "Hủy bỏ",
+	"calendar.deliveryNotDelivered": "Lời mời chưa được gửi",
+	"calendar.deliveryUnknown": "Trạng thái gửi không rõ ràng",
+	"calendar.deliveryUnknownConfirm": "Không thể xác nhận việc gửi. Vẫn gửi lại lời mời?",
+	"calendar.deliveryRetry": "Gửi lại",
+	"calendar.deliveryRetrySent": "Đã gửi lại lời mời",
+	"calendar.deliveryRetryFailed": "Không thể gửi lại lời mời"
 }

@@ -1182,6 +1182,8 @@ export const calendarEvents = sqliteTable(
 		inviteSequence: integer("invite_sequence"),
 		/** Outgoing iTIP revision counter; every sent invitation or update bumps SEQUENCE so guests ignore stale mail. */
 		eventSequence: integer("event_sequence").notNull().default(0),
+		/** UID guests received in the last invitation/update; null until the first mail or uid backfill. */
+		sentUid: text("sent_uid"),
 		/** JSON map of guest address to accepted, tentative or declined, filled from their replies to an invitation this user sent. */
 		attendeeResponses: text("attendee_responses"),
 		/** Raw RFC 5545 RRULE value for a repeat the repeat_* columns cannot express; set exactly when `repeat` is "custom". */
@@ -1245,6 +1247,25 @@ export const calendarEventOverrides = sqliteTable(
 		uniqueIndex("calendar_event_overrides_event_occurrence_idx").on(t.eventId, t.occurrenceMs),
 		index("calendar_event_overrides_event_idx").on(t.eventId),
 	],
+);
+
+/** Last inbound occurrence REQUEST/CANCEL revision per (master, occurrence): equal-SEQUENCE duplicate ordering. */
+export const calendarInviteOccurrenceMessages = sqliteTable(
+	"calendar_invite_occurrence_messages",
+	{
+		id: text("id").primaryKey(),
+		eventId: text("event_id")
+			.notNull()
+			.references(() => calendarEvents.id, { onDelete: "cascade" }),
+		/** Start of the occurrence, epoch ms. */
+		occurrenceMs: integer("occurrence_ms").notNull(),
+		inviteSequence: integer("invite_sequence").notNull().default(0),
+		inviteDtstamp: timestamp("invite_dtstamp").notNull(),
+		updatedAt: timestamp("updated_at")
+			.notNull()
+			.$defaultFn(() => new Date()),
+	},
+	(t) => [index("calendar_invite_occurrence_messages_event_idx").on(t.eventId)],
 );
 
 /**
@@ -1321,6 +1342,9 @@ export const calendarEventNotifications = sqliteTable(
 /**
  * iTIP outbox (JMAP calendars section 8): scheduling mail is planned after commit, one row per
  * (event, uid, method, recipient, recurrenceId, sequence); id is the deterministic key (see uid.ts).
+ * Queue state, not derived: listed in the calendar app's mailflare.tables, so backups carry pending,
+ * unknown, refused and sent rows. Never contains iCloud tokens or links. Finished rows are deleted after
+ * 7 days (addresses and ICS with them); pending rows expire after 48 hours.
  */
 export const calendarItipOutbox = sqliteTable(
 	"calendar_itip_outbox",
@@ -1345,10 +1369,42 @@ export const calendarItipOutbox = sqliteTable(
 		createdAt: timestamp("created_at").notNull().$defaultFn(() => new Date()),
 		updatedAt: timestamp("updated_at").notNull().$defaultFn(() => new Date()),
 		sentAt: timestamp("sent_at"),
+		/** Earliest next try for a pending row (backoff); null/undefined means due now. */
+		nextAttemptAt: timestamp("next_attempt_at"),
+		/** When the current sending worker claimed the row; an expired lease becomes unknown, never resent. */
+		claimedAt: timestamp("claimed_at"),
+		/** Monotonic revision per event/recipient/occurrence/method so repeated answers and retries get own rows. */
+		revision: integer("revision").notNull().default(0),
+		/** Shared content row with subject, text and ICS; null on rows written before migration 0004. */
+		contentId: text("content_id"),
 	},
 	(t) => [
 		index("calendar_itip_outbox_user_idx").on(t.userId),
 		index("calendar_itip_outbox_event_idx").on(t.eventId),
+		index("calendar_itip_outbox_pending_idx").on(t.status, t.nextAttemptAt),
+		index("calendar_itip_outbox_content_idx").on(t.contentId),
+	],
+);
+
+/**
+ * Shared iTIP mail content, one row per change (subject, text and ICS), referenced by outbox rows.
+ * Purged with the outbox rows once no row references it.
+ */
+export const calendarItipOutboxContent = sqliteTable(
+	"calendar_itip_outbox_content",
+	{
+		id: text("id").primaryKey(),
+		userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+		eventId: text("event_id").notNull(),
+		subject: text("subject"),
+		textBody: text("text_body"),
+		icsBody: text("ics_body"),
+		createdAt: timestamp("created_at").notNull().$defaultFn(() => new Date()),
+		updatedAt: timestamp("updated_at").notNull().$defaultFn(() => new Date()),
+	},
+	(t) => [
+		index("calendar_itip_outbox_content_user_idx").on(t.userId),
+		index("calendar_itip_outbox_content_event_idx").on(t.eventId),
 	],
 );
 

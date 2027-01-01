@@ -61,7 +61,7 @@ const USER_SEED = `
 const appMigration = (name) => readFileSync(join(root, `extensions/plugin-app-calendar/migrations/sqlite/${name}.sql`), "utf8")
 	.split("--> statement-breakpoint").map((part) => part.trim()).filter(Boolean);
 function upgrade(sqlite) {
-	for (const name of ["0001_jmap_calendar", "0002_calendar_changelog"]) for (const statement of appMigration(name)) sqlite.exec(statement);
+	for (const name of ["0001_jmap_calendar", "0002_calendar_changelog", "0003_calendar_occurrence_messages"]) for (const statement of appMigration(name)) sqlite.exec(statement);
 }
 const ics = (...lines) => `${lines.join("\r\n")}\r\n`;
 const requestIcs = (lines) => ics("BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Test//EN", "METHOD:REQUEST", "BEGIN:VEVENT", ...lines, "END:VEVENT", "END:VCALENDAR");
@@ -140,7 +140,10 @@ test("single-occurrence replies bump the master updated_at and log; repeating th
 	const guest = participants.find((participant) => participant.email === "guest@example.com");
 	assert.equal(guest.scheduleSequence, 0);
 	assert.ok(guest.scheduleUpdated);
-	assert.ok(changes(sqlite).length >= 1 && changes(sqlite).every((change) => change.c === "cal:u1" && change.k === "evt_series" && change.t === "updated"));
+	const loggedOccurrence = changes(sqlite);
+	assert.ok(loggedOccurrence.some((change) => change.c === "cal:u1" && change.k === "evt_series" && change.t === "updated"));
+	assert.ok(loggedOccurrence.some((change) => change.c === "cal:u1" && change.k.startsWith("ntf_") && change.t === "created"));
+	assert.ok(loggedOccurrence.every((change) => change.c === "cal:u1"));
 	sqlite.prepare("UPDATE calendar_events SET updated_at = 1 WHERE id = 'evt_series'").run();
 	clearChanges(sqlite);
 	await deliverInvite(env, { messageId: "r2", sender: "guest@example.com", text: reply });
@@ -165,7 +168,10 @@ test("whole-series replies bump updated_at and log; repeating them is a no-op", 
 	assert.ok(row.updated_at > 1);
 	const guest = Object.values(JSON.parse(row.participants)).find((participant) => participant.email === "guest@example.com");
 	assert.equal(guest.scheduleSequence, 0);
-	assert.ok(changes(sqlite).length >= 1 && changes(sqlite).every((change) => change.c === "cal:u1" && change.k === "evt_rsvp" && change.t === "updated"));
+	const loggedWholeSeries = changes(sqlite);
+	assert.ok(loggedWholeSeries.some((change) => change.c === "cal:u1" && change.k === "evt_rsvp" && change.t === "updated"));
+	assert.ok(loggedWholeSeries.some((change) => change.c === "cal:u1" && change.k.startsWith("ntf_") && change.t === "created"));
+	assert.ok(loggedWholeSeries.every((change) => change.c === "cal:u1"));
 	sqlite.prepare("UPDATE calendar_events SET updated_at = 1 WHERE id = 'evt_rsvp'").run();
 	clearChanges(sqlite);
 	await deliverInvite(env, { messageId: "w2", sender: "guest@example.com", text: reply });

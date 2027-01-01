@@ -1837,6 +1837,7 @@
 	"invite.added": "کیلنڈر اپ ڈیٹ ہو گیا",
 	"invite.declined": "آپ کے کیلنڈر سے ہٹا دیا گیا",
 	"invite.failed": "دعوت اپ ڈیٹ نہیں ہو سکی",
+	"invite.icloudEventGone": "منتظم نے iCloud پر یہ ایونٹ حذف کر دیا ہے۔",
 	"invite.icloudNotDelivered": "آپ کا جواب منتظم تک نہیں پہنچ سکا۔",
 	"invite.icloudNotConfirmed": "Apple نے آپ کا جواب کنفرم نہیں کیا۔ آپ پھر بھی Apple کے صفحے پر جواب دے سکتے ہیں۔",
 	"invite.openAppleInvitation": "Apple کے صفحے پر جواب دیں",
@@ -4239,5 +4240,11 @@
 	"contacts.noneSelected": "کوئی شخص منتخب نہیں",
 	"contacts.unblock": "رابطہ غیر مسدود کریں",
 	"contacts.viewAll": "سب دیکھیں",
-	"contacts.discardConfirm": "رد کریں"
+	"contacts.discardConfirm": "رد کریں",
+	"calendar.deliveryNotDelivered": "دعوت نہیں پہنچی",
+	"calendar.deliveryUnknown": "ترسیل غیر واضح ہے",
+	"calendar.deliveryUnknownConfirm": "ترسیل کی تصدیق نہیں ہو سکی۔ کیا دعوت دوبارہ بھیجیں؟",
+	"calendar.deliveryRetry": "دوبارہ بھیجیں",
+	"calendar.deliveryRetrySent": "دعوت دوبارہ بھیج دی گئی",
+	"calendar.deliveryRetryFailed": "دعوت دوبارہ نہیں بھیجی جا سکی"
 }

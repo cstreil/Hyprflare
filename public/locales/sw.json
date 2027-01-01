@@ -1839,6 +1839,7 @@
 	"invite.added": "Kalenda imesasishwa",
 	"invite.declined": "Imeondolewa kwenye kalenda yako",
 	"invite.failed": "Imeshindwa kusasisha mwaliko",
+	"invite.icloudEventGone": "Mratibu amefuta tukio hili kwenye iCloud.",
 	"invite.icloudNotDelivered": "Jibu lako halikuweza kufikishwa kwa mratibu.",
 	"invite.icloudNotConfirmed": "Apple haijathibitisha jibu lako. Bado unaweza kujibu kwenye ukurasa wa Apple.",
 	"invite.openAppleInvitation": "Jibu kwenye ukurasa wa Apple",
@@ -4239,5 +4240,11 @@
 	"contacts.noneSelected": "Hakuna mtu aliyeteuliwa",
 	"contacts.unblock": "Ondoa kizuizi cha mwasiliani",
 	"contacts.viewAll": "Angalia zote",
-	"contacts.discardConfirm": "Tupa"
+	"contacts.discardConfirm": "Tupa",
+	"calendar.deliveryNotDelivered": "Mwaliko haujafika",
+	"calendar.deliveryUnknown": "Uwasilishaji haujulikani",
+	"calendar.deliveryUnknownConfirm": "Uwasilishaji haukuweza kuthibitishwa. Tuma mwaliko tena?",
+	"calendar.deliveryRetry": "Tuma tena",
+	"calendar.deliveryRetrySent": "Mwaliko umetumwa tena",
+	"calendar.deliveryRetryFailed": "Mwaliko haukuweza kutumwa tena"
 }

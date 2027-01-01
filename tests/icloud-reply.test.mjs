@@ -295,6 +295,8 @@ test("stored invite answers keep an unconfirmed prefix until confirmed", () => {
 	assert.deepEqual(app.parseStoredInviteAnswer("accepted"), { response: "accepted", unconfirmed: false });
 	assert.deepEqual(app.parseStoredInviteAnswer("unconfirmed:declined"), { response: "declined", unconfirmed: true });
 	assert.deepEqual(app.parseStoredInviteAnswer("unconfirmed-counter:tentative"), { response: "tentative", unconfirmed: true, counter: true });
+	assert.deepEqual(app.parseStoredInviteAnswer("gone:accepted"), { response: "accepted", unconfirmed: false, gone: true });
+	assert.equal(app.storedInviteAnswer("accepted", false, false, true), "gone:accepted");
 	assert.equal(app.parseStoredInviteAnswer("unconfirmed:bogus"), null);
 	assert.equal(app.storedInviteAnswer("tentative", true), "unconfirmed:tentative");
 	assert.equal(app.storedInviteAnswer("tentative", true, true), "unconfirmed-counter:tentative");
@@ -321,6 +323,86 @@ test("a stalled read-back body is cut off by the same timeout", async () => {
 	assert.equal(outcome.confirmed, false);
 	assert.equal(cancelled, true, "the stalled body reader is cancelled");
 	assert.ok(Date.now() - started < 1000, "the body timeout finishes well before a test timeout");
+});
+
+test("gone needs 404 from both invitereply and inviterequest, also after readFirst", async () => {
+	const calls = [];
+	const gone = await app.answerICloudInvitation({
+		link: LINK_OBJECT,
+		response: "accepted",
+		timeZone: "Europe/Berlin",
+		locale: "en",
+		fetch: async (url, init) => {
+			calls.push({ url, init });
+			return new Response(null, { status: 404 });
+		},
+	});
+	assert.deepEqual({ confirmed: gone.confirmed, reason: gone.reason, status: gone.status }, { confirmed: false, reason: "gone", status: 404 });
+	assert.deepEqual(calls.map((call) => call.init.method), ["POST", "GET"]);
+
+	const readCalls = [];
+	const readGone = await app.answerICloudInvitation({
+		link: LINK_OBJECT,
+		response: "tentative",
+		timeZone: "Europe/Berlin",
+		locale: "en",
+		readFirst: true,
+		fetch: async (url, init) => {
+			readCalls.push({ url, init });
+			return new Response(null, { status: 404 });
+		},
+	});
+	assert.equal(readGone.reason, "gone");
+	assert.deepEqual(readCalls.map((call) => call.init.method), ["GET", "POST", "GET"], "readFirst 404 still posts once");
+
+	const retryCalls = [];
+	const retry = await app.answerICloudInvitation({
+		link: LINK_OBJECT,
+		response: "accepted",
+		timeZone: "Europe/Berlin",
+		locale: "en",
+		readFirst: true,
+		fetch: async (url, init) => {
+			retryCalls.push({ url, init });
+			if (init.method === "POST") return new Response(null, { status: 200 });
+			if (retryCalls.length === 1) return new Response(null, { status: 404 });
+			return jsonResponse({ Event: { isMe: true, inviteeStatus: "ACCEPTED" } });
+		},
+	});
+	assert.equal(retry.confirmed, true);
+	assert.equal(retry.how, "readback");
+	assert.deepEqual(retryCalls.map((call) => call.init.method), ["GET", "POST", "GET"]);
+});
+
+test("one 404, a 403, or a 200 is not gone", async () => {
+	const post404get500 = await app.answerICloudInvitation({
+		link: LINK_OBJECT,
+		response: "accepted",
+		timeZone: "Europe/Berlin",
+		locale: "en",
+		fetch: async (_url, init) => new Response(null, { status: init.method === "POST" ? 404 : 500 }),
+	});
+	assert.notEqual(post404get500.reason, "gone");
+	assert.equal(post404get500.confirmed, false);
+
+	const post403get403 = await app.answerICloudInvitation({
+		link: LINK_OBJECT,
+		response: "accepted",
+		timeZone: "Europe/Berlin",
+		locale: "en",
+		fetch: async () => new Response(null, { status: 403 }),
+	});
+	assert.deepEqual({ confirmed: post403get403.confirmed, reason: post403get403.reason, status: post403get403.status }, { confirmed: false, reason: "post-status", status: 403 });
+
+	const post200get404 = await app.answerICloudInvitation({
+		link: LINK_OBJECT,
+		response: "accepted",
+		timeZone: "Europe/Berlin",
+		locale: "en",
+		fetch: async (_url, init) => new Response(null, { status: init.method === "POST" ? 200 : 404 }),
+	});
+	assert.equal(post200get404.confirmed, false);
+	assert.notEqual(post200get404.reason, "gone");
 });
 
 test("unreadable, huge or empty read-back answers are not confirmation", async () => {

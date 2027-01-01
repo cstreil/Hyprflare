@@ -1839,6 +1839,7 @@
 	"invite.added": "දින දර්ශනය යාවත්කාලීන කළා",
 	"invite.declined": "ඔබේ දින දර්ශනයෙන් ඉවත් කළා",
 	"invite.failed": "ආරාධනය යාවත්කාලීන කළ නොහැකි විය",
+	"invite.icloudEventGone": "සංවිධායක iCloud හි මෙම සිදුවීම මකා දමා ඇත.",
 	"invite.icloudNotDelivered": "ඔබගේ පිළිතුර සංවිධායකට භාර දිය නොහැකි විය.",
 	"invite.icloudNotConfirmed": "Apple ඔබගේ පිළිතුර තහවුරු කළේ නැත. ඔබට තවමත් Apple පිටුවේ පිළිතුරු දිය හැකිය.",
 	"invite.openAppleInvitation": "Apple පිටුවේ පිළිතුරු දෙන්න",
@@ -4239,5 +4240,11 @@
 	"contacts.noneSelected": "කිසිවෙකු තෝරා නැත",
 	"contacts.unblock": "සම්බන්ධතාව අවහිර කිරීම ඉවත් කරන්න",
 	"contacts.viewAll": "සියල්ල බලන්න",
-	"contacts.discardConfirm": "ඉවත දමන්න"
+	"contacts.discardConfirm": "ඉවත දමන්න",
+	"calendar.deliveryNotDelivered": "ආරාධනය බෙදා නොලැබුණි",
+	"calendar.deliveryUnknown": "බෙදාහැරීම අපැහැදිලිය",
+	"calendar.deliveryUnknownConfirm": "බෙදාහැරීම තහවුරු කළ නොහැක. ආරාධනය නැවත යවන්නද?",
+	"calendar.deliveryRetry": "නැවත යවන්න",
+	"calendar.deliveryRetrySent": "ආරාධනය නැවත යවන ලදි",
+	"calendar.deliveryRetryFailed": "ආරාධනය නැවත යැවීමට නොහැකි විය"
 }

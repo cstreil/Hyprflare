@@ -1851,6 +1851,7 @@
 	"invite.added": "Calendário atualizado",
 	"invite.declined": "Removido do seu calendário",
 	"invite.failed": "Não foi possível atualizar o convite",
+	"invite.icloudEventGone": "O organizador excluiu este evento no iCloud.",
 	"invite.icloudNotDelivered": "Não foi possível entregar sua resposta ao organizador.",
 	"invite.icloudNotConfirmed": "A Apple não confirmou sua resposta. Você ainda pode responder na página da Apple.",
 	"invite.openAppleInvitation": "Responder na página da Apple",
@@ -4260,5 +4261,11 @@
 	"contacts.noneSelected": "Ninguém selecionado",
 	"contacts.unblock": "Desbloquear contato",
 	"contacts.viewAll": "Ver todos",
-	"contacts.discardConfirm": "Descartar"
+	"contacts.discardConfirm": "Descartar",
+	"calendar.deliveryNotDelivered": "Convite não entregue",
+	"calendar.deliveryUnknown": "Entrega incerta",
+	"calendar.deliveryUnknownConfirm": "Não foi possível confirmar a entrega. Enviar o convite novamente mesmo assim?",
+	"calendar.deliveryRetry": "Enviar novamente",
+	"calendar.deliveryRetrySent": "Convite enviado novamente",
+	"calendar.deliveryRetryFailed": "Não foi possível enviar o convite novamente"
 }

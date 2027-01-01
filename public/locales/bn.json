@@ -1837,6 +1837,7 @@
 	"invite.added": "ক্যালেন্ডার আপডেট হয়েছে",
 	"invite.declined": "আপনার ক্যালেন্ডার থেকে সরানো হয়েছে",
 	"invite.failed": "আমন্ত্রণ আপডেট করা যায়নি",
+	"invite.icloudEventGone": "সংগঠক iCloud-এ এই ইভেন্টটি মুছে ফেলেছেন।",
 	"invite.icloudNotDelivered": "আপনার উত্তর সংগঠকের কাছে পৌঁছানো যায়নি।",
 	"invite.icloudNotConfirmed": "Apple আপনার উত্তর নিশ্চিত করেনি। তবুও আপনি Apple-এর পৃষ্ঠায় উত্তর দিতে পারেন।",
 	"invite.openAppleInvitation": "Apple-এর পৃষ্ঠায় উত্তর দিন",
@@ -4239,5 +4240,11 @@
 	"contacts.noneSelected": "কাউকে বেছে নেওয়া হয়নি",
 	"contacts.unblock": "পরিচিতিকে আনব্লক করুন",
 	"contacts.viewAll": "সবগুলো দেখুন",
-	"contacts.discardConfirm": "বাতিল করুন"
+	"contacts.discardConfirm": "বাতিল করুন",
+	"calendar.deliveryNotDelivered": "আমন্ত্রণ পৌঁছায়নি",
+	"calendar.deliveryUnknown": "ডেলিভারি অনিশ্চিত",
+	"calendar.deliveryUnknownConfirm": "ডেলিভারি নিশ্চিত করা যায়নি। তবুও আমন্ত্রণ আবার পাঠাবেন?",
+	"calendar.deliveryRetry": "আবার পাঠান",
+	"calendar.deliveryRetrySent": "আমন্ত্রণ আবার পাঠানো হয়েছে",
+	"calendar.deliveryRetryFailed": "আমন্ত্রণ আবার পাঠানো যায়নি"
 }

@@ -1839,6 +1839,7 @@
 	"invite.added": "കലണ്ടർ അപ്ഡേറ്റ് ചെയ്തു",
 	"invite.declined": "നിങ്ങളുടെ കലണ്ടറിൽ നിന്ന് നീക്കം ചെയ്തു",
 	"invite.failed": "ക്ഷണം അപ്ഡേറ്റ് ചെയ്യാൻ കഴിഞ്ഞില്ല",
+	"invite.icloudEventGone": "സംഘാടകൻ iCloud-ൽ ഈ ഇവന്റ് ഇല്ലാതാക്കി.",
 	"invite.icloudNotDelivered": "നിങ്ങളുടെ ഉത്തരം സംഘാടകന് എത്തിക്കാനായില്ല.",
 	"invite.icloudNotConfirmed": "Apple നിങ്ങളുടെ ഉത്തരം സ്ഥിരീകരിച്ചിട്ടില്ല. എന്നിട്ടും നിങ്ങൾക്ക് Apple പേജിൽ ഉത്തരം നൽകാം.",
 	"invite.openAppleInvitation": "Apple പേജിൽ ഉത്തരം നൽകുക",
@@ -4239,5 +4240,11 @@
 	"contacts.noneSelected": "ആരെയും തിരഞ്ഞെടുത്തിട്ടില്ല",
 	"contacts.unblock": "കോൺടാക്റ്റിന്റെ തടയൽ നീക്കം ചെയ്യുക",
 	"contacts.viewAll": "എല്ലാം കാണുക",
-	"contacts.discardConfirm": "ഉപേക്ഷിക്കുക"
+	"contacts.discardConfirm": "ഉപേക്ഷിക്കുക",
+	"calendar.deliveryNotDelivered": "ക്ഷണം എത്തിയില്ല",
+	"calendar.deliveryUnknown": "ഡെലിവറി വ്യക്തമല്ല",
+	"calendar.deliveryUnknownConfirm": "ഡെലിവറി സ്ഥിരീകരിക്കാനായില്ല. ക്ഷണം വീണ്ടും അയയ്ക്കണോ?",
+	"calendar.deliveryRetry": "വീണ്ടും അയയ്ക്കുക",
+	"calendar.deliveryRetrySent": "ക്ഷണം വീണ്ടും അയച്ചു",
+	"calendar.deliveryRetryFailed": "ക്ഷണം വീണ്ടും അയയ്ക്കാനായില്ല"
 }

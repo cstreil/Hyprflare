@@ -1839,6 +1839,7 @@
 	"invite.added": "நாட்காட்டி புதுப்பிக்கப்பட்டது",
 	"invite.declined": "உங்கள் நாட்காட்டியிலிருந்து அகற்றப்பட்டது",
 	"invite.failed": "அழைப்பைப் புதுப்பிக்க இயலவில்லை",
+	"invite.icloudEventGone": "ஒழுங்கமைப்பாளர் iCloud இல் இந்த நிகழ்வை நீக்கிவிட்டார்.",
 	"invite.icloudNotDelivered": "உங்கள் பதிலை ஒழுங்கமைப்பாளருக்கு வழங்க முடியவில்லை.",
 	"invite.icloudNotConfirmed": "Apple உங்கள் பதிலை உறுதிப்படுத்தவில்லை. இருப்பினும் Apple பக்கத்தில் நீங்கள் பதிலளிக்கலாம்.",
 	"invite.openAppleInvitation": "Apple பக்கத்தில் பதிலளிக்கவும்",
@@ -4239,5 +4240,11 @@
 	"contacts.noneSelected": "யாரும் தேர்ந்தெடுக்கப்படவில்லை",
 	"contacts.unblock": "தொடர்பைத் தடைநீக்குதல்",
 	"contacts.viewAll": "அனைத்தையும் காண்க",
-	"contacts.discardConfirm": "நிராகரிக்கவும்"
+	"contacts.discardConfirm": "நிராகரிக்கவும்",
+	"calendar.deliveryNotDelivered": "அழைப்பு வழங்கப்படவில்லை",
+	"calendar.deliveryUnknown": "வழங்கல் தெளிவில்லை",
+	"calendar.deliveryUnknownConfirm": "வழங்கலை உறுதிப்படுத்த முடியவில்லை. அழைப்பை மீண்டும் அனுப்பவா?",
+	"calendar.deliveryRetry": "மீண்டும் அனுப்பு",
+	"calendar.deliveryRetrySent": "அழைப்பு மீண்டும் அனுப்பப்பட்டது",
+	"calendar.deliveryRetryFailed": "அழைப்பை மீண்டும் அனுப்ப முடியவில்லை"
 }

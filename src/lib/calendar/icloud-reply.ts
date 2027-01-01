@@ -30,26 +30,30 @@ export type ICloudReplyFailureReason =
 	| "readback-size"
 	| "readback-response"
 	| "readback-mismatch"
+	| "gone"
 	| "network";
 
 export type ICloudReplyOutcome =
 	| { confirmed: true; how: "readback" | "already"; host: string; status: number | null }
 	| { confirmed: false; reason: ICloudReplyFailureReason; host: string; status: number | null };
 
-export type StoredInviteAnswer = { response: InviteResponse; unconfirmed: boolean; counter?: boolean };
+export type StoredInviteAnswer = { response: InviteResponse; unconfirmed: boolean; counter?: boolean; gone?: boolean };
 
-/** Reads the stored message answer. Unconfirmed answers keep the chosen value behind a prefix. */
+/** Reads the stored message answer. Unconfirmed and gone answers keep the chosen value behind a prefix. */
 export function parseStoredInviteAnswer(value: string | null | undefined): StoredInviteAnswer | null {
 	if (!value) return null;
+	const gone = value.startsWith("gone:");
 	const counter = value.startsWith("unconfirmed-counter:");
-	const unconfirmed = counter || value.startsWith("unconfirmed:");
-	const prefix = counter ? "unconfirmed-counter:" : "unconfirmed:";
+	const unconfirmed = gone || counter || value.startsWith("unconfirmed:");
+	const prefix = gone ? "gone:" : counter ? "unconfirmed-counter:" : "unconfirmed:";
 	const response = (unconfirmed ? value.slice(prefix.length) : value) as InviteResponse;
 	if (response !== "accepted" && response !== "tentative" && response !== "declined") return null;
+	if (gone) return { response, unconfirmed: false, gone: true };
 	return counter ? { response, unconfirmed: true, counter: true } : { response, unconfirmed };
 }
 
-export function storedInviteAnswer(response: InviteResponse, unconfirmed: boolean, counter = false): string {
+export function storedInviteAnswer(response: InviteResponse, unconfirmed: boolean, counter = false, gone = false): string {
+	if (gone) return `gone:${response}`;
 	return unconfirmed ? `${counter ? "unconfirmed-counter" : "unconfirmed"}:${response}` : response;
 }
 
@@ -383,7 +387,7 @@ export async function answerICloudInvitation(input: {
 	const fetchImpl: ICloudFetch = input.fetch ?? ((url, init) => globalThis.fetch(url, init));
 	const headers = { Referer: "https://www.icloud.com/" };
 
-	const readBack = async (): Promise<{ confirmed: boolean; reason?: ICloudReplyFailureReason; status: number | null }> => {
+	const readBack = async (): Promise<{ confirmed: boolean; reason?: ICloudReplyFailureReason; status: number | null; notFound: boolean }> => {
 		const result = await fetchTimed(fetchImpl, readUrl, { method: "GET", headers }, timeoutMs, async (response, signal) => {
 			if (isRedirect(response)) return { response, kind: "redirect" as const };
 			if (typeof response.status === "number" && (response.status < 200 || response.status >= 300)) return { response, kind: "status" as const };
@@ -395,16 +399,16 @@ export async function answerICloudInvitation(input: {
 			}
 			return { response, kind: "text" as const, text };
 		});
-		if ("error" in result) return { confirmed: false, reason: "network", status: null };
+		if ("error" in result) return { confirmed: false, reason: "network", status: null, notFound: false };
 		const read = result.value;
-		if (read.kind === "redirect") return { confirmed: false, reason: "readback-redirect", status: read.response.status ?? null };
-		if (read.kind === "status") return { confirmed: false, reason: "readback-status", status: read.response.status };
-		if (read.text === null) return { confirmed: false, reason: "readback-size", status: read.response.status ?? null };
+		if (read.kind === "redirect") return { confirmed: false, reason: "readback-redirect", status: read.response.status ?? null, notFound: false };
+		if (read.kind === "status") return { confirmed: false, reason: "readback-status", status: read.response.status, notFound: read.response.status === 404 };
+		if (read.text === null) return { confirmed: false, reason: "readback-size", status: read.response.status ?? null, notFound: false };
 		const parsed = parseJsonText(read.text);
 		const statuses = inviteeStatuses(parsed);
-		if (!statuses.length) return { confirmed: false, reason: "readback-response", status: read.response.status ?? null };
-		if (!statuses.every((status) => status === wanted)) return { confirmed: false, reason: "readback-mismatch", status: read.response.status ?? null };
-		return { confirmed: true, status: read.response.status ?? null };
+		if (!statuses.length) return { confirmed: false, reason: "readback-response", status: read.response.status ?? null, notFound: false };
+		if (!statuses.every((status) => status === wanted)) return { confirmed: false, reason: "readback-mismatch", status: read.response.status ?? null, notFound: false };
+		return { confirmed: true, status: read.response.status ?? null, notFound: false };
 	};
 
 	if (input.readFirst) {
@@ -424,6 +428,10 @@ export async function answerICloudInvitation(input: {
 	const response = "value" in post ? post.value : null;
 	// The POST response alone never confirms the answer: read back once after every POST, including a 200.
 	const readback = await readBack();
+	// Only an answer whose POST and read-back both answer 404 means Apple deleted this event.
+	if (!postError && response?.status === 404 && readback.notFound) {
+		return { confirmed: false, reason: "gone", host, status: 404 };
+	}
 	if (!postError && response && isRedirect(response)) {
 		return { confirmed: false, reason: "redirect", host, status: response.status ?? null };
 	}

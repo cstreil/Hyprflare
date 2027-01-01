@@ -1,13 +1,11 @@
-import { and, eq, isNull, ne } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { getDb } from "@/db";
-import { calendarEvents, users } from "@/db/schema";
-import { isMissingTableError } from "@/lib/database-errors";
 import { getCurrentUser } from "@/lib/auth/cookies";
 import { getEnv } from "@/lib/cloudflare";
 import { hasValidSessionMutationOrigin } from "@/lib/auth/origin";
 import { parseTimeZoneUpdate } from "./utils";
 import { getRequestTimeZone } from "@/lib/time/utils";
+import { applyCalendarTimeZoneChange } from "@/lib/calendar/timezone-change";
 
 export async function PATCH(request: Request) {
 	const env = getEnv();
@@ -17,18 +15,11 @@ export async function PATCH(request: Request) {
 	const input = await parseTimeZoneUpdate(request);
 	if (!input) return NextResponse.json({ error: "Choose a valid timezone" }, { status: 400 });
 	const db = getDb(env);
-	// Legacy series have no recorded timezone. Freeze their current recurrence
-	// before changing the account preference, so future instants do not move.
-	// Calendar owns this table; without it (its data was removed) there is nothing to freeze.
-	try {
-		await db.update(calendarEvents).set({ timeZone: getRequestTimeZone(request, user.timeZone), updatedAt: new Date() }).where(and(
-			eq(calendarEvents.userId, user.id),
-			isNull(calendarEvents.timeZone),
-			ne(calendarEvents.repeat, "none"),
-		));
-	} catch (error) {
-		if (!isMissingTableError(error)) throw error;
-	}
-	await db.update(users).set({ timeZone: input.timeZone }).where(eq(users.id, user.id));
+	await applyCalendarTimeZoneChange(db, {
+		userId: user.id,
+		oldTimeZone: getRequestTimeZone(request, user.timeZone),
+		newTimeZone: input.timeZone ?? "UTC",
+		now: new Date(),
+	});
 	return NextResponse.json({ timeZone: input.timeZone });
 }

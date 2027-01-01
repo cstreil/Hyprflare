@@ -8,6 +8,10 @@ type CalendarInvitationInput = {
 	startsAt: Date;
 	endsAt: Date;
 	uid: string;
+	/** Write `uid` as stored without appending the legacy `@mailflare` suffix (DAV/imported/received events). */
+	exactUid?: boolean;
+	/** Single occurrence: adds RECURRENCE-ID to the main VEVENT (REQUEST/CANCEL for one occurrence). */
+	recurrenceId?: Date | null;
 	/** Whole-day event: start and end are written as dates (end exclusive) in `timeZone`, with no time of day. */
 	allDay?: boolean;
 	timeZone?: string | null;
@@ -36,8 +40,8 @@ type CalendarInvitationInput = {
 	repeatWeek?: number | null;
 	/** Starts (epoch ms) of cancelled occurrences; written as EXDATE in UTC. */
 	excludedOccurrences?: number[];
-	/** Moved or added occurrences; each becomes a VEVENT with RECURRENCE-ID in UTC. */
-	overrides?: { recurrenceId: Date; startsAt: Date; endsAt: Date }[];
+	/** Moved or added occurrences; each becomes a VEVENT with RECURRENCE-ID in UTC and its own text when set. */
+	overrides?: { recurrenceId: Date; startsAt: Date; endsAt: Date; title?: string | null; description?: string | null; location?: string | null }[];
 };
 
 const INVITE_BYDAY = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
@@ -80,12 +84,12 @@ export function createCalendarInvitation(input: CalendarInvitationInput): ArrayB
 	const stamp = formatIcsUtc(new Date());
 	const rule = invitationRecurrenceRule(input);
 	const excluded = [...new Set((input.excludedOccurrences ?? []).filter((ms) => Number.isSafeInteger(ms) && ms >= 0))].sort((a, b) => a - b);
-	const uid = input.uid.endsWith("@mailflare") ? input.uid : `${input.uid}@mailflare`;
+	const uid = input.exactUid ? input.uid : input.uid.endsWith("@mailflare") ? input.uid : `${input.uid}@mailflare`;
 	const method = input.method ?? "REQUEST";
 	const cancelled = method === "CANCEL" ? ["STATUS:CANCELLED"] : [];
 	const organizerLine = organizer ? [`ORGANIZER:mailto:${organizer}`] : [];
 	const attendeeLines = organizer ? (input.attendees ?? []).filter((address) => isIcsAddress(address)).map((address) => `ATTENDEE;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:${address}`) : [];
-	const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Mailflare//Calendar//EN", "CALSCALE:GREGORIAN", `METHOD:${method}`, "BEGIN:VEVENT", `UID:${uid}`, `DTSTAMP:${stamp}`, `SEQUENCE:${sequence}`, ...cancelled, dateTime("DTSTART", input.startsAt), dateTime("DTEND", input.endsAt), `SUMMARY:${escapeIcsText(input.title)}`, `DESCRIPTION:${escapeIcsText(input.description)}`, `LOCATION:${escapeIcsText(input.location)}`,
+	const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Mailflare//Calendar//EN", "CALSCALE:GREGORIAN", `METHOD:${method}`, "BEGIN:VEVENT", `UID:${uid}`, `DTSTAMP:${stamp}`, `SEQUENCE:${sequence}`, ...cancelled, ...(input.recurrenceId ? [dateTime("RECURRENCE-ID", input.recurrenceId)] : []), dateTime("DTSTART", input.startsAt), dateTime("DTEND", input.endsAt), `SUMMARY:${escapeIcsText(input.title)}`, `DESCRIPTION:${escapeIcsText(input.description)}`, `LOCATION:${escapeIcsText(input.location)}`,
 		...(organizerLine),
 		...attendeeLines,
 		...(rule ? [rule] : []),
@@ -94,7 +98,10 @@ export function createCalendarInvitation(input: CalendarInvitationInput): ArrayB
 		...(input.reminderMinutes != null ? ["BEGIN:VALARM", "ACTION:DISPLAY", `DESCRIPTION:${escapeIcsText(input.title)}`, `TRIGGER:-PT${input.reminderMinutes}M`, "END:VALARM"] : []),
 		"END:VEVENT"];
 	for (const override of input.overrides ?? []) {
-		lines.push("BEGIN:VEVENT", `UID:${uid}`, `DTSTAMP:${stamp}`, `SEQUENCE:${sequence}`, ...cancelled, dateTime("RECURRENCE-ID", override.recurrenceId), dateTime("DTSTART", override.startsAt), dateTime("DTEND", override.endsAt), `SUMMARY:${escapeIcsText(input.title)}`, `DESCRIPTION:${escapeIcsText(input.description)}`, `LOCATION:${escapeIcsText(input.location)}`, ...organizerLine, ...attendeeLines, "END:VEVENT");
+		const title = override.title != null ? override.title : input.title;
+		const description = override.description != null ? override.description : input.description;
+		const location = override.location != null ? override.location : input.location;
+		lines.push("BEGIN:VEVENT", `UID:${uid}`, `DTSTAMP:${stamp}`, `SEQUENCE:${sequence}`, ...cancelled, dateTime("RECURRENCE-ID", override.recurrenceId), dateTime("DTSTART", override.startsAt), dateTime("DTEND", override.endsAt), `SUMMARY:${escapeIcsText(title)}`, `DESCRIPTION:${escapeIcsText(description)}`, `LOCATION:${escapeIcsText(location)}`, ...organizerLine, ...attendeeLines, "END:VEVENT");
 	}
 	lines.push("END:VCALENDAR");
 	return new TextEncoder().encode(joinIcsLines(lines)).buffer as ArrayBuffer;

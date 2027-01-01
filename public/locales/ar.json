@@ -1888,6 +1888,7 @@
 	"invite.added": "تم تحديث التقويم",
 	"invite.declined": "تمت الإزالة من تقويمك",
 	"invite.failed": "تعذّر تحديث الدعوة",
+	"invite.icloudEventGone": "حذف المنظّم هذه الفعالية في iCloud.",
 	"invite.icloudNotDelivered": "تعذّر إيصال إجابتك إلى المنظّم.",
 	"invite.icloudNotConfirmed": "لم يؤكد Apple إجابك. يمكنك مع ذلك الرد على صفحة Apple.",
 	"invite.openAppleInvitation": "الرد على صفحة Apple",
@@ -4327,5 +4328,11 @@
 	"contacts.noneSelected": "لم يتم تحديد أي شخص",
 	"contacts.unblock": "إلغاء حظر جهة الاتصال",
 	"contacts.viewAll": "عرض الكل",
-	"contacts.discardConfirm": "تجاهل"
+	"contacts.discardConfirm": "تجاهل",
+	"calendar.deliveryNotDelivered": "لم يتم تسليم الدعوة",
+	"calendar.deliveryUnknown": "حالة التسليم غير واضحة",
+	"calendar.deliveryUnknownConfirm": "تعذر تأكيد التسليم. هل تريد إرسال الدعوة مرة أخرى على أي حال؟",
+	"calendar.deliveryRetry": "إرسال مرة أخرى",
+	"calendar.deliveryRetrySent": "تم إرسال الدعوة مرة أخرى",
+	"calendar.deliveryRetryFailed": "تعذر إرسال الدعوة مرة أخرى"
 }

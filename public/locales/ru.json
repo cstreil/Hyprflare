@@ -1864,6 +1864,7 @@
 	"invite.added": "Календарь обновлён",
 	"invite.declined": "Удалено из вашего календаря",
 	"invite.failed": "Не удалось обновить приглашение",
+	"invite.icloudEventGone": "Организатор удалил это событие в iCloud.",
 	"invite.icloudNotDelivered": "Не удалось доставить ваш ответ организатору.",
 	"invite.icloudNotConfirmed": "Apple не подтвердила ваш ответ. Вы всё ещё можете ответить на странице Apple.",
 	"invite.openAppleInvitation": "Ответить на странице Apple",
@@ -4283,5 +4284,11 @@
 	"contacts.noneSelected": "Никто не выбран",
 	"contacts.unblock": "Разблокировать контакт",
 	"contacts.viewAll": "Показать все",
-	"contacts.discardConfirm": "Не сохранять"
+	"contacts.discardConfirm": "Не сохранять",
+	"calendar.deliveryNotDelivered": "Приглашение не доставлено",
+	"calendar.deliveryUnknown": "Доставка не подтверждена",
+	"calendar.deliveryUnknownConfirm": "Не удалось подтвердить доставку. Всё равно отправить приглашение снова?",
+	"calendar.deliveryRetry": "Отправить снова",
+	"calendar.deliveryRetrySent": "Приглашение отправлено снова",
+	"calendar.deliveryRetryFailed": "Не удалось отправить приглашение снова"
 }

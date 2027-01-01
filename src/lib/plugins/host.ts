@@ -177,7 +177,7 @@ export async function processPluginJob(env: CloudflareEnv, message: PluginJobMes
 	const plugin = findPlugin(message.pluginId);
 	// A job for a plugin that left the build or is switched off is dropped, not retried forever.
 	if (!plugin?.hooks?.["queue:job"] || !(await isPluginEnabled(env, plugin.id))) return;
-	await plugin.hooks["queue:job"].handler({ job: message.job, payload: message.payload }, pluginContext(env, plugin));
+	await plugin.hooks["queue:job"].handler({ job: message.job, payload: message.payload, env }, pluginContext(env, plugin));
 }
 
 export async function runLifecycleHook(env: CloudflareEnv, pluginId: string, hook: "plugin:install" | "plugin:uninstall" | "plugin:enable" | "plugin:disable"): Promise<void> {

@@ -4,6 +4,7 @@ import { getCurrentUser } from "@/lib/auth/cookies";
 import { authenticateApiRequest, hasScope } from "@/lib/api/key-auth";
 import type { ApiAuthResult } from "@/lib/api/key-auth-types";
 import type { CalendarAuthorization } from "./api-auth-types";
+import { ensureCalendarUidsForUser } from "./uid";
 
 /** Calendar is a per-user app an admin can switch off; off applies to API keys and booking too. */
 export function calendarAccessError(user: { calendarEnabled: boolean } | null | undefined) {
@@ -19,14 +20,22 @@ export async function authorizeCalendarRequest(env: CloudflareEnv, request: Requ
 		if (!key) return { user: null, key: null, error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }) };
 		if (!hasScope(key.scopes, scope)) return { user: null, key: null, error: NextResponse.json({ error: "Permission denied" }, { status: 403 }) };
 		const denied = calendarAccessError(key.user);
-		if (denied) await recordAccessDenied(env, key.user.id, "calendar", request);
-		return denied ? { user: null, key: null, error: denied } : { user: key.user, key, error: null };
+		if (denied) {
+			await recordAccessDenied(env, key.user.id, "calendar", request);
+			return { user: null, key: null, error: denied };
+		}
+		await ensureCalendarUidsForUser(env, key.user.id, { token: request });
+		return { user: key.user, key, error: null };
 	}
 	const user = await getCurrentUser(env, request);
 	if (!user) return { user: null, key: null, error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }) };
 	const denied = calendarAccessError(user);
-	if (denied) await recordAccessDenied(env, user.id, "calendar", request);
-	return denied ? { user: null, key: null, error: denied } : { user, key: null, error: null };
+	if (denied) {
+		await recordAccessDenied(env, user.id, "calendar", request);
+		return { user: null, key: null, error: denied };
+	}
+	await ensureCalendarUidsForUser(env, user.id, { token: request });
+	return { user, key: null, error: null };
 }
 
 export function calendarKeyCanSendInvitations(key: ApiAuthResult | null, mailboxId: string | null | undefined): boolean {

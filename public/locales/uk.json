@@ -1864,6 +1864,7 @@
 	"invite.added": "Календар оновлено",
 	"invite.declined": "Видалено з вашого календаря",
 	"invite.failed": "Не вдалося оновити запрошення",
+	"invite.icloudEventGone": "Організатор видалив цю подію в iCloud.",
 	"invite.icloudNotDelivered": "Не вдалося доставити вашу відповідь організатору.",
 	"invite.icloudNotConfirmed": "Apple не підтвердила вашу відповідь. Ви все ще можете відповісти на сторінці Apple.",
 	"invite.openAppleInvitation": "Відповісти на сторінці Apple",
@@ -4283,5 +4284,11 @@
 	"contacts.noneSelected": "Нікого не вибрано",
 	"contacts.unblock": "Розблокувати контакт",
 	"contacts.viewAll": "Переглянути всі",
-	"contacts.discardConfirm": "Відкинути"
+	"contacts.discardConfirm": "Відкинути",
+	"calendar.deliveryNotDelivered": "Запрошення не доставлено",
+	"calendar.deliveryUnknown": "Доставка не підтверджена",
+	"calendar.deliveryUnknownConfirm": "Не вдалося підтвердити доставку. Все одно надіслати запрошення ще раз?",
+	"calendar.deliveryRetry": "Надіслати ще раз",
+	"calendar.deliveryRetrySent": "Запрошення надіслано ще раз",
+	"calendar.deliveryRetryFailed": "Не вдалося надіслати запрошення ще раз"
 }

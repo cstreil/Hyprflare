@@ -1839,6 +1839,7 @@
 	"invite.added": "कैलेंडर अपडेट हो गया",
 	"invite.declined": "आपके कैलेंडर से हटा दिया गया",
 	"invite.failed": "आमंत्रण अपडेट नहीं हो सका",
+	"invite.icloudEventGone": "आयोजक ने iCloud पर यह इवेंट हटा दिया है।",
 	"invite.icloudNotDelivered": "आपका उत्तर आयोजक तक नहीं पहुँच सका।",
 	"invite.icloudNotConfirmed": "Apple ने आपका जवाब कन्फर्म नहीं किया। आप फिर भी Apple के पेज पर जवाब दे सकते हैं।",
 	"invite.openAppleInvitation": "Apple के पेज पर जवाब दें",
@@ -4239,5 +4240,11 @@
 	"contacts.noneSelected": "किसी को भी नहीं चुना गया",
 	"contacts.unblock": "संपर्क को अनब्लॉक करें",
 	"contacts.viewAll": "सभी देखें",
-	"contacts.discardConfirm": "छोड़ दें"
+	"contacts.discardConfirm": "छोड़ दें",
+	"calendar.deliveryNotDelivered": "निमंत्रण नहीं पहुँचा",
+	"calendar.deliveryUnknown": "डिलीवरी स्पष्ट नहीं है",
+	"calendar.deliveryUnknownConfirm": "डिलीवरी की पुष्टि नहीं हो सकी। क्या निमंत्रण फिर भी दोबारा भेजें?",
+	"calendar.deliveryRetry": "फिर से भेजें",
+	"calendar.deliveryRetrySent": "निमंत्रण फिर से भेजा गया",
+	"calendar.deliveryRetryFailed": "निमंत्रण फिर से नहीं भेजा जा सका"
 }

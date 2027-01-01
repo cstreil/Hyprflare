@@ -611,7 +611,9 @@ export function buildReplyText(from: string, verb: string, title: string, note?:
 	return cleaned ? `${base}\n\n${cleaned}` : base;
 }
 
-export function buildReplyIcs(invite: ParsedInvite, attendee: string, response: InviteResponse): string {
+export type ReplyIcsSource = Pick<ParsedInvite, "uid" | "allDay" | "recipientZone" | "startsAt" | "recurrenceId" | "sequence" | "title" | "organizer">;
+
+export function buildReplyIcs(invite: ReplyIcsSource, attendee: string, response: InviteResponse): string {
 	const status = { accepted: "ACCEPTED", tentative: "TENTATIVE", declined: "DECLINED" }[response];
 	// All-day values were read as midnights in the recipient's zone; write them back as the DATE the sender used.
 	const dateValue = (name: string, value: Date) => invite.allDay
@@ -625,6 +627,24 @@ export function buildReplyIcs(invite: ParsedInvite, attendee: string, response: 
 		...(invite.organizer && isIcsAddress(invite.organizer) ? [`ORGANIZER:mailto:${invite.organizer}`] : []),
 		`ATTENDEE;PARTSTAT=${status}:mailto:${isIcsAddress(attendee) ? attendee : "unknown@invalid"}`, "END:VEVENT", "END:VCALENDAR"];
 	return joinIcsLines(lines);
+}
+
+/** One builder for the exact REPLY mail shared by the web answer route and scheduling (JMAP/iTIP). */
+export function buildReplyMail(input: { invite: ReplyIcsSource; attendee: string; response: InviteResponse; note?: string | null }): {
+	subject: string;
+	text: string;
+	ics: string;
+	filename: "reply.ics";
+	attachmentType: string;
+} {
+	const verb = { accepted: "Accepted", tentative: "Tentatively accepted", declined: "Declined" }[input.response];
+	return {
+		subject: `${verb}: ${input.invite.title}`.replace(/\s+/g, " ").trim(),
+		text: buildReplyText(input.attendee, verb.toLowerCase(), input.invite.title, input.note),
+		ics: buildReplyIcs(input.invite, input.attendee, input.response),
+		filename: "reply.ics",
+		attachmentType: "text/calendar; method=REPLY; charset=utf-8",
+	};
 }
 
 /** Proposed range of a COUNTER answer, or null when either datetime is invalid or the end is not after the start. */

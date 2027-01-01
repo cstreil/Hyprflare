@@ -1839,6 +1839,7 @@
 	"invite.added": "ਕੈਲੰਡਰ ਅੱਪਡੇਟ ਹੋ ਗਿਆ",
 	"invite.declined": "ਤੁਹਾਡੇ ਕੈਲੰਡਰ ਵਿੱਚੋਂ ਹਟਾਇਆ ਗਿਆ",
 	"invite.failed": "ਸੱਦਾ ਅੱਪਡੇਟ ਨਹੀਂ ਹੋ ਸਕਿਆ",
+	"invite.icloudEventGone": "ਆਯੋਜਕ ਨੇ iCloud 'ਤੇ ਇਹ ਸਮਾਗਮ ਮਿਟਾ ਦਿੱਤਾ ਹੈ।",
 	"invite.icloudNotDelivered": "ਤੁਹਾਡਾ ਜਵਾਬ ਆਯੋਜਕ ਤੱਕ ਨਹੀਂ ਪਹੁੰਚ ਸਕਿਆ।",
 	"invite.icloudNotConfirmed": "Apple ਨੇ ਤੁਹਾਡਾ ਜਵਾਬ ਪੱਕਾ ਨਹੀਂ ਕੀਤਾ। ਤੁਸੀਂ ਫਿਰ ਵੀ Apple ਦੇ ਪੰਨੇ 'ਤੇ ਜਵਾਬ ਦੇ ਸਕਦੇ ਹੋ।",
 	"invite.openAppleInvitation": "Apple ਦੇ ਪੰਨੇ 'ਤੇ ਜਵਾਬ ਦਿਓ",
@@ -4239,5 +4240,11 @@
 	"contacts.noneSelected": "ਕਿਸੇ ਨੂੰ ਵੀ ਨਹੀਂ ਚੁਣਿਆ ਗਿਆ",
 	"contacts.unblock": "ਸੰਪਰਕ ਨੂੰ ਅਨਬਲੌਕ ਕਰੋ",
 	"contacts.viewAll": "ਸਭ ਨੂੰ ਦੇਖੋ",
-	"contacts.discardConfirm": "ਛੱਡ ਦਿਓ"
+	"contacts.discardConfirm": "ਛੱਡ ਦਿਓ",
+	"calendar.deliveryNotDelivered": "ਸੱਦਾ ਨਹੀਂ ਪਹੁੰਚਿਆ",
+	"calendar.deliveryUnknown": "ਡਿਲੀਵਰੀ ਸਪੱਸ਼ਟ ਨਹੀਂ ਹੈ",
+	"calendar.deliveryUnknownConfirm": "ਡਿਲੀਵਰੀ ਦੀ ਪੁਸ਼ਟੀ ਨਹੀਂ ਹੋ ਸਕੀ। ਕੀ ਸੱਦਾ ਦੁਬਾਰਾ ਭੇਜਣਾ ਹੈ?",
+	"calendar.deliveryRetry": "ਦੁਬਾਰਾ ਭੇਜੋ",
+	"calendar.deliveryRetrySent": "ਸੱਦਾ ਦੁਬਾਰਾ ਭੇਜਿਆ ਗਿਆ",
+	"calendar.deliveryRetryFailed": "ਸੱਦਾ ਦੁਬਾਰਾ ਨਹੀਂ ਭੇਜਿਆ ਜਾ ਸਕਿਆ"
 }

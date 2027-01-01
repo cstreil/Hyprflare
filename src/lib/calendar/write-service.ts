@@ -1,6 +1,6 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, exists, inArray, sql } from "drizzle-orm";
 import type { AppDatabase } from "@/db";
-import { calendarEvents } from "@/db/schema";
+import { calendarEvents, davCalendarObjects, davSyncState } from "@/db/schema";
 import {
 	buildParticipantsJson,
 	calendarEventColumns,
@@ -11,8 +11,6 @@ import {
 	defaultCalendarUid,
 	findCalendarUidConflict,
 	legacyFromParticipantsJson,
-	syncCalendarObjectUid,
-	upsertCalendarObject,
 	type CalendarEventRow,
 } from "./uid";
 
@@ -29,7 +27,7 @@ const NEW_KEY_SET = new Set<string>(NEW_KEYS);
 export type CalendarEventValues = Record<string, unknown> & { id: string; userId: string };
 export type CalendarEventPatch = Record<string, unknown>;
 export type CalendarRawBody = { body: string; uid?: string | null; name?: string | null; rowsHash?: string | null };
-export type CalendarWriteOptions = { schemaReady?: boolean; rawBody?: CalendarRawBody | null; checkUid?: boolean; existing?: CalendarEventRow | null; now?: Date; rawOverrides?: Partial<CalendarEventRow>[]; syncLegacy?: boolean };
+export type CalendarWriteOptions = { schemaReady?: boolean; rawBody?: CalendarRawBody | null; checkUid?: boolean; existing?: CalendarEventRow | null; now?: Date; rawOverrides?: Partial<CalendarEventRow>[]; syncLegacy?: boolean; /** Conditional update on the sequence read before planning: a concurrent edit loses the batch. */ expectedSequence?: number; /** When given, the write statements are appended here instead of executed so the caller batches them with its own statements. */ batch?: unknown[] };
 
 /** Thrown when a master row already has the uid (JMAP answers alreadyExists, CalDAV 403 no-uid-conflict). */
 export class CalendarUidConflictError extends Error {
@@ -78,6 +76,27 @@ function participantPatch(values: Record<string, unknown>, existing: CalendarEve
 	return result;
 }
 
+/** The upsert statement for one stored iCalendar object, for callers that batch it with other writes. */
+export function upsertCalendarObjectStatement(db: AppDatabase, input: { id: string; userId: string; uid: string; body: string; name?: string | null; rowsHash?: string | null; size?: number; now?: Date }) {
+	const now = input.now ?? new Date();
+	const size = input.size ?? new TextEncoder().encode(input.body).byteLength;
+	return db.insert(davCalendarObjects).values({
+		id: input.id, userId: input.userId, collectionId: `cal:${input.userId}`,
+		name: input.name ?? `${input.id}.ics`, uid: input.uid, body: input.body, rowsHash: input.rowsHash ?? null,
+		size, createdAt: now, updatedAt: now,
+	}).onConflictDoUpdate({
+		target: davCalendarObjects.id,
+		set: {
+			uid: input.uid,
+			...(input.name ? { name: input.name } : {}),
+			body: input.body,
+			rowsHash: input.rowsHash ?? null,
+			size,
+			updatedAt: now,
+		},
+	});
+}
+
 /**
  * Inserts one event row and, when given, stores its original iCalendar text + UID in dav_calendar_objects (even
  * before the migration, which is how the uid backfill recovers legacy invitations/imports). Master rows get a
@@ -105,12 +124,20 @@ export async function insertCalendarEvent(db: AppDatabase, userId: string, input
 	} else {
 		values = stripNewCalendarColumns(values);
 	}
-	await db.insert(calendarEventsWriteTable(ready)).values(values as typeof calendarEvents.$inferInsert);
+	const insertStatement = db.insert(calendarEventsWriteTable(ready)).values(values as typeof calendarEvents.$inferInsert);
+	let objectStatement: unknown = null;
 	if (options.rawBody) {
 		const storedUid = ready && typeof values.uid === "string" && values.uid ? values.uid : options.rawBody.uid?.trim() || defaultCalendarUid(id);
 		const rowsHash = options.rawBody.rowsHash ?? await calendarRowsHash(values as Partial<CalendarEventRow>, options.rawOverrides ?? []);
-		await upsertCalendarObject(db, { id, userId, uid: storedUid, body: options.rawBody.body, name: options.rawBody.name ?? null, rowsHash, now });
+		objectStatement = upsertCalendarObjectStatement(db, { id, userId, uid: storedUid, body: options.rawBody.body, name: options.rawBody.name ?? null, rowsHash, now });
 	}
+	if (options.batch) {
+		options.batch.push(insertStatement);
+		if (objectStatement) options.batch.push(objectStatement);
+		return values;
+	}
+	await insertStatement;
+	if (objectStatement) await objectStatement;
 	return values;
 }
 
@@ -129,8 +156,9 @@ export async function updateCalendarEvent(db: AppDatabase, where: { id: string; 
 	if (ready) {
 		const override = existing ? isOverrideRow(existing) : isOverrideRow({ id: where.id, davObjectId: values.davObjectId as string | null | undefined, recurrenceId: values.recurrenceId as Date | null | undefined });
 		if (override) delete values.uid;
-		else if (values.uid === undefined && existing && !existing.uid) values.uid = options.rawBody?.uid?.trim() || defaultCalendarUid(where.id);
-		if (!override && typeof values.uid === "string" && values.uid && values.uid !== existing?.uid && options.checkUid !== false) {
+		// Legacy rows keep uid NULL until the backfill recovers their original UID from the stored object/body/mail.
+		else if (existing && !existing.uid) delete values.uid;
+		else if (typeof values.uid === "string" && values.uid && values.uid !== existing?.uid && options.checkUid !== false) {
 			const conflict = await findCalendarUidConflict(db, where.userId, values.uid, where.id, { ready });
 			if (conflict) throw new CalendarUidConflictError(conflict.id, conflict.name);
 		}
@@ -140,17 +168,68 @@ export async function updateCalendarEvent(db: AppDatabase, where: { id: string; 
 		values = stripNewCalendarColumns(values);
 		if (Object.keys(values).length && !("updatedAt" in values)) values.updatedAt = now;
 	}
-	if (Object.keys(values).length) {
-		await db.update(calendarEvents).set(values as Partial<typeof calendarEvents.$inferInsert>).where(and(eq(calendarEvents.id, where.id), eq(calendarEvents.userId, where.userId)));
-	}
+	const updateCondition = options.expectedSequence === undefined
+		? and(eq(calendarEvents.id, where.id), eq(calendarEvents.userId, where.userId))
+		: and(eq(calendarEvents.id, where.id), eq(calendarEvents.userId, where.userId), eq(calendarEvents.eventSequence, options.expectedSequence));
+	const updateStatement = Object.keys(values).length
+		? db.update(calendarEvents).set(values as Partial<typeof calendarEvents.$inferInsert>).where(updateCondition)
+		: null;
+	let objectStatement: unknown = null;
+	let uidStatement: unknown = null;
 	if (options.rawBody) {
 		const storedUid = options.rawBody.uid?.trim() || (typeof values.uid === "string" && values.uid) || (existing ? calendarEventUid(existing) : defaultCalendarUid(where.id));
 		const rowsHash = options.rawBody.rowsHash ?? await calendarRowsHash({ ...(existing ?? {}), ...values } as Partial<CalendarEventRow>, options.rawOverrides ?? []);
-		await upsertCalendarObject(db, { id: where.id, userId: where.userId, uid: storedUid, body: options.rawBody.body, name: options.rawBody.name ?? null, rowsHash, now });
+		objectStatement = upsertCalendarObjectStatement(db, { id: where.id, userId: where.userId, uid: storedUid, body: options.rawBody.body, name: options.rawBody.name ?? null, rowsHash, now });
 	} else if (ready && typeof values.uid === "string" && values.uid) {
-		await syncCalendarObjectUid(db, where.userId, where.id, values.uid);
+		uidStatement = db.update(davCalendarObjects).set({ uid: values.uid }).where(and(eq(davCalendarObjects.id, where.id), eq(davCalendarObjects.userId, where.userId)));
 	}
+	if (options.batch) {
+		if (updateStatement) options.batch.push(updateStatement);
+		if (objectStatement) options.batch.push(objectStatement);
+		if (uidStatement) options.batch.push(uidStatement);
+		return values;
+	}
+	if (updateStatement) await updateStatement;
+	if (objectStatement) await objectStatement;
+	if (uidStatement) await uidStatement;
 	return values;
+}
+
+
+/**
+ * Guard statements that abort the batch when the event's sequence is no longer `expectedSequence` (a concurrent
+ * web/JMAP/DAV edit won). The duplicate primary key in `dav_sync_state` rolls back the whole batch, including
+ * the planned outbox rows, so no second mail with the same sequence can be committed. Map the error to 409.
+ */
+export function calendarSequenceGuardStatements(db: AppDatabase, userId: string, id: string, expectedSequence: number): unknown[] {
+	const token = crypto.randomUUID();
+	const first = `guard:${token}:a`;
+	const second = `guard:${token}:b`;
+	const there = exists(db.select({ one: sql`1` }).from(calendarEvents).where(and(
+		eq(calendarEvents.id, id),
+		eq(calendarEvents.userId, userId),
+		eq(calendarEvents.eventSequence, expectedSequence),
+	)));
+	const stale = sql`not (${there})`;
+	return [
+		db.update(calendarEvents).set({ updatedAt: sql`${calendarEvents.updatedAt}` } as never).where(and(eq(calendarEvents.id, id), eq(calendarEvents.userId, userId))),
+		db.insert(davSyncState).values([
+			{ collectionId: first, epoch: "guard", floor: 0 },
+			{ collectionId: sql`case when ${stale} then ${first} else ${second} end` as unknown as string, epoch: "guard", floor: 0 },
+		]),
+		db.delete(davSyncState).where(inArray(davSyncState.collectionId, [first, second])),
+	];
+}
+
+/** Runs one write batch on the real database; minimal test double without `batch` runs the statements in order. */
+export async function runCalendarBatch(db: AppDatabase, statements: unknown[]): Promise<void> {
+	if (!statements.length) return;
+	const batch = (db as unknown as { batch?: (items: unknown[]) => Promise<unknown> }).batch;
+	if (typeof batch === "function") {
+		await batch.call(db, statements as never);
+		return;
+	}
+	for (const statement of statements) await statement;
 }
 
 /** Deletes an event row (triggers log destroyed; cascades remove the stored body/overrides). */

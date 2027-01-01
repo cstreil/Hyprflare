@@ -13,7 +13,7 @@ const calendarMigrations = (dialect) => join(root, `extensions/plugin-app-calend
 const sqlFile = (dialect, name) => readFileSync(join(calendarMigrations(dialect), `${name}.sql`), "utf8");
 const statements = (text) => text.split("--> statement-breakpoint").map((part) => part.trim()).filter(Boolean);
 function upgradeSqlite(sqlite) {
-	for (const name of ["0001_jmap_calendar", "0002_calendar_changelog"]) {
+	for (const name of ["0001_jmap_calendar", "0002_calendar_changelog", "0003_calendar_occurrence_messages"]) {
 		for (const statement of statements(sqlFile("sqlite", name))) sqlite.exec(statement);
 	}
 }
@@ -93,7 +93,7 @@ test("SQLite: app migrations add the JMAP columns, tables, unique uid index and 
 	seedSqlite(env.DB.db);
 	upgradeSqlite(env.DB.db);
 	assert.ok(triggers(env.DB.db).includes("dav_changes_users_time_zone_au"));
-	const dropped = await app.dropOwnedTables(env.DB, ["calendar_events", "calendar_event_overrides", "calendar_occurrence_responses", "calendar_event_notifications", "calendar_itip_outbox", "calendar_invite_tombstones", "dav_calendar_objects"]);
+	const dropped = await app.dropOwnedTables(env.DB, ["calendar_events", "calendar_event_overrides", "calendar_occurrence_responses", "calendar_event_notifications", "calendar_itip_outbox", "calendar_invite_tombstones", "calendar_invite_occurrence_messages", "dav_calendar_objects"]);
 	assert.equal(dropped.failed.size, 0);
 	assert.ok(!triggers(env.DB.db).includes("dav_changes_users_time_zone_au"));
 	env.DB.db.prepare("UPDATE users SET time_zone = 'America/New_York' WHERE id = 'u1'").run();
@@ -114,7 +114,7 @@ test("PostgreSQL: the same migrations and triggers run in PGlite", async (contex
 		for (const file of readdirSync(join(root, "drizzle/migrations-pg")).filter((name) => name.endsWith(".sql")).sort()) {
 			for (const statement of splitStatements(readFileSync(join(root, "drizzle/migrations-pg", file), "utf8"))) await pg.exec(statement);
 		}
-		for (const name of ["0001_jmap_calendar", "0002_calendar_changelog"]) {
+		for (const name of ["0001_jmap_calendar", "0002_calendar_changelog", "0003_calendar_occurrence_messages"]) {
 			for (const statement of statements(sqlFile("pg", name))) await pg.exec(statement);
 		}
 		const tableColumns = async (table) => (await pg.query("SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1 ORDER BY ordinal_position", [table])).rows.map((row) => row.column_name);
@@ -222,7 +222,7 @@ test("MySQL: migration files define the same columns, tables and triggers; runs 
 			const core = readFileSync(join(root, "src/lib/migrations/bundle-mysql.json"), "utf8");
 			const bundle = JSON.parse(core);
 			for (const migration of bundle.migrations) for (const statement of migration.statements) await connection.query(statement);
-			for (const name of ["0001_jmap_calendar", "0002_calendar_changelog"]) for (const statement of statements(sqlFile("mysql", name))) await connection.query(statement);
+			for (const name of ["0001_jmap_calendar", "0002_calendar_changelog", "0003_calendar_occurrence_messages"]) for (const statement of statements(sqlFile("mysql", name))) await connection.query(statement);
 			const [tables] = await connection.query("SELECT table_name AS name FROM information_schema.tables WHERE table_schema = ? AND table_name IN ('calendar_event_notifications','calendar_itip_outbox') ORDER BY table_name", [database]);
 			assert.deepEqual(tables.map((row) => row.name), ["calendar_event_notifications", "calendar_itip_outbox"]);
 			const [columns] = await connection.query("SELECT column_name AS name FROM information_schema.columns WHERE table_schema = ? AND table_name = 'calendar_events'", [database]);

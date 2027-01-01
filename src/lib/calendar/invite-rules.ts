@@ -32,6 +32,34 @@ export function singleCalendarAddress(value: string | null | undefined): string 
 }
 
 /**
+ * One recipient normaliser shared by web routes and the scheduling planner. A single angle address without
+ * spaces (accepted by the old web pattern) is unwrapped and validated by the same ICS address rule as the planner.
+ */
+export function normalizeCalendarRecipient(value: unknown): string | null {
+	if (typeof value !== "string") return null;
+	let address = value.trim();
+	if (!address) return null;
+	if (/^<[^<>\s]+>$/.test(address)) address = address.slice(1, -1);
+	return singleCalendarAddress(address);
+}
+
+/** Split a list of attendee inputs into sendable addresses; invalid entries are dropped, as the web routes did. */
+export function normalizeCalendarRecipients(values: readonly unknown[] | null | undefined): string[] {
+	if (!Array.isArray(values)) return [];
+	const seen = new Set<string>();
+	const recipients: string[] = [];
+	for (const value of values) {
+		const address = normalizeCalendarRecipient(value);
+		if (!address) continue;
+		const key = address.toLowerCase();
+		if (seen.has(key)) continue;
+		seen.add(key);
+		recipients.push(address);
+	}
+	return recipients;
+}
+
+/**
  * Whether a guest REPLY may be applied to an event. A guest's own address must match the sender, unless the
  * message came from a known calendar relay: then the receiving side must have passed DMARC and the event's
  * organizer must be the user (a reply from a relay for someone else's event is not the user's to record).

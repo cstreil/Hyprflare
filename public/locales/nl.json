@@ -1840,6 +1840,7 @@
 	"invite.added": "Agenda bijgewerkt",
 	"invite.declined": "Verwijderd uit je agenda",
 	"invite.failed": "Kon de uitnodiging niet bijwerken",
+	"invite.icloudEventGone": "De organisator heeft dit evenement bij iCloud verwijderd.",
 	"invite.icloudNotDelivered": "Je antwoord kon niet naar de organisator worden gestuurd.",
 	"invite.icloudNotConfirmed": "Apple heeft je antwoord niet bevestigd. Je kunt nog steeds antwoorden op Apple's pagina.",
 	"invite.openAppleInvitation": "Antwoorden op Apple's pagina",
@@ -4239,5 +4240,11 @@
 	"contacts.noneSelected": "Niemand geselecteerd",
 	"contacts.unblock": "Contact deblokkeren",
 	"contacts.viewAll": "Alles bekijken",
-	"contacts.discardConfirm": "Verwerpen"
+	"contacts.discardConfirm": "Verwerpen",
+	"calendar.deliveryNotDelivered": "Uitnodiging niet bezorgd",
+	"calendar.deliveryUnknown": "Bezorging onduidelijk",
+	"calendar.deliveryUnknownConfirm": "Bezorging kon niet worden bevestigd. Uitnodiging toch opnieuw versturen?",
+	"calendar.deliveryRetry": "Opnieuw versturen",
+	"calendar.deliveryRetrySent": "Uitnodiging opnieuw verzonden",
+	"calendar.deliveryRetryFailed": "Uitnodiging kon niet opnieuw worden verzonden"
 }

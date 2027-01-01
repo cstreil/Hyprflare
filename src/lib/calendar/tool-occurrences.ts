@@ -7,7 +7,7 @@ import type { calendarEvents } from "@/db/schema";
 type EventRow = typeof calendarEvents.$inferSelect;
 
 /** One edited occurrence (RECURRENCE-ID): replaces the rule occurrence at `occurrenceMs`, or adds an extra one when no rule occurrence has that start. */
-export type ToolOccurrenceOverride = { occurrenceMs: number; startsAt: Date; endsAt: Date };
+export type ToolOccurrenceOverride = { occurrenceMs: number; startsAt: Date; endsAt: Date; title?: string | null; description?: string | null; location?: string | null };
 
 function validInterval(value: unknown): number {
 	return Number.isInteger(value) && (value as number) >= 1 && (value as number) <= 999 ? (value as number) : 1;
@@ -97,23 +97,27 @@ export function expandToolEvents(events: EventRow[], start: Date, end: Date, max
 			const at = occurrenceStart(event, index);
 			if (at >= end || (event.repeatUntil && at >= event.repeatUntil)) break;
 			ruleMs.add(at.getTime());
-			if (at.getTime() + duration <= start.getTime() || excluded.has(at.getTime())) continue;
+			const override = byMs.get(at.getTime());
+			// An override stands in for its rule occurrence even when the row also lists the instant as excluded.
 			if (event.repeat === "weekdays" && !days.includes(zonedDateFields(at, zone).getUTCDay())) continue;
+			if (excluded.has(at.getTime()) && !override) continue;
+			if (override) {
+				if (override.endsAt <= start || override.startsAt >= end) continue;
+			} else if (at.getTime() + duration <= start.getTime()) continue;
 			let attendees: string[] = [];
 			try { attendees = JSON.parse(event.attendees) as string[]; } catch { /* Old malformed data remains readable. */ }
-			const override = byMs.get(at.getTime());
 			result.push(override
-				? { id: `${event.id}@${at.getTime()}`, seriesId: event.id, title: event.title, description: event.description, location: event.location, attendees, color: event.color, repeat: event.repeat, timeZone: zone, startsAt: override.startsAt.toISOString(), endsAt: override.endsAt.toISOString() }
+				? { id: `${event.id}@${at.getTime()}`, seriesId: event.id, title: override.title ?? event.title, description: override.description ?? event.description, location: override.location ?? event.location, attendees, color: event.color, repeat: event.repeat, timeZone: zone, startsAt: override.startsAt.toISOString(), endsAt: override.endsAt.toISOString() }
 				: { id: event.repeat === "none" ? event.id : `${event.id}@${at.getTime()}`, seriesId: event.id, title: event.title, description: event.description, location: event.location, attendees, color: event.color, repeat: event.repeat, timeZone: zone, startsAt: at.toISOString(), endsAt: new Date(at.getTime() + duration).toISOString() });
 			if (result.length >= max) return result.sort((a, b) => a.startsAt.localeCompare(b.startsAt));
 		}
-		// Overrides on no rule occurrence (RDATEs) are extra occurrences, unless excluded or outside the window.
+		// Overrides on no rule occurrence (RDATEs) are extra occurrences; an override stands in even if its date is excluded.
 		for (const override of byMs.values()) {
-			if (ruleMs.has(override.occurrenceMs) || excluded.has(override.occurrenceMs)) continue;
+			if (ruleMs.has(override.occurrenceMs)) continue;
 			if (override.endsAt <= start || override.startsAt >= end) continue;
 			let attendees: string[] = [];
 			try { attendees = JSON.parse(event.attendees) as string[]; } catch { /* Old malformed data remains readable. */ }
-			result.push({ id: `${event.id}@${override.occurrenceMs}`, seriesId: event.id, title: event.title, description: event.description, location: event.location, attendees, color: event.color, repeat: event.repeat, timeZone: zone, startsAt: override.startsAt.toISOString(), endsAt: override.endsAt.toISOString() });
+			result.push({ id: `${event.id}@${override.occurrenceMs}`, seriesId: event.id, title: override.title ?? event.title, description: override.description ?? event.description, location: override.location ?? event.location, attendees, color: event.color, repeat: event.repeat, timeZone: zone, startsAt: override.startsAt.toISOString(), endsAt: override.endsAt.toISOString() });
 			if (result.length >= max) return result.sort((a, b) => a.startsAt.localeCompare(b.startsAt));
 		}
 	}

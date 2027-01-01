@@ -197,7 +197,7 @@ async function route(request: Request, env: CloudflareEnv): Promise<Response | n
 	if (target.kind === "bad-name") return text(400, "Invalid resource name");
 
 	const user: DavUser = { id: auth.userId, email: auth.user.email, name: auth.user.name };
-	const ctx: DavContext = { env, userId: auth.userId, email: auth.user.email, name: auth.user.name, timeZone: auth.user.timeZone ?? null, origin: url.origin };
+	const ctx: DavContext = { env, userId: auth.userId, email: auth.user.email, name: auth.user.name, timeZone: auth.user.timeZone ?? null, origin: url.origin, request };
 
 	// A read of the address book brings the user's manual contacts along as cards (spec 8.4): one bounded step, the cron continues. A PUT or DELETE seeds nothing.
 	if ("area" in target && target.area && ["PROPFIND", "REPORT", "GET"].includes(request.method)) await davArea(target.area).beforeRead?.(env, auth.userId);

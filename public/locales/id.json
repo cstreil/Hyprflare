@@ -1828,6 +1828,7 @@
 	"invite.added": "Kalender diperbarui",
 	"invite.declined": "Dihapus dari kalender Anda",
 	"invite.failed": "Tidak dapat memperbarui undangan",
+	"invite.icloudEventGone": "Penyelenggara menghapus acara ini di iCloud.",
 	"invite.icloudNotDelivered": "Jawaban Anda tidak dapat dikirim ke penyelenggara.",
 	"invite.icloudNotConfirmed": "Apple tidak mengonfirmasi jawaban Anda. Anda tetap dapat menjawab di halaman Apple.",
 	"invite.openAppleInvitation": "Jawab di halaman Apple",
@@ -4239,5 +4240,11 @@
 	"contacts.noneSelected": "Tidak ada yang dipilih",
 	"contacts.unblock": "Buka blokir kontak",
 	"contacts.viewAll": "Lihat semua",
-	"contacts.discardConfirm": "Buang"
+	"contacts.discardConfirm": "Buang",
+	"calendar.deliveryNotDelivered": "Undangan tidak terkirim",
+	"calendar.deliveryUnknown": "Status pengiriman tidak jelas",
+	"calendar.deliveryUnknownConfirm": "Pengiriman tidak dapat dikonfirmasi. Kirim undangan lagi?",
+	"calendar.deliveryRetry": "Kirim lagi",
+	"calendar.deliveryRetrySent": "Undangan terkirim lagi",
+	"calendar.deliveryRetryFailed": "Undangan tidak dapat dikirim lagi"
 }

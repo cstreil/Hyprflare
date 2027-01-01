@@ -18,9 +18,10 @@ function chunks<T>(items: T[], size = CHUNK): T[][] {
 	return out;
 }
 
-/** Tells the apps to hand one account's data to another (Drive files, calendar events). A failing app is listed on Admin -> System. */
+/** Tells the apps to hand one account's data to another (Drive files, calendar events). A failing app stops the deletion. */
 export async function transferAccountData(env: CloudflareEnv, fromId: string, fromName: string, toId: string): Promise<void> {
-	await emitAccountEvent(env, "user.transferred", { userId: fromId, fromName, toUserId: toId });
+	const failed = await emitAccountEvent(env, "user.transferred", { userId: fromId, fromName, toUserId: toId });
+	if (failed) throw new Error("Account data could not be transferred; the account was not deleted");
 }
 
 /**
@@ -50,7 +51,11 @@ export async function deleteAccounts(env: CloudflareEnv, actor: SessionUser, inp
 		if (!isPrimaryAdmin(actor) && recipient.role === "admin" && recipient.id !== actor.id) {
 			return { ok: false, status: 403, error: "Only the primary admin can transfer data to an admin account" };
 		}
-		for (const target of targets) await transferAccountData(env, target.id, target.name || target.email, recipient.id);
+		try {
+			for (const target of targets) await transferAccountData(env, target.id, target.name || target.email, recipient.id);
+		} catch (error) {
+			return { ok: false, status: 409, error: error instanceof Error ? error.message : "Account data could not be transferred; the account was not deleted" };
+		}
 	}
 	const now = new Date();
 	for (const group of chunks(ids)) {

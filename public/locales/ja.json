@@ -1828,6 +1828,7 @@
 	"invite.added": "カレンダーを更新しました",
 	"invite.declined": "カレンダーから削除しました",
 	"invite.failed": "招待を更新できませんでした",
+	"invite.icloudEventGone": "主催者が iCloud でこの予定を削除しました。",
 	"invite.icloudNotDelivered": "回答を主催者に届けられませんでした。",
 	"invite.icloudNotConfirmed": "Apple は回答を確認できませんでした。Apple のページで引き続き回答できます。",
 	"invite.openAppleInvitation": "Apple のページで回答する",
@@ -4239,5 +4240,11 @@
 	"contacts.noneSelected": "誰も選択されていません",
 	"contacts.unblock": "連絡先のブロックを解除",
 	"contacts.viewAll": "すべて表示",
-	"contacts.discardConfirm": "破棄"
+	"contacts.discardConfirm": "破棄",
+	"calendar.deliveryNotDelivered": "招待は配信されませんでした",
+	"calendar.deliveryUnknown": "配信状況が不明です",
+	"calendar.deliveryUnknownConfirm": "配信を確認できませんでした。それでも招待を再送しますか？",
+	"calendar.deliveryRetry": "再送",
+	"calendar.deliveryRetrySent": "招待を再送しました",
+	"calendar.deliveryRetryFailed": "招待を再送できませんでした"
 }

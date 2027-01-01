@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import test from "node:test";
 import { loadApp } from "./helpers/real-db.mjs";
 import { memoryBucket } from "./helpers/memory-bucket.mjs";
@@ -364,4 +365,79 @@ test("ineligible iCloud answers report that nothing was delivered, with a link o
 	assert.equal(counterReload.icloudReply, "unconfirmed");
 	assert.equal(counterReload.icloudCounter, true);
 	assert.equal(counterReload.appleLink, undefined);
+});
+
+function seedPendingEvent(sqlite, messageId) {
+	const digest = createHash("sha256").update(`u1\n${UID}`).digest("hex");
+	const id = `inv_${digest.slice(0, 24)}`;
+	sqlite.prepare("INSERT INTO calendar_events (id, user_id, mailbox_id, title, description, location, attendees, color, repeat, repeat_days, excluded_occurrences, starts_at, ends_at, time_zone, response_status, invite_message_id, invite_sender, created_at, updated_at) VALUES (?, 'u1', 'mb1', 'Design review', '', '', ?, 'blue', 'none', '[]', '[]', ?, ?, 'Europe/Berlin', 'needs-action', ?, 'noreply@email.apple.com', 1, 1)")
+		.run(id, JSON.stringify([ORGANIZER, "owner@example.test"]), Date.parse("2026-11-02T09:00:00Z"), Date.parse("2026-11-02T10:00:00Z"), messageId);
+	return id;
+}
+
+test("a gone iCloud event is done for No and shows the calm notice for Yes and Maybe", async (t) => {
+	const accepted = await fixture(t);
+	await accepted.seedInvite({ id: "msg-gone-yes" });
+	accepted.setFetch(async () => new Response(null, { status: 404 }));
+	const acceptedBody = await (await accepted.post("msg-gone-yes", { response: "accepted" })).json();
+	assert.equal(acceptedBody.replySent, false);
+	assert.equal(acceptedBody.icloudReply, "gone");
+	assert.equal(acceptedBody.appleLink, undefined);
+	assert.equal(acceptedBody.icloudCounter, undefined);
+	assert.deepEqual(accepted.fetchCalls.map((call) => call.init.method), ["POST", "GET"]);
+	assert.equal(accepted.sqlite.prepare("SELECT invite_response FROM messages WHERE id = 'msg-gone-yes'").get().invite_response, "gone:accepted");
+	assert.equal(accepted.sqlite.prepare("SELECT count(*) AS n FROM calendar_events").get().n, 0, "a gone event is not put on the calendar as accepted");
+	const acceptedGet = await (await accepted.get("msg-gone-yes")).json();
+	assert.equal(acceptedGet.icloudReply, "gone");
+	assert.equal(acceptedGet.appleLink, undefined);
+
+	const tentative = await fixture(t);
+	await tentative.seedInvite({ id: "msg-gone-maybe" });
+	tentative.setFetch(async () => new Response(null, { status: 404 }));
+	const tentativeBody = await (await tentative.post("msg-gone-maybe", { response: "tentative" })).json();
+	assert.equal(tentativeBody.icloudReply, "gone");
+	assert.equal(tentativeBody.appleLink, undefined);
+	assert.equal(tentative.sqlite.prepare("SELECT count(*) AS n FROM calendar_events").get().n, 0);
+	assert.equal(tentative.sqlite.prepare("SELECT invite_response FROM messages WHERE id = 'msg-gone-maybe'").get().invite_response, "gone:tentative");
+
+	const pending = await fixture(t);
+	await pending.seedInvite({ id: "msg-gone-pending" });
+	const pendingId = seedPendingEvent(pending.sqlite, "msg-gone-pending");
+	pending.setFetch(async () => new Response(null, { status: 404 }));
+	const pendingBody = await (await pending.post("msg-gone-pending", { response: "accepted" })).json();
+	assert.equal(pendingBody.icloudReply, "gone");
+	assert.equal(pending.sqlite.prepare("SELECT response_status FROM calendar_events WHERE id = ?").get(pendingId).response_status, "needs-action", "the pending row is not changed to accepted");
+	const removed = await (await pending.post("msg-gone-pending", { response: "declined" })).json();
+	assert.equal(removed.icloudReply, "confirmed");
+	assert.equal(pending.sqlite.prepare("SELECT count(*) AS n FROM calendar_events").get().n, 0, "Remove from calendar deletes the row");
+	assert.equal(pending.sqlite.prepare("SELECT invite_response FROM messages WHERE id = 'msg-gone-pending'").get().invite_response, "declined");
+
+	const declined = await fixture(t);
+	await declined.seedInvite({ id: "msg-gone-no" });
+	seedPendingEvent(declined.sqlite, "msg-gone-no");
+	declined.setFetch(async () => new Response(null, { status: 404 }));
+	const declinedBody = await (await declined.post("msg-gone-no", { response: "declined" })).json();
+	assert.equal(declinedBody.icloudReply, "confirmed");
+	assert.equal(declined.sqlite.prepare("SELECT count(*) AS n FROM calendar_events").get().n, 0);
+	assert.equal(declined.sqlite.prepare("SELECT invite_response FROM messages WHERE id = 'msg-gone-no'").get().invite_response, "declined");
+	const declinedGet = await (await declined.get("msg-gone-no")).json();
+	assert.equal(declinedGet.icloudReply, undefined, "No shows no notice");
+	assert.equal(declinedGet.response, "declined");
+});
+
+test("a readFirst 404 alone still posts once and confirms from Apple's read-back", async (t) => {
+	const f = await fixture(t);
+	await f.seedInvite({ id: "msg-readfirst-404" });
+	f.sqlite.prepare("UPDATE messages SET invite_response = 'accepted' WHERE id = 'msg-readfirst-404'").run();
+	let reads = 0;
+	f.setFetch(async (_url, init) => {
+		if (init.method === "POST") return new Response(null, { status: 200 });
+		reads += 1;
+		if (reads === 1) return new Response(null, { status: 404 });
+		return new Response(JSON.stringify({ Event: { isMe: true, inviteeStatus: "ACCEPTED" } }), { status: 200 });
+	});
+	const body = await (await f.post("msg-readfirst-404", { response: "accepted" })).json();
+	assert.equal(body.icloudReply, "confirmed");
+	assert.deepEqual(f.fetchCalls.map((call) => call.init.method), ["GET", "POST", "GET"]);
+	assert.equal(f.sqlite.prepare("SELECT invite_response FROM messages WHERE id = 'msg-readfirst-404'").get().invite_response, "accepted");
 });

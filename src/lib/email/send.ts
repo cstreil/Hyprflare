@@ -27,7 +27,7 @@ import { getMailboxDomainAddresses } from "@/lib/mailboxes/domain-addresses";
 import { findVerifiedSendAs, resolveSendAsRoute } from "@/lib/send-as/service";
 import { assertNoSuppressedRecipients, domainIdForAddress, dropSuppressedRecipients } from "@/lib/deliverability/suppression";
 import { countDelivery } from "@/lib/deliverability/delivery-stats";
-import { createOutboundFailure, isAddressRefusal, longRecipientRefusalError, OutboundRecipientError, PROVIDERS_REJECTING_LONG_LOCAL_PART, providerRecipientRefusal, readOutboundRecipientRefusal } from "@/lib/email/outbound-failure";
+import { attachOutboundFailure, createOutboundFailure, isAddressRefusal, longRecipientRefusalError, OutboundRecipientError, PROVIDERS_REJECTING_LONG_LOCAL_PART, providerRecipientRefusal, readOutboundRecipientRefusal } from "@/lib/email/outbound-failure";
 import { hasLongLocalPart } from "@/lib/email/recipient-address";
 import { sendCloudflareRawMessage } from "@/lib/email/cloudflare-raw";
 import { rollbackUnqueuedOutbound } from "@/lib/email/outbound-rollback";
@@ -75,7 +75,7 @@ export type SendEmailInput = {
 	 * Remove the new outbound copy when delivery is refused before acceptance. JMAP submissions leave only
 	 * their draft; web sends keep the failed copy so the failed send and its retry stay visible.
 	 */
-	discardFailedCopy?: boolean;
+	discardFailedCopy?: boolean | "always";
 };
 
 /** How long a send started from the composer waits before it is delivered. */
@@ -465,7 +465,7 @@ export async function deliverEmail(env: CloudflareEnv, delivery: PreparedDeliver
 		const failure = createOutboundFailure(err, providerStarted);
 		const failureJson = JSON.stringify(failure);
 		console.error("Outbound delivery failed", { messageId, jobId, kind: failure.kind, error: failure.detail });
-		const discardFailedCopy = input.discardFailedCopy === true && failure.retrySafe;
+		const discardFailedCopy = input.discardFailedCopy === "always" || (input.discardFailedCopy === true && failure.retrySafe);
 		if (discardFailedCopy) {
 			const discarded = await discardFailedOutboundCopy(env, db, messageId, jobId, failureJson);
 			if (!discarded) {
@@ -485,7 +485,7 @@ export async function deliverEmail(env: CloudflareEnv, delivery: PreparedDeliver
 		}
 		await dispatchWebhooks(env, input.userId, "message.failed", { messageId, error: failure.detail });
 		await recordActivity(env, { type: "email.delivery_failed", actorUserId: input.userId, mailboxId, metadata: { kind: failure.kind, ...(providerForRecord ? { provider: providerForRecord } : {}) } });
-		throw err;
+		throw attachOutboundFailure(err, failure);
 	}
 }
 

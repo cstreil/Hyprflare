@@ -1828,6 +1828,7 @@
 	"invite.added": "日历已更新",
 	"invite.declined": "已从你的日历中移除",
 	"invite.failed": "无法更新邀请",
+	"invite.icloudEventGone": "主办人已在 iCloud 上删除此活动。",
 	"invite.icloudNotDelivered": "无法将你的回复送达主办人。",
 	"invite.icloudNotConfirmed": "Apple 未能确认你的回复。你仍然可以在 Apple 的网页上回复。",
 	"invite.openAppleInvitation": "在 Apple 的网页上回复",
@@ -4239,5 +4240,11 @@
 	"contacts.noneSelected": "尚未选择联系人",
 	"contacts.unblock": "取消屏蔽联系人",
 	"contacts.viewAll": "查看全部",
-	"contacts.discardConfirm": "放弃"
+	"contacts.discardConfirm": "放弃",
+	"calendar.deliveryNotDelivered": "邀请未送达",
+	"calendar.deliveryUnknown": "送达状态不明",
+	"calendar.deliveryUnknownConfirm": "无法确认是否送达。仍要重新发送邀请吗？",
+	"calendar.deliveryRetry": "重新发送",
+	"calendar.deliveryRetrySent": "邀请已重新发送",
+	"calendar.deliveryRetryFailed": "无法重新发送邀请"
 }

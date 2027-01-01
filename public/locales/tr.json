@@ -1788,6 +1788,7 @@
 	"invite.added": "Takvim güncellendi",
 	"invite.declined": "Takviminizden kaldırıldı",
 	"invite.failed": "Davet güncellenemedi",
+	"invite.icloudEventGone": "Düzenleyen bu etkinliği iCloud'da sildi.",
 	"invite.icloudNotDelivered": "Yanıtınız düzenleyiciye iletilemedi.",
 	"invite.icloudNotConfirmed": "Apple yanıtınızı onaylamadı. Yine de Apple'ın sayfasında yanıt verebilirsiniz.",
 	"invite.openAppleInvitation": "Apple'ın sayfasında yanıt verin",
@@ -4239,5 +4240,11 @@
 	"contacts.noneSelected": "Hiç kimse seçilmedi",
 	"contacts.unblock": "Kişinin engelini kaldır",
 	"contacts.viewAll": "Tümünü görüntüle",
-	"contacts.discardConfirm": "Vazgeç"
+	"contacts.discardConfirm": "Vazgeç",
+	"calendar.deliveryNotDelivered": "Davet teslim edilmedi",
+	"calendar.deliveryUnknown": "Teslim durumu belirsiz",
+	"calendar.deliveryUnknownConfirm": "Teslim doğrulanamadı. Daveti yine de tekrar gönder?",
+	"calendar.deliveryRetry": "Tekrar gönder",
+	"calendar.deliveryRetrySent": "Davet tekrar gönderildi",
+	"calendar.deliveryRetryFailed": "Davet tekrar gönderilemedi"
 }

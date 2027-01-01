@@ -1839,6 +1839,7 @@
 	"invite.added": "ಕ್ಯಾಲೆಂಡರ್ ನವೀಕರಿಸಲಾಗಿದೆ",
 	"invite.declined": "ನಿಮ್ಮ ಕ್ಯಾಲೆಂಡರ್‌ನಿಂದ ತೆಗೆದುಹಾಕಲಾಗಿದೆ",
 	"invite.failed": "ಆಹ್ವಾನವನ್ನು ನವೀಕರಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ",
+	"invite.icloudEventGone": "ಆಯೋಜಕರು iCloud ನಲ್ಲಿ ಈ ಈವೆಂಟ್ ಅನ್ನು ಅಳಿಸಿದ್ದಾರೆ.",
 	"invite.icloudNotDelivered": "ನಿಮ್ಮ ಉತ್ತರವನ್ನು ಆಯೋಜಕರಿಗೆ ತಲುಪಿಸಲಾಗಿಲ್ಲ.",
 	"invite.icloudNotConfirmed": "Apple ಅವರು ನಿಮ್ಮ ಉತ್ತರವನ್ನು ದೃಢೀಕರಿಸಿಲ್ಲ. ಆದರೂ ನೀವು Apple ಪುಟದಲ್ಲಿ ಉತ್ತರಿಸಬಹುದು.",
 	"invite.openAppleInvitation": "Apple ಪುಟದಲ್ಲಿ ಉತ್ತರಿಸಿ",
@@ -4239,5 +4240,11 @@
 	"contacts.noneSelected": "ಯಾರನ್ನೂ ಆಯ್ಕೆ ಮಾಡಲಾಗಿಲ್ಲ",
 	"contacts.unblock": "ಸಂಪರ್ಕದ ನಿರ್ಬಂಧವನ್ನು ತೆಗೆದುಹಾಕಿ",
 	"contacts.viewAll": "ಎಲ್ಲವನ್ನೂ ವೀಕ್ಷಿಸಿ",
-	"contacts.discardConfirm": "ತ್ಯಜಿಸಿ"
+	"contacts.discardConfirm": "ತ್ಯಜಿಸಿ",
+	"calendar.deliveryNotDelivered": "ಆಹ್ವಾನ ತಲುಪಿಲ್ಲ",
+	"calendar.deliveryUnknown": "ವಿತರಣೆ ಸ್ಪಷ್ಟವಿಲ್ಲ",
+	"calendar.deliveryUnknownConfirm": "ವಿತರಣೆಯನ್ನು ದೃಢೀಕರಿಸಲಾಗಲಿಲ್ಲ. ಆಹ್ವಾನವನ್ನು ಮತ್ತೆ ಕಳುಹಿಸುವುದೇ?",
+	"calendar.deliveryRetry": "ಮತ್ತೆ ಕಳುಹಿಸಿ",
+	"calendar.deliveryRetrySent": "ಆಹ್ವಾನವನ್ನು ಮತ್ತೆ ಕಳುಹಿಸಲಾಗಿದೆ",
+	"calendar.deliveryRetryFailed": "ಆಹ್ವಾನವನ್ನು ಮತ್ತೆ ಕಳುಹಿಸಲಾಗಲಿಲ್ಲ"
 }

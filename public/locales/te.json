@@ -1837,6 +1837,7 @@
 	"invite.added": "క్యాలెండర్ నవీకరించబడింది",
 	"invite.declined": "మీ క్యాలెండర్ నుండి తీసివేయబడింది",
 	"invite.failed": "ఆహ్వానాన్ని నవీకరించలేకపోయాం",
+	"invite.icloudEventGone": "నిర్వాహకుడు iCloud లో ఈ ఈవెంట్‌ను తొలగించారు.",
 	"invite.icloudNotDelivered": "మీ సమాధానాన్ని నిర్వాహకుడికి అందించలేకపోయాం.",
 	"invite.icloudNotConfirmed": "Apple మీ సమాధానాన్ని నిర్ధారించలేదు. అయినా మీరు Apple పేజీలో సమాధానం ఇవ్వవచ్చు.",
 	"invite.openAppleInvitation": "Apple పేజీలో సమాధానం ఇవ్వండి",
@@ -4239,5 +4240,11 @@
 	"contacts.noneSelected": "ఎవరినీ ఎంచుకోలేదు",
 	"contacts.unblock": "కాంటాక్ట్‌ను అన్‌బ్లాక్ చేయండి",
 	"contacts.viewAll": "అన్నింటినీ చూడండి",
-	"contacts.discardConfirm": "వదిలివేయండి"
+	"contacts.discardConfirm": "వదిలివేయండి",
+	"calendar.deliveryNotDelivered": "ఆహ్వానం అందలేదు",
+	"calendar.deliveryUnknown": "డెలివరీ అస్పష్టంగా ఉంది",
+	"calendar.deliveryUnknownConfirm": "డెలివరీని నిర్ధారించలేకపోయాము. ఆహ్వానాన్ని మళ్లీ పంపాలా?",
+	"calendar.deliveryRetry": "మళ్లీ పంపు",
+	"calendar.deliveryRetrySent": "ఆహ్వానం మళ్లీ పంపబడింది",
+	"calendar.deliveryRetryFailed": "ఆహ్వానాన్ని మళ్లీ పంపలేకపోయాము"
 }

@@ -1839,6 +1839,7 @@
 	"invite.added": "تقویم به‌روزرسانی شد",
 	"invite.declined": "از تقویم شما حذف شد",
 	"invite.failed": "به‌روزرسانی دعوت‌نامه ممکن نشد",
+	"invite.icloudEventGone": "برگزارکننده این رویداد را در iCloud حذف کرده است.",
 	"invite.icloudNotDelivered": "پاسخ شما به برگزارکننده نرسید.",
 	"invite.icloudNotConfirmed": "Apple پاسخ شما را تأیید نکرد. با این حال می‌توانید در صفحه Apple پاسخ دهید.",
 	"invite.openAppleInvitation": "پاسخ در صفحه Apple",
@@ -4239,5 +4240,11 @@
 	"contacts.noneSelected": "هیچ‌کس انتخاب نشده است",
 	"contacts.unblock": "لغو مسدود کردن مخاطب",
 	"contacts.viewAll": "مشاهده همه",
-	"contacts.discardConfirm": "دور بریزید"
+	"contacts.discardConfirm": "دور بریزید",
+	"calendar.deliveryNotDelivered": "دعوت تحویل داده نشد",
+	"calendar.deliveryUnknown": "وضعیت تحویل نامشخص است",
+	"calendar.deliveryUnknownConfirm": "تحویل تأیید نشد. آیا دعوت را دوباره ارسال می‌کنید؟",
+	"calendar.deliveryRetry": "ارسال دوباره",
+	"calendar.deliveryRetrySent": "دعوت دوباره ارسال شد",
+	"calendar.deliveryRetryFailed": "دعوت دوباره ارسال نشد"
 }

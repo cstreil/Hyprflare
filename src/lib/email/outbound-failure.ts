@@ -202,6 +202,39 @@ function classifyFailure(error: unknown, providerStarted: boolean): Omit<StoredO
 	return { kind: "unconfirmed", retrySafe: false };
 }
 
+const FAILURE_PROPERTY = "__mailflareOutboundFailure";
+
+/** Keeps the computed failure classification on the thrown error for callers such as the scheduling outbox. */
+export function attachOutboundFailure(error: unknown, failure: StoredOutboundFailure): unknown {
+	if (error && typeof error === "object") {
+		try {
+			Object.defineProperty(error, FAILURE_PROPERTY, { value: failure, configurable: true, enumerable: false });
+			return error;
+		} catch {
+			// Frozen errors get a thin wrapper below.
+		}
+	}
+	const wrapped = new Error(error instanceof Error ? error.message : String(error), error instanceof Error ? { cause: error } : undefined);
+	Object.defineProperty(wrapped, FAILURE_PROPERTY, { value: failure, configurable: true, enumerable: false });
+	return wrapped;
+}
+
+/** Reads the failure classification attached by sendEmail; null for errors from other sources. */
+export function outboundFailureOf(error: unknown): StoredOutboundFailure | null {
+	if (!error || typeof error !== "object") return null;
+	const stored = (error as { [FAILURE_PROPERTY]?: unknown })[FAILURE_PROPERTY] as Partial<StoredOutboundFailure> | undefined;
+	if (!stored || typeof stored !== "object") return null;
+	if (typeof stored.version !== "string" || typeof stored.detail !== "string" || typeof stored.retrySafe !== "boolean") return null;
+	if (stored.kind !== "preparation" && stored.kind !== "rejected" && stored.kind !== "temporary" && stored.kind !== "unconfirmed") return null;
+	return {
+		kind: stored.kind,
+		version: stored.version,
+		detail: stored.detail,
+		retrySafe: stored.retrySafe,
+		...(typeof stored.reference === "string" ? { reference: stored.reference } : {}),
+	};
+}
+
 export function createOutboundFailure(error: unknown, providerStarted: boolean): StoredOutboundFailure {
 	return {
 		...classifyFailure(error, providerStarted),

@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, ne, sql } from "drizzle-orm";
+import { and, asc, eq, gt, lte, ne, sql } from "drizzle-orm";
 import { unionAll } from "drizzle-orm/sqlite-core";
 import { getDb, type AppDatabase } from "@/db";
 import { davChanges } from "@/db/schema";
@@ -139,15 +139,17 @@ export async function areaChangesSince(
 		if (parsed.epoch !== state.epoch || parsed.seq < state.floor) return "cannotCalculateChanges";
 		const db = getDb(env);
 		const kind = options.kind === "collection" ? eq(davChanges.objectKey, collectionId) : ne(davChanges.objectKey, collectionId);
+		// Read the newest seq before the rows and bound the row query by it: a write landing between the
+		// two reads is then never hidden inside newState while missing from the lists.
+		const latest = await newestSeq(env, collectionId, state.floor);
+		if (parsed.seq > latest) return "cannotCalculateChanges";
 		const rows = await db
 			.select({ seq: davChanges.seq, objectKey: davChanges.objectKey, changeType: davChanges.changeType })
 			.from(davChanges)
-			.where(and(eq(davChanges.collectionId, collectionId), gt(davChanges.seq, parsed.seq), kind))
+			.where(and(eq(davChanges.collectionId, collectionId), gt(davChanges.seq, parsed.seq), lte(davChanges.seq, latest), kind))
 			.orderBy(asc(davChanges.seq))
 			.limit(maxChanges + 1);
 		if (!rows.length) {
-			const latest = await newestSeq(env, collectionId, state.floor);
-			if (parsed.seq > latest) return "cannotCalculateChanges";
 			return { created: [], updated: [], destroyed: [], hasMoreChanges: false, newState: formatAreaState(area, state.epoch, latest) };
 		}
 		const hasMoreChanges = rows.length > maxChanges;
@@ -155,7 +157,7 @@ export async function areaChangesSince(
 		const changes = coalesceRows(page);
 		const newState = hasMoreChanges
 			? formatAreaState(area, state.epoch, page[page.length - 1].seq)
-			: formatAreaState(area, state.epoch, await newestSeq(env, collectionId, state.floor));
+			: formatAreaState(area, state.epoch, latest);
 		return { ...changes, hasMoreChanges, newState };
 	} catch (error) {
 		if (isMissingTableError(error)) return "cannotCalculateChanges";

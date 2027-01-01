@@ -1838,6 +1838,7 @@
 	"invite.added": "อัปเดตปฏิทินแล้ว",
 	"invite.declined": "นำออกจากปฏิทินของคุณแล้ว",
 	"invite.failed": "ไม่สามารถอัปเดตคำเชิญได้",
+	"invite.icloudEventGone": "ผู้จัดได้ลบกิจกรรมนี้ใน iCloud แล้ว",
 	"invite.icloudNotDelivered": "ไม่สามารถส่งคำตอบของคุณถึงผู้จัดได้",
 	"invite.icloudNotConfirmed": "Apple ไม่ได้ยืนยันคำตอบของคุณ คุณยังตอบในหน้า Apple ได้",
 	"invite.openAppleInvitation": "ตอบในหน้า Apple",
@@ -4239,5 +4240,11 @@
 	"contacts.noneSelected": "ไม่ได้เลือกใครเลย",
 	"contacts.unblock": "เลิกบล็อกผู้ติดต่อ",
 	"contacts.viewAll": "ดูทั้งหมด",
-	"contacts.discardConfirm": "ละทิ้ง"
+	"contacts.discardConfirm": "ละทิ้ง",
+	"calendar.deliveryNotDelivered": "ส่งคำเชิญไม่สำเร็จ",
+	"calendar.deliveryUnknown": "สถานะการส่งไม่ชัดเจน",
+	"calendar.deliveryUnknownConfirm": "ยืนยันการส่งไม่ได้ จะส่งคำเชิญอีกครั้งหรือไม่?",
+	"calendar.deliveryRetry": "ส่งอีกครั้ง",
+	"calendar.deliveryRetrySent": "ส่งคำเชิญอีกครั้งแล้ว",
+	"calendar.deliveryRetryFailed": "ส่งคำเชิญอีกครั้งไม่ได้"
 }

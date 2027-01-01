@@ -302,6 +302,41 @@ test("the 30-day prune raises the floor so older area states answer cannotCalcul
 	assert.equal(fresh.newState, current.state);
 });
 
+test("areaChangesSince reads the newest sequence before the rows so a write between reads is not lost", async (t) => {
+	const { env, sql } = await fixture(t);
+	addCard(sql, "baseline");
+	const start = (await api.readAreaState(env, "contacts", "u1")).state;
+	let injected = false;
+	const wrap = (statement, query) => new Proxy(statement, {
+		get(target, property) {
+			if (property === "bind") return (...args) => wrap(target.bind(...args), query);
+			const value = Reflect.get(target, property, target);
+			if (typeof value !== "function") return value;
+			return async (...args) => {
+				const result = await value.apply(target, args);
+				if (!injected && /from\s+"?dav_changes"?/i.test(query) && /object_key/i.test(query) && !/max\s*\(/i.test(query)) {
+					injected = true;
+					addCard(sql, "race");
+				}
+				return result;
+			};
+		},
+	});
+	const DB = new Proxy(env.DB, {
+		get(target, property) {
+			if (property === "prepare") return (query) => wrap(target.prepare(query), query);
+			const value = Reflect.get(target, property, target);
+			return typeof value === "function" ? value.bind(target) : value;
+		},
+	});
+	const page = await api.areaChangesSince({ ...env, DB }, "contacts", "u1", start, 500, { kind: "object" });
+	assert.equal(injected, true);
+	assert.deepEqual(page.created, [], "the write after the max read is not inside newState");
+	assert.equal(page.newState, start);
+	const next = await api.areaChangesSince(env, "contacts", "u1", page.newState, 500, { kind: "object" });
+	assert.deepEqual(next.created, ["race"], "the next call from newState returns the write");
+});
+
 test("before the DAV tables exist reads answer a fallback state and changes cannot be calculated", async (t) => {
 	const { env, sql } = await fixture(t);
 	sql.exec("DROP TABLE dav_sync_state");

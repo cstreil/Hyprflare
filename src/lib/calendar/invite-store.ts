@@ -1,25 +1,40 @@
 import { recordOutsideInvitation } from "@/lib/activity/outside";
-import { and, desc, eq, isNotNull, isNull, or } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNotNull, isNull, or } from "drizzle-orm";
 import { getDb, type AppDatabase } from "@/db";
 import { isMissingColumnError, isMissingTableError } from "@/lib/database-errors";
-import { calendarEventOverrides, calendarEvents, calendarInviteTombstones, calendarOccurrenceResponses, davCalendarObjects, domains, mailboxAliases, mailboxes, sendAsAddresses, users } from "@/db/schema";
+import { calendarEventOverrides, calendarEvents, calendarInviteOccurrenceMessages, calendarInviteTombstones, calendarOccurrenceResponses, davCalendarObjects, domains, mailboxAccess, mailboxAliases, mailboxes, sendAsAddresses, users } from "@/db/schema";
 import { newId } from "@/lib/ids";
 import type { AttachmentContent } from "@/lib/email/attachment-types";
 import { inviteAttendeeAddresses, inviteRepeat, parseInvite, type ParsedInvite } from "./invite";
 import { expandEvent, legacyRepeatFor, parseRrule, repeatMatchesRule } from "./rrule";
 import { isIcsAddress } from "./ics";
+import { parseExcludedOccurrences } from "./recurrence";
 import { getEmailAddress } from "@/lib/email/address";
 import type { CalendarRepeat } from "./types";
 import { findInviteAttachment, MAX_INVITE_BYTES } from "./invite-attachment";
 import { readEventOrganizer, updateStoredBodyPartstat } from "./invite-body";
+import { readComponent } from "../dav/content-lines";
 import type { SQL } from "drizzle-orm";
 import { addExcludedOccurrence, chooseRecipientZone, inboundNeedsRecipientZone, inviteSenderMatches, isKnownCalendarRelay, mergeExcludedOccurrences, normalizeInviteSender, planInboundInvite, replyMayAnswer, senderMayChangeInviteEvent } from "./invite-rules";
+import { maskICloudSecret } from "./icloud-reply";
 import { calendarEventColumns, calendarSchemaReady, buildParticipantsJson, inviteEventId, occurrenceResponseId } from "./uid";
 import { insertCalendarEvent, updateCalendarEvent } from "./write-service";
+import { notificationActorFromMail, notificationInviteOccurrencePatch, notificationParticipantKey, planCalendarEventNotifications, type CalendarNotificationEventRow } from "./notifications";
 
 export { findInviteAttachment, inviteEventId, occurrenceResponseId };
 
-export type EventOverrideInput = { occurrenceMs: number; startsAt: Date; endsAt: Date };
+export type EventOverrideInput = { occurrenceMs: number; startsAt: Date; endsAt: Date; title?: string | null; description?: string | null; location?: string | null };
+
+/** VEVENT lines without the per-message DTSTAMP/SEQUENCE, so a re-send changing only those is not new content. */
+function normalizedVeventContent(text: string | null | undefined): string | null {
+	if (!text) return null;
+	const calendar = readComponent(text, "VCALENDAR");
+	if (!calendar) return text.replace(/\r\n/g, "\n").trim();
+	return calendar.children
+		.filter((child) => child.name === "VEVENT")
+		.map((event) => event.props.filter((prop) => prop.name !== "DTSTAMP" && prop.name !== "SEQUENCE").map((prop) => prop.raw.trim()).join("\n"))
+		.join("\n--VEVENT--\n");
+}
 
 /** Overrides of one series, by (eventId, occurrenceMs): a moved occurrence, or an RDATE extra one. */
 export async function listEventOverrides(db: AppDatabase, eventId: string) {
@@ -27,21 +42,100 @@ export async function listEventOverrides(db: AppDatabase, eventId: string) {
 }
 
 /** Insert an override, or refresh the times of the one already stored for that occurrence; bumps the parent's updated_at. */
-export async function upsertEventOverride(db: AppDatabase, eventId: string, override: EventOverrideInput): Promise<void> {
+export async function upsertEventOverride(db: AppDatabase, eventId: string, override: EventOverrideInput, options: { batch?: unknown[]; skipParentUpdate?: boolean } = {}): Promise<void> {
 	const now = new Date();
 	const where = and(eq(calendarEventOverrides.eventId, eventId), eq(calendarEventOverrides.occurrenceMs, override.occurrenceMs));
 	const [existing] = await db.select({ id: calendarEventOverrides.id }).from(calendarEventOverrides).where(where).limit(1);
-	if (existing) await db.update(calendarEventOverrides).set({ startsAt: override.startsAt, endsAt: override.endsAt, updatedAt: now }).where(where);
-	else await db.insert(calendarEventOverrides).values({ id: newId("ovr"), eventId, occurrenceMs: override.occurrenceMs, startsAt: override.startsAt, endsAt: override.endsAt, createdAt: now, updatedAt: now });
-	// The parent row and the change log move with any occurrence edit (the migration trigger logs it too).
-	await db.update(calendarEvents).set({ updatedAt: now }).where(eq(calendarEvents.id, eventId));
+	const content = { title: override.title ?? null, description: override.description ?? null, location: override.location ?? null };
+	const overrideStatement = existing
+		? db.update(calendarEventOverrides).set({ startsAt: override.startsAt, endsAt: override.endsAt, ...content, updatedAt: now }).where(where)
+		: db.insert(calendarEventOverrides).values({ id: newId("ovr"), eventId, occurrenceMs: override.occurrenceMs, startsAt: override.startsAt, endsAt: override.endsAt, ...content, createdAt: now, updatedAt: now });
+	const parentStatement = options.skipParentUpdate ? null : db.update(calendarEvents).set({ updatedAt: now }).where(eq(calendarEvents.id, eventId));
+	if (options.batch) {
+		options.batch.push(overrideStatement);
+		if (parentStatement) options.batch.push(parentStatement);
+		return;
+	}
+	await overrideStatement;
+	if (parentStatement) await parentStatement;
 }
 
-/** Drop the override stored for one occurrence, if any; bumps the parent's updated_at. */
-export async function deleteEventOverride(db: AppDatabase, eventId: string, occurrenceMs: number): Promise<void> {
+export type EventOverrideDeleteOptions = { batch?: unknown[]; skipParentUpdate?: boolean; now?: Date };
+
+async function commitOverrideDeletes(db: AppDatabase, eventId: string, statements: unknown[], options: EventOverrideDeleteOptions): Promise<void> {
+	if (!options.skipParentUpdate) statements.push(db.update(calendarEvents).set({ updatedAt: options.now ?? new Date() }).where(eq(calendarEvents.id, eventId)));
+	if (options.batch) {
+		options.batch.push(...statements);
+		return;
+	}
+	for (const statement of statements) await statement;
+}
+
+/**
+ * Drop the moved/extra occurrence override at one instant. Used whenever that date becomes excluded (cancel or
+ * decline of one occurrence), so a stale override cannot win over the new exclusion. With `batch` the delete joins
+ * the caller's write batch; `skipParentUpdate` leaves the parent update to the caller.
+ */
+export async function deleteEventOverride(db: AppDatabase, eventId: string, occurrenceMs: number, options: EventOverrideDeleteOptions = {}): Promise<void> {
+	const statement = db.delete(calendarEventOverrides).where(and(eq(calendarEventOverrides.eventId, eventId), eq(calendarEventOverrides.occurrenceMs, occurrenceMs)));
+	await commitOverrideDeletes(db, eventId, [statement], options);
+}
+
+/** Drop every override whose occurrence is in the excluded list (a series update that adds EXDATEs). */
+export async function deleteEventOverridesForExcluded(db: AppDatabase, eventId: string, excluded: string | readonly number[], options: EventOverrideDeleteOptions = {}): Promise<void> {
+	const values = typeof excluded === "string" ? parseExcludedOccurrences(excluded) : [...excluded];
+	const statements: unknown[] = [];
+	for (let index = 0; index < values.length; index += 90) {
+		statements.push(db.delete(calendarEventOverrides).where(and(
+			eq(calendarEventOverrides.eventId, eventId),
+			inArray(calendarEventOverrides.occurrenceMs, values.slice(index, index + 90)),
+		)));
+	}
+	if (!statements.length) return;
+	await commitOverrideDeletes(db, eventId, statements, options);
+}
+
+/** Drop every override whose original occurrence is at or after `from` (a series cut off or split from that date). */
+export async function deleteEventOverridesFrom(db: AppDatabase, eventId: string, from: Date | number, options: EventOverrideDeleteOptions = {}): Promise<void> {
+	const at = typeof from === "number" ? from : from.getTime();
+	const statement = db.delete(calendarEventOverrides).where(and(
+		eq(calendarEventOverrides.eventId, eventId),
+		gte(calendarEventOverrides.occurrenceMs, at),
+	));
+	await commitOverrideDeletes(db, eventId, [statement], options);
+}
+
+function occurrenceMessageId(eventId: string, occurrenceMs: number): string {
+	return `${eventId}:${occurrenceMs}`;
+}
+
+/** Last applied occurrence message, if the occurrence-message table exists yet (deploy before migration is safe). */
+async function loadOccurrenceMessage(db: AppDatabase, eventId: string, occurrenceMs: number): Promise<{ inviteSequence: number; inviteDtstamp: Date | null } | null> {
+	try {
+		const [row] = await db.select({ inviteSequence: calendarInviteOccurrenceMessages.inviteSequence, inviteDtstamp: calendarInviteOccurrenceMessages.inviteDtstamp })
+			.from(calendarInviteOccurrenceMessages)
+			.where(and(eq(calendarInviteOccurrenceMessages.eventId, eventId), eq(calendarInviteOccurrenceMessages.occurrenceMs, occurrenceMs)))
+			.limit(1);
+		return row ?? null;
+	} catch (error) {
+		if (isMissingTableError(error) || isMissingColumnError(error)) return null;
+		throw error;
+	}
+}
+
+async function rememberOccurrenceMessage(db: AppDatabase, eventId: string, occurrenceMs: number, sequence: number, dtstamp: Date | null): Promise<void> {
+	if (!dtstamp) return;
 	const now = new Date();
-	await db.delete(calendarEventOverrides).where(and(eq(calendarEventOverrides.eventId, eventId), eq(calendarEventOverrides.occurrenceMs, occurrenceMs)));
-	await db.update(calendarEvents).set({ updatedAt: now }).where(eq(calendarEvents.id, eventId));
+	try {
+		await db.insert(calendarInviteOccurrenceMessages).values({ id: occurrenceMessageId(eventId, occurrenceMs), eventId, occurrenceMs, inviteSequence: sequence, inviteDtstamp: dtstamp, updatedAt: now })
+			.onConflictDoUpdate({
+				target: calendarInviteOccurrenceMessages.id,
+				set: { inviteSequence: sequence, inviteDtstamp: dtstamp, updatedAt: now },
+			});
+	} catch (error) {
+		if (isMissingTableError(error) || isMissingColumnError(error)) return;
+		throw error;
+	}
 }
 
 /** Latest RSVPs on occurrences of one event the user sent, for the invitation card. */
@@ -160,11 +254,25 @@ export async function listOwnAddresses(db: Db, userId: string): Promise<Set<stri
 	} catch (error) {
 		if (!isMissingTableError(error)) throw error;
 	}
+	let shared: { localPart: string; hostname: string }[] = [];
+	try {
+		shared = await db.select({ localPart: mailboxes.localPart, hostname: domains.hostname }).from(mailboxAccess)
+			.innerJoin(mailboxes, eq(mailboxes.id, mailboxAccess.mailboxId))
+			.innerJoin(domains, eq(domains.id, mailboxes.domainId))
+			.where(and(
+				eq(mailboxAccess.userId, userId),
+				eq(mailboxes.type, "shared"),
+				inArray(mailboxAccess.permission, ["send_on_behalf", "send_as", "full_access"]),
+			)).limit(500);
+	} catch (error) {
+		if (!isMissingTableError(error) && !isMissingColumnError(error)) throw error;
+	}
 	return new Set([
 		user?.email,
 		...boxes.map((row) => `${row.localPart}@${row.hostname}`),
 		...aliases.map((row) => `${row.localPart}@${row.hostname}`),
 		...sendAs.map((row) => row.address),
+		...shared.map((row) => `${row.localPart}@${row.hostname}`),
 	].filter((address): address is string => !!address).map((address) => address.trim().toLowerCase()));
 }
 
@@ -214,6 +322,8 @@ export async function findEventByUid(db: Db, userId: string, uid: string): Promi
 
 /** Who organized a stored event, and whether that organizer is the user. */
 export function storedOrganizer(event: CalendarEventRow, body: string | null, ownAddresses: Set<string>): { organizer: string | null; organizerIsUser: boolean } {
+	// Imported events never take part in mail scheduling, whatever organizer column the import stored.
+	if (event.id.startsWith("ics_")) return { organizer: null, organizerIsUser: false };
 	// New rows keep the organizer as a column; old rows and DAV bodies fall back to the parsed/body value.
 	const fromColumn = event.organizer ? normalizeInviteSender(event.organizer) : null;
 	if (fromColumn) return { organizer: fromColumn, organizerIsUser: ownAddresses.has(fromColumn) };
@@ -225,7 +335,6 @@ export function storedOrganizer(event: CalendarEventRow, body: string | null, ow
 		const first = attendees[0] && isIcsAddress(attendees[0]) ? attendees[0] : null;
 		return { organizer: first, organizerIsUser: !!first && ownAddresses.has(first) };
 	}
-	if (event.id.startsWith("ics_")) return { organizer: null, organizerIsUser: false };
 	const sender = event.inviteSender ? normalizeInviteSender(event.inviteSender) : null;
 	if (sender && ownAddresses.has(sender)) return { organizer: sender, organizerIsUser: true };
 	return { organizer: null, organizerIsUser: true };
@@ -281,6 +390,7 @@ async function applyInviteReply(env: CloudflareEnv, userId: string, senderAddres
 	if (invite.attendees.length !== 1) return;
 	const found = await findEventByUid(db, userId, invite.uid);
 	if (!found) return;
+	if (found.event.id.startsWith("ics_")) return;
 	const schemaReady = await calendarSchemaReady(env);
 	const ownAddresses = await listOwnAddresses(db, userId);
 	const actor = storedOrganizer(found.event, found.body, ownAddresses);
@@ -297,7 +407,7 @@ async function applyInviteReply(env: CloudflareEnv, userId: string, senderAddres
 	// The change log and ETag watch the row's second-precision update time; a reply in the same second as the
 	// previous write still has to move it, so never reuse or go below the stored time.
 	const now = new Date(Math.max(Date.now(), found.event.updatedAt.getTime() + 1000));
-	const isDavResource = found.body !== null || found.event.davObjectId === found.event.id;
+	const isDavResource = found.event.davObjectId === found.event.id;
 	// A future DTSTAMP (wrong clock or a crafted file) must not lock out later answers: clamp it to server time.
 	const replyTime = invite.dtstamp && invite.dtstamp.getTime() < now.getTime() ? invite.dtstamp : now;
 	const olderThanStored = (storedUpdatedAt: Date) => replyTime.getTime() < storedUpdatedAt.getTime();
@@ -315,6 +425,7 @@ async function applyInviteReply(env: CloudflareEnv, userId: string, senderAddres
 			}
 		}
 		let changed = false;
+		const pending: unknown[] = [];
 		let overrideResponses: Record<string, string> = {};
 		try { overrideResponses = JSON.parse((overrideRow ? overrideRow.attendeeResponses : found.event.attendeeResponses) || "{}") as Record<string, string>; } catch { /* start fresh */ }
 		let overrideChanged = false;
@@ -326,13 +437,13 @@ async function applyInviteReply(env: CloudflareEnv, userId: string, senderAddres
 			if (stored && olderThanStored(stored.updatedAt)) continue;
 			if (stored) {
 				if (stored.status !== answer.status) {
-					await db.update(calendarOccurrenceResponses).set({ status: answer.status, updatedAt: replyTime }).where(eq(calendarOccurrenceResponses.id, rid));
+					pending.push(db.update(calendarOccurrenceResponses).set({ status: answer.status, updatedAt: replyTime }).where(eq(calendarOccurrenceResponses.id, rid)));
 					changed = true;
 				} else if (stored.updatedAt.getTime() !== replyTime.getTime()) {
-					await db.update(calendarOccurrenceResponses).set({ updatedAt: replyTime }).where(eq(calendarOccurrenceResponses.id, rid));
+					pending.push(db.update(calendarOccurrenceResponses).set({ updatedAt: replyTime }).where(eq(calendarOccurrenceResponses.id, rid)));
 				}
 			} else {
-				await db.insert(calendarOccurrenceResponses).values({ id: rid, eventId: found.event.id, occurrenceMs, guest: answer.email, status: answer.status, updatedAt: replyTime });
+				pending.push(db.insert(calendarOccurrenceResponses).values({ id: rid, eventId: found.event.id, occurrenceMs, guest: answer.email, status: answer.status, updatedAt: replyTime }));
 				changed = true;
 			}
 			if (isDavResource && overrideResponses[answer.email] !== answer.status) {
@@ -345,7 +456,7 @@ async function applyInviteReply(env: CloudflareEnv, userId: string, senderAddres
 			const responseJson = JSON.stringify(overrideResponses);
 			const duration = Math.max(0, found.event.endsAt.getTime() - found.event.startsAt.getTime());
 			if (overrideRow) {
-				await updateCalendarEvent(db, { id: overrideRow.id, userId }, { attendeeResponses: responseJson }, { schemaReady, existing: overrideRow, now });
+				await updateCalendarEvent(db, { id: overrideRow.id, userId }, { attendeeResponses: responseJson }, { schemaReady, existing: overrideRow, now, batch: pending });
 			} else {
 				await insertCalendarEvent(db, userId, {
 					id: newId("evt"), userId, mailboxId: found.event.mailboxId,
@@ -358,21 +469,48 @@ async function applyInviteReply(env: CloudflareEnv, userId: string, senderAddres
 					eventSequence: 0, inviteSequence: found.event.inviteSequence, inviteMessageId: found.event.inviteMessageId,
 					inviteSender: found.event.inviteSender, responseStatus: found.event.responseStatus,
 					davObjectId: found.event.id, recurrenceId: new Date(occurrenceMs), createdAt: now, updatedAt: now,
-				}, { schemaReady, checkUid: false, now });
+				}, { schemaReady, checkUid: false, now, batch: pending });
 			}
 			changed = true;
 		}
-		if (!changed) return;
+		if (!changed) {
+			if (pending.length) await db.batch(pending as never);
+			return;
+		}
 		let existingResponses: Record<string, string> = {};
 		try { existingResponses = JSON.parse(found.event.attendeeResponses || "{}") as Record<string, string>; } catch { existingResponses = {}; }
 		const participants = repliedParticipant ? participantsAfterReply(found.event, existingResponses, repliedParticipant, answers.find((answer) => answer.email === repliedParticipant)?.status ?? "accepted", invite.sequence, replyTime, false) : undefined;
-		await updateCalendarEvent(db, { id: found.event.id, userId }, { updatedAt: now, ...(participants ? { participants } : {}) }, { schemaReady, existing: found.event, now, syncLegacy: false });
+		const masterPatch = { updatedAt: now, ...(participants ? { participants } : {}) };
+		await updateCalendarEvent(db, { id: found.event.id, userId }, masterPatch, { schemaReady, existing: found.event, now, syncLegacy: false, batch: pending });
+		if (schemaReady) {
+			const answered = answers[answers.length - 1];
+			const replyActor = notificationActorFromMail(senderAddress, { email: answered.email });
+			const participantKey = notificationParticipantKey(found.event.participants, answered.email) ?? normalizeInviteSender(answered.email);
+			const replyStamp = new Date(Math.floor(replyTime.getTime() / 1000) * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
+			const notifications = await planCalendarEventNotifications(db, [{
+				userId,
+				type: "updated",
+				calendarEventId: found.event.id,
+				before: found.event,
+				after: { ...found.event, ...masterPatch },
+				changedBy: replyActor,
+				isOrigin: actor.organizerIsUser,
+				occurrences: [{
+					at: invite.recurrenceId,
+					patch: { participants: { [participantKey]: { participationStatus: answered.status, scheduleSequence: invite.sequence, scheduleUpdated: replyStamp } } },
+				}],
+				now,
+			}], { schemaReady, now });
+			pending.push(...notifications);
+		}
+		if (pending.length) await db.batch(pending as never);
 		return;
 	}
 	let responses: Record<string, string> = {};
 	try { responses = JSON.parse(found.event.attendeeResponses || "{}") as Record<string, string>; } catch { /* start fresh */ }
 	let changed = false;
 	let body = found.body;
+	const pending: unknown[] = [];
 	for (const answer of answers) {
 		// The whole-series answer uses occurrence_ms 0 as its private ordering row; the calendar page shows only real occurrences.
 		const rid = await occurrenceResponseId(found.event.id, 0, answer.email);
@@ -381,12 +519,12 @@ async function applyInviteReply(env: CloudflareEnv, userId: string, senderAddres
 		if (stored && olderThanStored(stored.updatedAt)) continue;
 		if (stored) {
 			if (stored.status !== answer.status) {
-				await db.update(calendarOccurrenceResponses).set({ status: answer.status, updatedAt: replyTime }).where(eq(calendarOccurrenceResponses.id, rid));
+				pending.push(db.update(calendarOccurrenceResponses).set({ status: answer.status, updatedAt: replyTime }).where(eq(calendarOccurrenceResponses.id, rid)));
 			} else if (stored.updatedAt.getTime() !== replyTime.getTime()) {
-				await db.update(calendarOccurrenceResponses).set({ updatedAt: replyTime }).where(eq(calendarOccurrenceResponses.id, rid));
+				pending.push(db.update(calendarOccurrenceResponses).set({ updatedAt: replyTime }).where(eq(calendarOccurrenceResponses.id, rid)));
 			}
 		} else {
-			await db.insert(calendarOccurrenceResponses).values({ id: rid, eventId: found.event.id, occurrenceMs: 0, guest: answer.email, status: answer.status, updatedAt: replyTime });
+			pending.push(db.insert(calendarOccurrenceResponses).values({ id: rid, eventId: found.event.id, occurrenceMs: 0, guest: answer.email, status: answer.status, updatedAt: replyTime }));
 		}
 		if (responses[answer.email] !== answer.status) {
 			responses[answer.email] = answer.status;
@@ -400,14 +538,33 @@ async function applyInviteReply(env: CloudflareEnv, userId: string, senderAddres
 			}
 		}
 	}
-	if (!changed) return;
+	if (!changed) {
+		if (pending.length) await db.batch(pending as never);
+		return;
+	}
 	if (body !== null && body !== found.body) {
-		await db.update(davCalendarObjects).set({ body, size: new TextEncoder().encode(body).byteLength, updatedAt: now })
-			.where(and(eq(davCalendarObjects.id, found.event.id), eq(davCalendarObjects.userId, userId)));
+		pending.push(db.update(davCalendarObjects).set({ body, size: new TextEncoder().encode(body).byteLength, updatedAt: now })
+			.where(and(eq(davCalendarObjects.id, found.event.id), eq(davCalendarObjects.userId, userId))));
 	}
 	const replied = answers[answers.length - 1];
 	const participants = replied ? participantsAfterReply(found.event, responses, replied.email, replied.status, invite.sequence, replyTime) : undefined;
-	await updateCalendarEvent(db, { id: found.event.id, userId }, { attendeeResponses: JSON.stringify(responses), updatedAt: now, ...(participants ? { participants } : {}) }, { schemaReady, existing: found.event, now });
+	const masterPatch = { attendeeResponses: JSON.stringify(responses), updatedAt: now, ...(participants ? { participants } : {}) };
+	await updateCalendarEvent(db, { id: found.event.id, userId }, masterPatch, { schemaReady, existing: found.event, now, batch: pending });
+	if (schemaReady && replied) {
+		const replyActor = notificationActorFromMail(senderAddress, { email: replied.email });
+		const notifications = await planCalendarEventNotifications(db, [{
+			userId,
+			type: "updated",
+			calendarEventId: found.event.id,
+			before: found.event,
+			after: { ...found.event, ...masterPatch },
+			changedBy: replyActor,
+			isOrigin: actor.organizerIsUser,
+			now,
+		}], { schemaReady, now });
+		pending.push(...notifications);
+	}
+	if (pending.length) await db.batch(pending as never);
 }
 
 /**
@@ -454,10 +611,14 @@ export async function registerInboundInvite(env: CloudflareEnv, input: { userId:
 			if (!organizerAddress || !isIcsAddress(organizerAddress) || !senderAddress || (organizerAddress !== senderAddress && domainOf(organizerAddress) !== domainOf(senderAddress))) return;
 		}
 		const found = await findEventByUid(db, input.userId, invite.uid);
+		if (found?.event.id.startsWith("ics_")) return;
 		const sender = normalizeInviteSender(input.senderAddress);
+		const changedBy = notificationActorFromMail(input.senderAddress, { name: invite.organizerName });
+		let organizerIsUser = false;
 		if (found) {
 			const ownAddresses = await listOwnAddresses(db, input.userId);
 			const actor = storedOrganizer(found.event, found.body, ownAddresses);
+			organizerIsUser = actor.organizerIsUser;
 			if (!senderMayChangeInviteEvent({
 				sender: input.senderAddress,
 				messageOrganizer: invite.organizer,
@@ -470,8 +631,18 @@ export async function registerInboundInvite(env: CloudflareEnv, input: { userId:
 		}
 		const existing = found?.event ?? null;
 		const id = existing?.id ?? await inviteEventId(input.userId, invite.uid);
+		const messageOccurrenceMs = invite.recurrenceId ? invite.recurrenceId.getTime() : null;
 		// Same sequence with an older or equal DTSTAMP is a duplicate delivery: no write, no updated bump, no mail.
-		if (existing && existing.inviteSequence != null && invite.sequence === existing.inviteSequence && schemaReady && existing.inviteDtstamp && invite.dtstamp && invite.dtstamp.getTime() <= existing.inviteDtstamp.getTime()) return;
+		// Occurrence messages compare with that occurrence's own last message, never the series-wide revision.
+		if (messageOccurrenceMs !== null) {
+			if (schemaReady) {
+				const previous = await loadOccurrenceMessage(db, id, messageOccurrenceMs);
+				if (previous) {
+					if (invite.sequence < previous.inviteSequence) return;
+					if (invite.sequence === previous.inviteSequence && invite.dtstamp && previous.inviteDtstamp && invite.dtstamp.getTime() <= previous.inviteDtstamp.getTime()) return;
+				}
+			}
+		} else if (existing && existing.inviteSequence != null && invite.sequence === existing.inviteSequence && schemaReady && existing.inviteDtstamp && invite.dtstamp && invite.dtstamp.getTime() <= existing.inviteDtstamp.getTime()) return;
 		const tombstoneId = await inviteEventId(input.userId, invite.uid);
 		// An unknown CANCEL from one sender must not block a real invitation from another sender.
 		const unknownCancelTombstoneId = await inviteEventId(input.userId, `unknown-cancel\0${invite.uid}\0${sender}`);
@@ -503,15 +674,26 @@ export async function registerInboundInvite(env: CloudflareEnv, input: { userId:
 			if (plan.action === "insert" || plan.action === "update" || plan.action === "upsert-override") await db.delete(calendarInviteTombstones).where(eq(calendarInviteTombstones.id, tombstoneKey));
 		}
 		if (plan.action === "ignore") return;
-		const isDavResource = !!found && (found.body !== null || found.event.davObjectId === found.event.id);
+		const isDavResource = !!found && found.event.davObjectId === found.event.id;
 		if (plan.action === "delete") {
 			// The cancellation is remembered, so a late REQUEST for the same UID arriving later (or a
 			// re-invitation with an older SEQUENCE) does not recreate the event.
-			if (isDavResource) await db.delete(calendarEvents).where(and(eq(calendarEvents.userId, input.userId), or(eq(calendarEvents.id, id), eq(calendarEvents.davObjectId, id))));
-			else await db.delete(calendarEvents).where(where);
-			const [remembered] = await db.select({ id: calendarInviteTombstones.id }).from(calendarInviteTombstones).where(eq(calendarInviteTombstones.id, tombstoneId)).limit(1);
-			if (remembered) await db.update(calendarInviteTombstones).set({ inviteSequence: invite.sequence, inviteSender: sender, cancelledAt: new Date() }).where(eq(calendarInviteTombstones.id, tombstoneId));
-			else await db.insert(calendarInviteTombstones).values({ id: tombstoneId, userId: input.userId, inviteSequence: invite.sequence, inviteSender: sender, cancelledAt: new Date() });
+			if (!existing) return;
+			const now = new Date();
+			const batch: unknown[] = [
+				isDavResource
+					? db.delete(calendarEvents).where(and(eq(calendarEvents.userId, input.userId), or(eq(calendarEvents.id, id), eq(calendarEvents.davObjectId, id))))
+					: db.delete(calendarEvents).where(where),
+				db.insert(calendarInviteTombstones).values({ id: tombstoneId, userId: input.userId, inviteSequence: invite.sequence, inviteSender: sender, cancelledAt: now })
+					.onConflictDoUpdate({ target: calendarInviteTombstones.id, set: { inviteSequence: invite.sequence, inviteSender: sender, cancelledAt: now } }),
+			];
+			if (schemaReady) {
+				batch.push(...await planCalendarEventNotifications(db, [{
+					userId: input.userId, type: "destroyed", calendarEventId: id, before: existing, after: null,
+					changedBy, isOrigin: organizerIsUser, now,
+				}], { schemaReady, now }));
+			}
+			await db.batch(batch as never);
 			return;
 		}
 		const inviteOrganizer = invite.organizer ?? existing?.organizer ?? null;
@@ -524,13 +706,31 @@ export async function registerInboundInvite(env: CloudflareEnv, input: { userId:
 		});
 		if (plan.action === "exclude") {
 			if (!existing) return;
-			await db.update(calendarEvents).set({ excludedOccurrences: addExcludedOccurrence(existing.excludedOccurrences, plan.occurrence), inviteSender: existing.inviteSender || sender, updatedAt: new Date() }).where(where);
-			if (isDavResource) await db.delete(calendarEvents).where(and(eq(calendarEvents.userId, input.userId), eq(calendarEvents.davObjectId, id), eq(calendarEvents.recurrenceId, plan.occurrence)));
+			const now = new Date();
+			const newExcluded = addExcludedOccurrence(existing.excludedOccurrences, plan.occurrence);
+			const inviteSender = existing.inviteSender || sender;
+			const afterRow = { ...existing, excludedOccurrences: newExcluded, inviteSender, updatedAt: now };
+			const batch: unknown[] = [db.update(calendarEvents).set({ excludedOccurrences: newExcluded, inviteSender, updatedAt: now }).where(where)];
+			if (isDavResource) {
+				batch.push(db.delete(calendarEvents).where(and(eq(calendarEvents.userId, input.userId), eq(calendarEvents.davObjectId, id), eq(calendarEvents.recurrenceId, plan.occurrence))));
+				batch.push(db.update(davCalendarObjects).set({ body: null, rowsHash: null, updatedAt: now }).where(and(eq(davCalendarObjects.id, id), eq(davCalendarObjects.userId, input.userId))));
+			}
+			// A moved occurrence that is cancelled later must disappear, not win over the new exclusion.
+			await deleteEventOverride(db, id, plan.occurrence.getTime(), { batch, skipParentUpdate: true, now });
+			if (schemaReady) {
+				batch.push(...await planCalendarEventNotifications(db, [{
+					userId: input.userId, type: "updated", calendarEventId: id, before: existing, after: afterRow,
+					changedBy, isOrigin: organizerIsUser, now,
+				}], { schemaReady, now }));
+			}
+			await db.batch(batch as never);
+			if (schemaReady) await rememberOccurrenceMessage(db, id, plan.occurrence.getTime(), invite.sequence, invite.dtstamp ?? null);
 			return;
 		}
 		if (plan.action === "upsert-override") {
 			if (!existing) return;
 			const now = new Date();
+			const batch: unknown[] = [];
 			if (isDavResource) {
 				const [override] = await db.select(calendarEventColumns(schemaReady)).from(calendarEvents)
 					.where(and(eq(calendarEvents.userId, input.userId), eq(calendarEvents.davObjectId, id), eq(calendarEvents.recurrenceId, plan.occurrence)))
@@ -550,7 +750,7 @@ export async function registerInboundInvite(env: CloudflareEnv, input: { userId:
 					uid: null, organizer: inviteOrganizer, participants: inviteParticipants(override ?? existing), inviteDtstamp: invite.dtstamp ?? null,
 				};
 				if (override) {
-					await updateCalendarEvent(db, { id: override.id, userId: input.userId }, overrideFields, { schemaReady, existing: override, now });
+					await updateCalendarEvent(db, { id: override.id, userId: input.userId }, overrideFields, { schemaReady, existing: override, now, batch });
 				} else {
 					await insertCalendarEvent(db, input.userId, {
 						id: newId("evt"), userId: input.userId, mailboxId: existing.mailboxId,
@@ -558,25 +758,47 @@ export async function registerInboundInvite(env: CloudflareEnv, input: { userId:
 						repeatInterval: 1, repeatWeekday: null, repeatWeek: null, excludedOccurrences: "[]",
 						eventSequence: 0, responseStatus: existing.responseStatus,
 						davObjectId: id, recurrenceId: plan.occurrence, createdAt: now, updatedAt: now, ...overrideFields,
-					}, { schemaReady, checkUid: false, now });
+					}, { schemaReady, checkUid: false, now, batch });
 				}
 			} else {
-				await upsertEventOverride(db, id, { occurrenceMs: plan.occurrence.getTime(), startsAt: invite.startsAt, endsAt: invite.endsAt });
+				await upsertEventOverride(db, id, { occurrenceMs: plan.occurrence.getTime(), startsAt: invite.startsAt, endsAt: invite.endsAt, title: invite.title || null, description: invite.description || null, location: invite.location || null }, { batch, skipParentUpdate: true });
 			}
-			await updateCalendarEvent(db, { id, userId: input.userId }, {
+			const masterPatch = {
 				inviteSequence: invite.sequence, inviteMessageId: input.messageId, inviteSender: existing.inviteSender || sender,
 				uid: existing.uid ?? invite.uid, organizer: inviteOrganizer, participants: inviteParticipants(existing), inviteDtstamp: invite.dtstamp ?? null, updatedAt: now,
-			}, { schemaReady, existing, now, syncLegacy: false });
+			};
+			await updateCalendarEvent(db, { id, userId: input.userId }, masterPatch, { schemaReady, existing, now, syncLegacy: false, batch });
+			if (schemaReady) {
+				batch.push(...await planCalendarEventNotifications(db, [{
+					userId: input.userId, type: "updated", calendarEventId: id, before: existing, after: { ...existing, ...masterPatch },
+					changedBy, isOrigin: organizerIsUser,
+					occurrences: [{ at: plan.occurrence, patch: notificationInviteOccurrencePatch(existing, invite) }],
+					now,
+				}], { schemaReady, now }));
+			}
+			await db.batch(batch as never);
+			if (schemaReady) await rememberOccurrenceMessage(db, id, plan.occurrence.getTime(), invite.sequence, invite.dtstamp ?? null);
 			return;
 		}
 		const values = { ...inviteEventValues(invite, invite.timeZone ?? (isDavResource ? existing?.timeZone ?? userZone : userZone), existing?.excludedOccurrences), inviteSender: existing?.inviteSender || sender };
 		if (plan.action === "insert" || !existing) {
 			// The reminder is written once on insert; the event editor stays the only later overwriter.
-			await insertCalendarEvent(db, input.userId, {
+			const now = new Date();
+			const batch: unknown[] = [];
+			const inserted = await insertCalendarEvent(db, input.userId, {
 				id, userId: input.userId, mailboxId: input.mailboxId, color: "#2563eb", responseStatus: "needs-action", inviteMessageId: input.messageId,
 				...values, ...(invite.alarmMinutes != null ? { reminderMinutes: invite.alarmMinutes } : {}),
 				uid: invite.uid, organizer: inviteOrganizer, participants: inviteParticipants(null), inviteDtstamp: invite.dtstamp ?? null,
-			}, { schemaReady, rawBody: { body: inviteText, uid: invite.uid, name: `${id}.ics` } });
+			}, { schemaReady, rawBody: { body: inviteText, uid: invite.uid, name: `${id}.ics` }, batch });
+			if (schemaReady) {
+				const own = await listOwnAddresses(db, input.userId);
+				const isOrigin = !invite.organizer || own.has(normalizeInviteSender(invite.organizer));
+				batch.push(...await planCalendarEventNotifications(db, [{
+					userId: input.userId, type: "created", calendarEventId: id, before: null, after: inserted as CalendarNotificationEventRow,
+					changedBy, isOrigin, occurrences: invite.rdateDates.map((date) => ({ at: date, patch: {} })), now,
+				}], { schemaReady, now }));
+			}
+			if (batch.length) await db.batch(batch as never);
 			await mergeRdateOverrides(db, id, invite);
 			await recordOutsideInvitation(env, "received", [sender], { eventId: id, targetUserId: input.userId, mailboxId: input.mailboxId });
 			return;
@@ -591,13 +813,60 @@ export async function registerInboundInvite(env: CloudflareEnv, input: { userId:
 			...(existing.reminderMinutes == null && invite.alarmMinutes != null ? { reminderMinutes: invite.alarmMinutes } : {}),
 			uid: existing.uid ?? invite.uid, organizer: inviteOrganizer, participants: inviteParticipants(existing), inviteDtstamp: invite.dtstamp ?? null,
 		};
+		// A re-sent REQUEST whose content did not change (fresh DTSTAMP or a higher SEQUENCE only) is a no-op:
+		// no updated_at bump, no change-log row and no notification.
+		const contentFields = [
+			"title", "description", "location", "startsAt", "endsAt", "allDay", "timeZone", "repeat", "repeatDays", "repeatAnchorDay",
+			"repeatUntil", "repeatInterval", "repeatWeekday", "repeatWeek", "rrule", "excludedOccurrences", "attendees", "organizer", "uid",
+			"participants", "reminderMinutes", "responseStatus",
+		] as const;
+		const sameValue = (left: unknown, right: unknown) => (left instanceof Date || right instanceof Date)
+			? Number(new Date(left as string | number | Date)) === Number(new Date(right as string | number | Date))
+			: (left ?? null) === (right ?? null);
+		let contentChanged = false;
+		for (const field of contentFields) {
+			if (!(field in updateValues)) continue;
+			if (!sameValue((existing as Record<string, unknown>)[field], (updateValues as Record<string, unknown>)[field])) {
+				contentChanged = true;
+				break;
+			}
+		}
+		if (!contentChanged) {
+			const storedVevent = normalizedVeventContent(found?.body ?? null);
+			const incomingVevent = normalizedVeventContent(inviteText);
+			if (storedVevent !== null && incomingVevent !== null && storedVevent !== incomingVevent) contentChanged = true;
+		}
+		if (!contentChanged && invite.rdateDates.length) {
+			const known = new Set((await listEventOverrides(db, id)).map((override) => override.occurrenceMs));
+			contentChanged = invite.rdateDates.some((date) => !known.has(date.getTime()));
+		}
+		if (!contentChanged) {
+			// Remember the newest seen SEQUENCE/DTSTAMP so a late older revision cannot overwrite newer content,
+			// without changing updated_at or creating a notification.
+			const stamp = invite.dtstamp ?? null;
+			if ((existing.inviteSequence ?? null) !== invite.sequence || (existing.inviteDtstamp?.getTime() ?? null) !== (stamp?.getTime() ?? null)) {
+				await updateCalendarEvent(db, { id, userId: input.userId }, { inviteSequence: invite.sequence, inviteDtstamp: stamp, updatedAt: existing.updatedAt }, { schemaReady, existing, syncLegacy: false });
+			}
+			return;
+		}
+		const updateBatch: unknown[] = [];
 		await updateCalendarEvent(db, { id, userId: input.userId }, updateValues, {
 			schemaReady, existing,
 			rawBody: isDavResource ? null : { body: inviteText, uid: invite.uid, name: `${id}.ics` },
+			batch: updateBatch,
 		});
+		await deleteEventOverridesForExcluded(db, id, updateValues.excludedOccurrences, { batch: updateBatch, skipParentUpdate: true });
+		if (schemaReady) {
+			const changedAt = updateValues.updatedAt instanceof Date ? updateValues.updatedAt : new Date();
+			updateBatch.push(...await planCalendarEventNotifications(db, [{
+				userId: input.userId, type: "updated", calendarEventId: id, before: existing, after: { ...existing, ...updateValues },
+				changedBy, isOrigin: organizerIsUser, occurrences: invite.rdateDates.map((date) => ({ at: date, patch: {} })), now: changedAt,
+			}], { schemaReady, now: changedAt }));
+		}
+		if (updateBatch.length) await db.batch(updateBatch as never);
 		// A refreshed series keeps its per-occurrence edits; new RDATEs join them, dropped ones stay.
 		if (!isDavResource) await mergeRdateOverrides(db, id, invite);
 	} catch (error) {
-		console.error(`Invitation registration failed for ${input.messageId}`, error);
+		console.error(`Invitation registration failed for ${input.messageId}`, maskICloudSecret(error instanceof Error ? error.message : String(error)));
 	}
 }

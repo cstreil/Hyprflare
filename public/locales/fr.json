@@ -1851,6 +1851,7 @@
 	"invite.added": "Agenda mis à jour",
 	"invite.declined": "Retiré de votre agenda",
 	"invite.failed": "Impossible de mettre à jour l'invitation",
+	"invite.icloudEventGone": "L'organisateur a supprimé cet événement dans iCloud.",
 	"invite.icloudNotDelivered": "Votre réponse n'a pas pu être transmise à l'organisateur.",
 	"invite.icloudNotConfirmed": "Apple n'a pas confirmé votre réponse. Vous pouvez tout de même répondre sur la page Apple.",
 	"invite.openAppleInvitation": "Répondre sur la page Apple",
@@ -4260,5 +4261,11 @@
 	"contacts.noneSelected": "Personne n'est sélectionné",
 	"contacts.unblock": "Débloquer le contact",
 	"contacts.viewAll": "Tout afficher",
-	"contacts.discardConfirm": "Abandonner"
+	"contacts.discardConfirm": "Abandonner",
+	"calendar.deliveryNotDelivered": "Invitation non remise",
+	"calendar.deliveryUnknown": "Remise incertaine",
+	"calendar.deliveryUnknownConfirm": "La remise n'a pas pu être confirmée. Envoyer quand même l'invitation à nouveau ?",
+	"calendar.deliveryRetry": "Renvoyer",
+	"calendar.deliveryRetrySent": "Invitation renvoyée",
+	"calendar.deliveryRetryFailed": "L'invitation n'a pas pu être renvoyée"
 }

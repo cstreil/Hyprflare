@@ -1,4 +1,4 @@
-import { and, asc, eq, isNull, ne, or } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, or } from "drizzle-orm";
 import type { AppDatabase } from "@/db";
 import { getDb } from "@/db";
 import { kit } from "@/db/schema/kits";
@@ -7,6 +7,7 @@ import { isMissingColumnError, isMissingTableError } from "@/lib/database-errors
 import { parseInvite } from "./invite";
 import { findInviteAttachment, MAX_INVITE_BYTES } from "./invite-attachment";
 import { readEventOrganizer } from "./invite-body";
+import { maskICloudSecret } from "./icloud-reply";
 
 /**
  * UID and schema-capability helpers shared by every calendar writer and reader.
@@ -127,6 +128,8 @@ export function calendarEventsWriteTable(ready: boolean): typeof calendarEvents 
 
 type ReadySource = AppDatabase | { DB?: D1Database } | D1Database;
 const readyCache = new WeakMap<object, true>();
+const sentUidCache = new WeakMap<object, { ready: boolean; at: number }>();
+const SENT_UID_FALSE_TTL_MS = 30_000;
 
 function isDrizzleSource(source: ReadySource): source is AppDatabase {
 	return typeof source === "object" && source !== null && "select" in source && typeof source.select === "function";
@@ -153,13 +156,15 @@ export async function calendarSchemaReady(source: ReadySource): Promise<boolean>
 	if (probe.kind === "none") return false;
 	try {
 		if (probe.kind === "drizzle") {
-			await probe.db.select({ id: calendarEvents.id, uid: calendarEvents.uid, organizer: calendarEvents.organizer, privacy: calendarEvents.privacy, eventStatus: calendarEvents.eventStatus, participants: calendarEvents.participants, alerts: calendarEvents.alerts, freeBusyStatus: calendarEvents.freeBusyStatus, inviteDtstamp: calendarEvents.inviteDtstamp, isDraft: calendarEvents.isDraft, useDefaultAlerts: calendarEvents.useDefaultAlerts, extra: calendarEvents.extra }).from(calendarEvents).limit(1);
+			await probe.db.select({ id: calendarEvents.id, uid: calendarEvents.uid, sentUid: calendarEvents.sentUid, organizer: calendarEvents.organizer, privacy: calendarEvents.privacy, eventStatus: calendarEvents.eventStatus, participants: calendarEvents.participants, alerts: calendarEvents.alerts, freeBusyStatus: calendarEvents.freeBusyStatus, inviteDtstamp: calendarEvents.inviteDtstamp, isDraft: calendarEvents.isDraft, useDefaultAlerts: calendarEvents.useDefaultAlerts, extra: calendarEvents.extra }).from(calendarEvents).limit(1);
 			await probe.db.select({ id: calendarEventNotifications.id }).from(calendarEventNotifications).limit(1);
 			await probe.db.select({ id: calendarItipOutbox.id }).from(calendarItipOutbox).limit(1);
+			sentUidCache.set(cacheKey, { ready: true, at: Date.now() });
 		} else {
-			await probe.database.prepare("SELECT uid, organizer, privacy, event_status, participants, alerts, free_busy_status, invite_dtstamp, is_draft, use_default_alerts, extra FROM calendar_events LIMIT 1").first();
+			await probe.database.prepare("SELECT uid, sent_uid, organizer, privacy, event_status, participants, alerts, free_busy_status, invite_dtstamp, is_draft, use_default_alerts, extra FROM calendar_events LIMIT 1").first();
 			await probe.database.prepare("SELECT id FROM calendar_event_notifications LIMIT 1").first();
 			await probe.database.prepare("SELECT id FROM calendar_itip_outbox LIMIT 1").first();
+			sentUidCache.set(cacheKey, { ready: true, at: Date.now() });
 		}
 		readyCache.set(cacheKey, true);
 		return true;
@@ -167,6 +172,38 @@ export async function calendarSchemaReady(source: ReadySource): Promise<boolean>
 		if (isMissingColumnError(error) || isMissingTableError(error)) return false;
 		// A partial test double without a query builder has no calendar JMAP schema; callers fall back to legacy columns.
 		if (error instanceof TypeError) return false;
+		throw error;
+	}
+}
+
+/** Whether calendar_events.sent_uid (migration 0004) exists; false is re-checked after a short delay for live migrations. */
+export async function calendarSentUidColumnReady(source: ReadySource): Promise<boolean> {
+	const { probe, cacheKey } = resolveProbe(source);
+	if (probe.kind === "none") return false;
+	const cached = sentUidCache.get(cacheKey);
+	if (cached && (cached.ready || Date.now() - cached.at < SENT_UID_FALSE_TTL_MS)) return cached.ready;
+	try {
+		if (probe.kind === "drizzle") await probe.db.select({ sentUid: calendarEvents.sentUid }).from(calendarEvents).limit(1);
+		else await probe.database.prepare("SELECT sent_uid FROM calendar_events LIMIT 1").first();
+		sentUidCache.set(cacheKey, { ready: true, at: Date.now() });
+		return true;
+	} catch (error) {
+		if (isMissingColumnError(error) || isMissingTableError(error) || error instanceof TypeError) {
+			sentUidCache.set(cacheKey, { ready: false, at: Date.now() });
+			return false;
+		}
+		throw error;
+	}
+}
+
+/** The UID persisted on the event row for guests (migration 0004); null on older schemas or before the first mail. */
+export async function calendarStoredSentUid(db: AppDatabase, userId: string, eventId: string): Promise<string | null> {
+	try {
+		const [row] = await db.select({ sentUid: calendarEvents.sentUid }).from(calendarEvents)
+			.where(and(eq(calendarEvents.id, eventId), eq(calendarEvents.userId, userId))).limit(1);
+		return typeof row?.sentUid === "string" && row.sentUid.trim() ? row.sentUid.trim() : null;
+	} catch (error) {
+		if (isMissingColumnError(error) || isMissingTableError(error) || error instanceof TypeError) return null;
 		throw error;
 	}
 }
@@ -183,10 +220,37 @@ export async function occurrenceResponseId(eventId: string, occurrenceMs: number
 	return `ocr_${[...new Uint8Array(digest)].slice(0, 12).map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
 }
 
-/** Deterministic id for a scheduling outbox row: one per (event, uid, method, recipient, occurrence, sequence). */
-export async function calendarOutboxId(input: { eventId: string; uid: string; method: string; recipient: string; recurrenceId?: string | number | Date | null; sequence: number }): Promise<string> {
+/**
+ * The UID guests already received for this event (a sent or handed-over outbox row). Later mails keep it even
+ * if the stored row UID was later backfilled/changed, so invitation threads never split.
+ */
+export async function previousCalendarOutboxUid(db: AppDatabase, userId: string, eventId: string): Promise<string | null> {
+	try {
+		const [row] = await db.select({ uid: calendarItipOutbox.uid }).from(calendarItipOutbox)
+			.where(and(
+				eq(calendarItipOutbox.userId, userId),
+				eq(calendarItipOutbox.eventId, eventId),
+				inArray(calendarItipOutbox.status, ["sent", "unknown", "sending"]),
+			))
+			.orderBy(desc(calendarItipOutbox.updatedAt))
+			.limit(1);
+		return typeof row?.uid === "string" && row.uid.trim() ? row.uid.trim() : null;
+	} catch (error) {
+		if (isMissingTableError(error) || isMissingColumnError(error) || error instanceof TypeError) return null;
+		throw error;
+	}
+}
+
+/**
+ * Deterministic id for a scheduling outbox row: one per (event, uid, method, recipient, occurrence, sequence)
+ * and a hash of the meaningful content. A different answer or state for the same tuple is a different row;
+ * planning supersedes the older unfinished one.
+ */
+export async function calendarOutboxId(input: { eventId: string; uid: string; method: string; recipient: string; recurrenceId?: string | number | Date | null; sequence: number; contentHash?: string | null; revision?: number | null }): Promise<string> {
 	const recurrence = input.recurrenceId instanceof Date ? String(input.recurrenceId.getTime()) : input.recurrenceId == null ? "" : String(input.recurrenceId);
-	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode([input.eventId, input.uid, input.method, input.recipient.toLowerCase(), recurrence, String(input.sequence)].join("\n")));
+	const fields = [input.eventId, input.uid, input.method, input.recipient.toLowerCase(), recurrence, String(input.sequence), input.contentHash ?? ""];
+	if (typeof input.revision === "number" && input.revision > 0) fields.push(String(input.revision));
+	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(fields.join("\n")));
 	return `obx_${[...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
 }
 
@@ -233,15 +297,21 @@ export async function findCalendarUidConflict(db: AppDatabase, userId: string, u
 export async function upsertCalendarObject(db: AppDatabase, input: { id: string; userId: string; uid: string; body: string; name?: string | null; rowsHash?: string | null; size?: number; now?: Date }): Promise<void> {
 	const now = input.now ?? new Date();
 	const size = input.size ?? new TextEncoder().encode(input.body).byteLength;
-	const [existing] = await db.select({ id: davCalendarObjects.id }).from(davCalendarObjects).where(eq(davCalendarObjects.id, input.id)).limit(1);
-	if (existing) {
-		await db.update(davCalendarObjects).set({ uid: input.uid, ...(input.name ? { name: input.name } : {}), body: input.body, rowsHash: input.rowsHash ?? null, size, updatedAt: now }).where(eq(davCalendarObjects.id, input.id));
-		return;
-	}
+	// One conflict-safe write: two parallel invitations/backfills racing for the same row must not hit the primary key.
 	await db.insert(davCalendarObjects).values({
 		id: input.id, userId: input.userId, collectionId: `cal:${input.userId}`,
 		name: input.name ?? `${input.id}.ics`, uid: input.uid, body: input.body, rowsHash: input.rowsHash ?? null,
 		size, createdAt: now, updatedAt: now,
+	}).onConflictDoUpdate({
+		target: davCalendarObjects.id,
+		set: {
+			uid: input.uid,
+			...(input.name ? { name: input.name } : {}),
+			body: input.body,
+			rowsHash: input.rowsHash ?? null,
+			size,
+			updatedAt: now,
+		},
 	});
 }
 
@@ -375,69 +445,147 @@ export async function calendarRowsHash(master: Partial<CalendarEventRow>, overri
 
 /* ---------- idempotent paged UID backfill ---------- */
 
-export type CalendarUidBackfillOptions = { pageSize?: number; now?: Date };
+export const CALENDAR_UID_JOB_STATEMENT_BUDGET = 900;
+export const CALENDAR_UID_JOB_PAGE_BUDGET = 50;
+export type CalendarUidBackfillOptions = { pageSize?: number; now?: Date; userId?: string; queryBudget?: number; maxStatements?: number };
 export type CalendarUidBackfillResult = { scanned: number; updated: number; done: boolean };
+type BackfillPageResult = CalendarUidBackfillResult & { queries: number };
 
-async function messageInviteText(env: CloudflareEnv, db: AppDatabase, messageId: string): Promise<string | null> {
+/** Users whose unbackfilled rows are already gone in this process; only a database that reports "ready" is remembered. */
+const ensuredUsers = new WeakMap<object, Set<string>>();
+/** Users already attempted for one request/token (Request or tool context), so a request backfills at most once. */
+const ensuredThisRequest = new WeakMap<object, Set<string>>();
+const BACKFILL_PAGE_ROWS = 20;
+const BACKFILL_QUERY_BUDGET = 25;
+
+function backfillLogError(error: unknown): string {
+	const text = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+	return maskICloudSecret(text).slice(0, 500);
+}
+
+function chunkList<T>(items: T[], size: number): T[][] {
+	const out: T[][] = [];
+	for (let index = 0; index < items.length; index += size) out.push(items.slice(index, index + size));
+	return out;
+}
+
+type BackfillPrepared = {
+	row: CalendarEventRow;
+	uid: string;
+	organizer: string | null;
+	participants: string | null;
+	sentUid: string | null;
+	storeBody: string | null;
+	changed: boolean;
+	nativeId: string | null;
+	inviteId: string;
+};
+
+/** Events main (before the outbox remembered UIDs) invited guests to: outgoing rows with guests. */
+function mainInvitedRow(row: Pick<CalendarEventRow, "responseStatus" | "inviteMessageId" | "isDraft" | "attendees">): boolean {
+	if (row.responseStatus || row.inviteMessageId || row.isDraft) return false;
 	try {
-		const rows = await db.select({ r2Key: messageAttachments.r2Key, type: messageAttachments.contentType, filename: messageAttachments.filename, size: messageAttachments.size })
-			.from(messageAttachments)
-			.where(and(eq(messageAttachments.messageId, messageId), isNull(messageAttachments.trashedAt)))
-			.limit(20);
-		const candidate = findInviteAttachment(rows);
-		if (!candidate || candidate.size > MAX_INVITE_BYTES || !env.BUCKET) return null;
-		const object = await env.BUCKET.get(candidate.r2Key);
-		if (!object) return null;
-		return new TextDecoder().decode(await object.arrayBuffer());
+		const parsed = JSON.parse(row.attendees || "[]") as unknown;
+		return Array.isArray(parsed) && parsed.some((entry) => typeof entry === "string" && entry.trim().length > 0);
 	} catch {
-		// Missing message, attachment table or object store: the row keeps its legacy uid.
-		return null;
+		return false;
 	}
 }
 
 /**
- * Fills calendar_events.uid (and organizer/participants/raw body where recoverable) for rows created before
- * the JMAP calendar migration. Paged and idempotent: every run takes up to `pageSize` rows with uid NULL in
- * id order and leaves them with a uid, so an interrupted run resumes with the next rows and a finished run
- * does nothing. Each touched row goes through the change trigger (updated_at is bumped); override rows stay NULL.
+ * One page (at most 20 rows) of the UID backfill; every statement counts against `queryBudget` (default 25,
+ * clearly below D1's 50 free-plan limit). A failing row is logged and skipped without blocking the others;
+ * conflict checks and object writes are batched or conflict-safe. Each touched row goes through the change
+ * trigger (updated_at is bumped); override rows stay NULL.
  */
-export async function backfillCalendarUids(env: CloudflareEnv, options: CalendarUidBackfillOptions = {}): Promise<CalendarUidBackfillResult> {
-	if (!(await calendarSchemaReady(env))) return { scanned: 0, updated: 0, done: true };
+async function backfillCalendarUidsPage(env: CloudflareEnv, options: CalendarUidBackfillOptions = {}): Promise<BackfillPageResult> {
+	if (!(await calendarSchemaReady(env))) return { scanned: 0, updated: 0, done: true, queries: 0 };
 	const db = getDb(env);
-	const pageSize = Math.max(1, Math.min(Math.floor(options.pageSize ?? 100), 1000));
+	const pageSize = Math.max(1, Math.min(Math.floor(options.pageSize ?? BACKFILL_PAGE_ROWS), BACKFILL_PAGE_ROWS));
+	const queryBudget = Math.max(8, Math.min(Math.floor(options.queryBudget ?? BACKFILL_QUERY_BUDGET), 100));
 	const now = options.now ?? new Date();
-	const rows = await db.select(fullCalendarEventColumns).from(calendarEvents)
+	let queries = 0;
+	const sentReady = await calendarSentUidColumnReady(env);
+	const sentCandidate = sentReady ? and(
+		isNull(calendarEvents.sentUid),
+		isNull(calendarEvents.responseStatus),
+		isNull(calendarEvents.inviteMessageId),
+		isNotNull(calendarEvents.attendees),
+		ne(calendarEvents.attendees, "[]"),
+		ne(calendarEvents.attendees, ""),
+		eq(calendarEvents.isDraft, false),
+		or(isNull(calendarEvents.uid), isNull(calendarEvents.participants), isNull(calendarEvents.organizer)),
+	) : undefined;
+	const pendingCondition = sentCandidate ? or(isNull(calendarEvents.uid), sentCandidate) : isNull(calendarEvents.uid);
+	const pageColumns = sentReady ? { ...fullCalendarEventColumns, sentUid: calendarEvents.sentUid } : fullCalendarEventColumns;
+	const rows = (await db.select(pageColumns as never).from(calendarEvents)
 		.where(and(
-			isNull(calendarEvents.uid),
+			options.userId ? eq(calendarEvents.userId, options.userId) : undefined,
+			pendingCondition,
 			isNull(calendarEvents.recurrenceId),
 			or(isNull(calendarEvents.davObjectId), eq(calendarEvents.davObjectId, calendarEvents.id)),
 		))
 		.orderBy(asc(calendarEvents.id))
-		.limit(pageSize);
-	let updated = 0;
-	for (const raw of rows) {
-		const row = raw as unknown as CalendarEventRow;
-		const [object] = await db.select({ uid: davCalendarObjects.uid, body: davCalendarObjects.body }).from(davCalendarObjects)
-			.where(and(eq(davCalendarObjects.id, row.id), eq(davCalendarObjects.userId, row.userId))).limit(1);
-		let uid = object?.uid?.trim() || null;
+		.limit(pageSize)) as unknown as CalendarEventRow[];
+	queries += 1;
+	if (!rows.length) return { scanned: 0, updated: 0, done: true, queries };
+	const pageIds = new Set(rows.map((row) => row.id));
+
+	// Stored bodies and UIDs for the page in one query; attachments for invite rows in another.
+	const objectById = new Map<string, { uid: string; body: string | null }>();
+	for (const part of chunkList(rows.map((row) => row.id), 50)) {
+		const objects = await db.select({ id: davCalendarObjects.id, userId: davCalendarObjects.userId, uid: davCalendarObjects.uid, body: davCalendarObjects.body })
+			.from(davCalendarObjects).where(inArray(davCalendarObjects.id, part));
+		queries += 1;
+		for (const object of objects) {
+			const row = rows.find((candidate) => candidate.id === object.id);
+			if (row && object.userId === row.userId) objectById.set(object.id, { uid: object.uid, body: object.body });
+		}
+	}
+	const attachmentRows = rows.filter((row) => !objectById.get(row.id)?.uid?.trim() && row.id.startsWith("inv_") && row.inviteMessageId);
+	const attachmentsByMessage = new Map<string, Array<{ id: string; filename: string; type: string; size: number; r2Key: string }>>();
+	if (attachmentRows.length && env.BUCKET) {
+		const messageIds = [...new Set(attachmentRows.map((row) => row.inviteMessageId as string))];
+		for (const part of chunkList(messageIds, 50)) {
+			const attachments = await db.select({ id: messageAttachments.id, messageId: messageAttachments.messageId, filename: messageAttachments.filename, type: messageAttachments.contentType, size: messageAttachments.size, r2Key: messageAttachments.r2Key })
+				.from(messageAttachments)
+				.where(and(inArray(messageAttachments.messageId, part), isNull(messageAttachments.trashedAt)));
+			queries += 1;
+			for (const attachment of attachments) {
+				const list = attachmentsByMessage.get(attachment.messageId) ?? [];
+				list.push(attachment);
+				attachmentsByMessage.set(attachment.messageId, list);
+			}
+		}
+	}
+
+	const prepared: BackfillPrepared[] = [];
+	for (const row of rows) {
+		const object = objectById.get(row.id);
+		let uid = row.uid?.trim() || object?.uid?.trim() || null;
 		let body = object?.body ?? null;
 		let storeBody: string | null = null;
 		let invite = body ? parseInvite(body, { timeZone: row.timeZone ?? undefined }) : null;
-		if (!uid && row.id.startsWith("inv_") && row.inviteMessageId) {
-			const text = await messageInviteText(env, db, row.inviteMessageId);
-			if (text) {
-				const parsed = parseInvite(text, { timeZone: row.timeZone ?? undefined });
-				if (parsed?.uid) {
-					uid = parsed.uid;
-					body = text;
-					invite = parsed;
-					storeBody = text;
+		if (!uid && row.id.startsWith("inv_") && row.inviteMessageId && attachmentsByMessage.size) {
+			try {
+				const attachments = attachmentsByMessage.get(row.inviteMessageId) ?? [];
+				const candidate = findInviteAttachment(attachments);
+				const stored = candidate && candidate.size <= MAX_INVITE_BYTES && env.BUCKET ? await env.BUCKET.get(candidate.r2Key) : null;
+				if (stored) {
+					const text = new TextDecoder().decode(await stored.arrayBuffer());
+					const parsed = parseInvite(text, { timeZone: row.timeZone ?? undefined });
+					if (parsed?.uid) {
+						uid = parsed.uid;
+						body = text;
+						invite = parsed;
+						storeBody = text;
+					}
 				}
+			} catch (error) {
+				console.warn("Calendar UID backfill could not read an invitation attachment", { eventId: row.id, error: backfillLogError(error) });
 			}
 		}
 		if (!uid) uid = defaultCalendarUid(row.id);
-		const conflict = await findCalendarUidConflict(db, row.userId, uid, row.id, { ready: true });
-		if (conflict) uid = defaultCalendarUid(row.id);
 		const organizer = row.organizer ?? invite?.organizer ?? readEventOrganizer(body) ?? null;
 		const participants = row.participants ?? buildParticipantsJson({
 			organizer,
@@ -445,18 +593,152 @@ export async function backfillCalendarUids(env: CloudflareEnv, options: Calendar
 			attendees: invite ? invite.attendees.map((attendee) => attendee.email) : row.attendees,
 			attendeeResponses: row.attendeeResponses,
 		});
-		const changed = uid !== row.uid || organizer !== row.organizer || participants !== row.participants;
-		if (changed || storeBody !== null) {
-			if (changed) {
-				await db.update(calendarEvents).set({ uid, organizer, participants, updatedAt: now })
-					.where(and(eq(calendarEvents.id, row.id), eq(calendarEvents.userId, row.userId)));
+		// Main sent native ids (`<id>@mailflare`) for invited rows; guests keep that UID in later mails.
+		const sentUid = sentReady ? (row.sentUid ?? (mainInvitedRow(row) ? defaultCalendarUid(row.id) : null)) : null;
+		prepared.push({
+			row, uid, organizer, participants, sentUid, storeBody,
+			changed: uid !== row.uid || organizer !== row.organizer || participants !== row.participants || (sentReady && sentUid !== (row.sentUid ?? null)),
+			nativeId: uid.endsWith(NATIVE_UID_SUFFIX) ? uid.slice(0, -NATIVE_UID_SUFFIX.length) : null,
+			inviteId: await inviteEventId(row.userId, uid),
+		});
+	}
+
+	// Candidate conflicts are read in this database, then checked per user in memory (no per-row queries).
+	const allUids = [...new Set(prepared.map((item) => item.uid))];
+	const allLegacyIds = [...new Set(prepared.flatMap((item) => [item.nativeId, item.inviteId].filter((id): id is string => !!id)))];
+	const existingUidPairs = new Set<string>();
+	const existingObjectUidPairs = new Set<string>();
+	const existingLegacyPairs = new Set<string>();
+	const pair = (userId: string, key: string) => `${userId}\u0000${key}`;
+	const scopeUserIds = options.userId ? [options.userId] : [...new Set(rows.map((row) => row.userId))];
+	const eventUserFilter = scopeUserIds.length === 1 ? eq(calendarEvents.userId, scopeUserIds[0]) : inArray(calendarEvents.userId, scopeUserIds);
+	const objectUserFilter = scopeUserIds.length === 1 ? eq(davCalendarObjects.userId, scopeUserIds[0]) : inArray(davCalendarObjects.userId, scopeUserIds);
+	for (const part of chunkList(allUids, 30)) {
+		const found = await db.select({ id: calendarEvents.id, userId: calendarEvents.userId, uid: calendarEvents.uid }).from(calendarEvents)
+			.where(and(eventUserFilter, inArray(calendarEvents.uid, part)));
+		queries += 1;
+		for (const row of found) if (row.uid && !pageIds.has(row.id)) existingUidPairs.add(pair(row.userId, row.uid));
+	}
+	for (const part of chunkList(allLegacyIds, 60)) {
+		const found = await db.select({ id: calendarEvents.id, userId: calendarEvents.userId }).from(calendarEvents)
+			.where(and(eventUserFilter, inArray(calendarEvents.id, part)));
+		queries += 1;
+		for (const row of found) if (!pageIds.has(row.id)) existingLegacyPairs.add(pair(row.userId, row.id));
+	}
+	for (const part of chunkList(allUids, 30)) {
+		const found = await db.select({ id: davCalendarObjects.id, userId: davCalendarObjects.userId, uid: davCalendarObjects.uid }).from(davCalendarObjects)
+			.where(and(objectUserFilter, inArray(davCalendarObjects.uid, part)));
+		queries += 1;
+		for (const row of found) if (!pageIds.has(row.id)) existingObjectUidPairs.add(pair(row.userId, row.uid));
+	}
+	const usedPairs = new Set<string>();
+	const isTaken = (userId: string, uid: string, nativeId: string | null, inviteId: string | null) =>
+		usedPairs.has(pair(userId, uid)) || existingUidPairs.has(pair(userId, uid)) || existingObjectUidPairs.has(pair(userId, uid))
+		|| (!!nativeId && existingLegacyPairs.has(pair(userId, nativeId))) || (!!inviteId && existingLegacyPairs.has(pair(userId, inviteId)));
+	for (const item of prepared) {
+		let finalUid = item.uid;
+		if (isTaken(item.row.userId, finalUid, item.nativeId, item.inviteId)) {
+			let candidate = defaultCalendarUid(item.row.id);
+			let suffix = 1;
+			while (isTaken(item.row.userId, candidate, null, null)) candidate = `${item.row.id}-${suffix++}@mailflare`;
+			finalUid = candidate;
+		}
+		item.uid = finalUid;
+		item.changed = finalUid !== item.row.uid || item.organizer !== item.row.organizer || item.participants !== item.row.participants || (sentReady && item.sentUid !== (item.row.sentUid ?? null));
+		usedPairs.add(pair(item.row.userId, finalUid));
+	}
+
+	let updated = 0;
+	let stopped = false;
+	for (const item of prepared) {
+		const needed = (item.storeBody !== null ? 1 : 0) + (item.changed ? 1 : 0);
+		if (!needed) continue;
+		if (queries + needed > queryBudget) {
+			stopped = true;
+			break;
+		}
+		try {
+			// Store the recovered body first so a failing row update leaves the row retryable and no half-written row.
+			if (item.storeBody !== null) {
+				queries += 1;
+				const rowsHash = await calendarRowsHash({ ...item.row, uid: item.uid, organizer: item.organizer, participants: item.participants });
+				await upsertCalendarObject(db, { id: item.row.id, userId: item.row.userId, uid: item.uid, body: item.storeBody, name: objectById.has(item.row.id) ? undefined : `${item.row.id}.ics`, rowsHash, now });
 			}
-			if (storeBody !== null) {
-				const rowsHash = await calendarRowsHash({ ...row, uid, organizer, participants });
-				await upsertCalendarObject(db, { id: row.id, userId: row.userId, uid, body: storeBody, name: object ? undefined : `${row.id}.ics`, rowsHash, now });
+			if (item.changed) {
+				queries += 1;
+				await db.update(calendarEvents).set({
+					uid: item.uid,
+					organizer: item.organizer,
+					participants: item.participants,
+					...(sentReady ? { sentUid: item.sentUid } : {}),
+					updatedAt: now,
+				})
+					.where(and(eq(calendarEvents.id, item.row.id), eq(calendarEvents.userId, item.row.userId)));
 			}
-			updated++;
+			updated += 1;
+		} catch (error) {
+			console.warn("Calendar UID backfill skipped a row", { eventId: item.row.id, error: backfillLogError(error) });
 		}
 	}
-	return { scanned: rows.length, updated, done: rows.length < pageSize };
+	return { scanned: rows.length, updated, done: !stopped && rows.length < pageSize, queries };
+}
+
+/**
+ * Fills legacy calendar rows with a uid. A plain call (the spaced job: no userId/pageSize/queryBudget) loops
+ * small pages within a safe statement budget per run so a backlog finishes in about an hour; request hooks pass
+ * a page size/query budget and get exactly one small page. A failing row is logged and skipped.
+ */
+export async function backfillCalendarUids(env: CloudflareEnv, options: CalendarUidBackfillOptions = {}): Promise<CalendarUidBackfillResult> {
+	const jobMode = options.maxStatements !== undefined || (options.userId === undefined && options.pageSize === undefined && options.queryBudget === undefined);
+	if (!jobMode) {
+		const page = await backfillCalendarUidsPage(env, options);
+		return { scanned: page.scanned, updated: page.updated, done: page.done };
+	}
+	const maxStatements = Math.max(8, Math.floor(options.maxStatements ?? CALENDAR_UID_JOB_STATEMENT_BUDGET));
+	const pageBudget = options.queryBudget ?? CALENDAR_UID_JOB_PAGE_BUDGET;
+	let spent = 3; // the first ready probe costs up to three statements before page counting starts
+	let scanned = 0;
+	let updated = 0;
+	let done = false;
+	while (spent < maxStatements && !done) {
+		const remaining = maxStatements - spent;
+		if (remaining < 8) break;
+		const page = await backfillCalendarUidsPage(env, { ...options, maxStatements: undefined, queryBudget: Math.min(pageBudget, remaining) });
+		spent += page.queries;
+		scanned += page.scanned;
+		updated += page.updated;
+		done = page.done;
+		if (!page.scanned) break;
+		if (page.updated === 0) break;
+	}
+	return { scanned, updated, done };
+}
+
+/**
+ * First-use hook: at most one page (about 20 rows, counted statement budget under D1's free-plan limit) for one
+ * user per request/token. Failures are logged and never break the request; the scheduled job continues the rest.
+ * Only this backfill gives old rows a uid.
+ */
+export async function ensureCalendarUidsForUser(env: CloudflareEnv, userId: string, options: { now?: Date; ready?: boolean; token?: object; pageSize?: number; queryBudget?: number } = {}): Promise<void> {
+	if (!userId) return;
+	if (options.token) {
+		const attempted = ensuredThisRequest.get(options.token) ?? new Set<string>();
+		if (attempted.has(userId)) return;
+		attempted.add(userId);
+		ensuredThisRequest.set(options.token, attempted);
+	}
+	const key = (env as { DB?: object }).DB ?? env;
+	const done = ensuredUsers.get(key);
+	if (done?.has(userId)) return;
+	try {
+		if (options.ready !== true && !(await calendarSchemaReady(env))) return;
+		const result = await backfillCalendarUids(env, { userId, now: options.now, pageSize: options.pageSize ?? BACKFILL_PAGE_ROWS, queryBudget: options.queryBudget });
+		if (result.done) {
+			const set = ensuredUsers.get(key) ?? new Set<string>();
+			set.add(userId);
+			ensuredUsers.set(key, set);
+		}
+	} catch (error) {
+		console.warn("Calendar UID first-use backfill failed", { userId, error: backfillLogError(error) });
+	}
 }

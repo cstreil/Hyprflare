@@ -21,11 +21,18 @@ export type JmapAreaContext = {
   memo: Record<string, unknown> | null;
 };
 export type JmapAreaMethod = (ctx: JmapAreaContext, args: Record<string, unknown>) => Promise<JmapMethodResult>;
+/** Extra standard capability URNs an area advertises beside `capability` while it is visible (e.g. calendars:parse). */
+export type JmapAreaExtraCapability = {
+	capability: string;
+	sessionCapability?: Record<string, unknown>;
+	accountCapability?: Record<string, unknown>;
+};
 export type JmapAreaAdapter = {
-  area: JmapAreaName;
-  capability: string;                         // standard URN, no custom capability
-  sessionCapability?: Record<string, unknown>;// default {}
-  eventTypes: readonly string[];              // e.g. AddressBook, ContactCard
+	area: JmapAreaName;
+	capability: string;                         // standard URN, no custom capability
+	sessionCapability?: Record<string, unknown>;// default {}
+	extraCapabilities?: readonly JmapAreaExtraCapability[];
+	eventTypes: readonly string[];              // e.g. AddressBook, ContactCard
   accountCapability(ctx: JmapAreaContext): Promise<Record<string, unknown> | null>; // null hides area
   methods: Record<string, JmapAreaMethod>;    // standard names only
   collectionId(ctx: JmapAreaContext): string; // card:<userId> / cal:<userId> for the shared probe

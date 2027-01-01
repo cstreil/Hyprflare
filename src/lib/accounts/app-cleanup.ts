@@ -1,11 +1,16 @@
 import { and, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import { getDb } from "@/db";
 import { isMissingTableError } from "@/lib/database-errors";
-import { calendarEvents, driveItems, mailboxes, messageAttachments, messages } from "@/db/schema";
+import { calendarEvents, davCalendarObjects, driveItems, mailboxes, messageAttachments, messages } from "@/db/schema";
 import { deleteDriveItems } from "@/lib/drive/access";
 import { deleteUnreferencedObjects } from "@/lib/drive/shared-objects";
 import { driveObjectKey } from "@/lib/drive/utils";
 import { newId } from "@/lib/ids";
+import { calendarSchemaReady, defaultCalendarUid } from "@/lib/calendar/uid";
+import { readEventOrganizer } from "@/lib/calendar/invite-body";
+import { listOwnAddresses } from "@/lib/calendar/invite-store";
+import { normalizeInviteSender } from "@/lib/calendar/invite-rules";
+import { calendarEventIsOrigin } from "@/lib/calendar/origin";
 import { removeMailboxDomainRouting } from "@/lib/mailboxes/domain-addresses";
 
 /*
@@ -91,14 +96,168 @@ export async function transferDriveData(env: CloudflareEnv, fromId: string, from
 	await db.update(driveItems).set({ ownerId: toId }).where(and(eq(driveItems.ownerId, fromId), isNull(driveItems.uploadId)));
 }
 
-/** Calendar: hands the account's events to another account, in pages so one large account cannot time out. */
+type TransferRow = {
+	id: string;
+	uid?: string | null;
+	organizer?: string | null;
+	attendees?: string | null;
+	inviteSender?: string | null;
+	responseStatus?: string | null;
+	inviteMessageId?: string | null;
+};
+type TransferObject = { id: string; name: string; uid: string; body: string | null };
+
+function replaceBodyUid(body: string | null | undefined, uid: string): string | null | undefined {
+	if (!body) return body;
+	return body.replace(/(^|\r?\n)(UID(?:;[^:\r\n]*)?:)[^\r\n]*(?:\r?\n[ \t][^\r\n]*)*/g, (_all, lead, prop) => `${lead}${prop}${uid}`);
+}
+
+function organizerOwnsTransferRow(row: TransferRow | undefined, body: string | null | undefined, own: Set<string>): boolean {
+	if (!row) return false;
+	return calendarEventIsOrigin({
+		id: row.id,
+		organizer: row.organizer,
+		attendees: row.attendees,
+		inviteSender: row.inviteSender,
+		responseStatus: row.responseStatus,
+		inviteMessageId: row.inviteMessageId,
+	}, own, { organizerFromBody: readEventOrganizer(body) });
+}
+
+/**
+ * Calendar: hands the account's events (and their stored DAV bodies) to another account, in pages so one large
+ * account cannot time out. Rows created by a booking or a shared invitation can share a UID across accounts.
+ * A collision keeps the UID on the organizer's row and renames the invitee copy (`<id>@mailflare`); if both
+ * are invitee copies the receiver's row keeps its UID.
+ */
 export async function transferCalendarData(env: CloudflareEnv, fromId: string, toId: string): Promise<void> {
 	const db = getDb(env);
+	const ready = await calendarSchemaReady(env);
+	const targetCollection = `cal:${toId}`;
+	const ownFrom = await listOwnAddresses(db, fromId);
+	const ownTo = await listOwnAddresses(db, toId);
 	for (;;) {
-		const rows = await db.select({ id: calendarEvents.id }).from(calendarEvents).where(eq(calendarEvents.userId, fromId)).limit(CHUNK);
+		const rows = (ready
+			? await db.select({ id: calendarEvents.id, uid: calendarEvents.uid, organizer: calendarEvents.organizer, attendees: calendarEvents.attendees, inviteSender: calendarEvents.inviteSender, responseStatus: calendarEvents.responseStatus, inviteMessageId: calendarEvents.inviteMessageId }).from(calendarEvents).where(eq(calendarEvents.userId, fromId)).orderBy(calendarEvents.id).limit(CHUNK)
+			: await db.select({ id: calendarEvents.id }).from(calendarEvents).where(eq(calendarEvents.userId, fromId)).orderBy(calendarEvents.id).limit(CHUNK)
+		) as TransferRow[];
 		if (!rows.length) return;
 		const ids = rows.map((row) => row.id);
-		await db.update(calendarEvents).set({ userId: toId, updatedAt: new Date() }).where(and(eq(calendarEvents.userId, fromId), inArray(calendarEvents.id, ids)));
+		const objects = await db.select({ id: davCalendarObjects.id, name: davCalendarObjects.name, uid: davCalendarObjects.uid, body: davCalendarObjects.body }).from(davCalendarObjects)
+			.where(and(eq(davCalendarObjects.userId, fromId), inArray(davCalendarObjects.id, ids))) as TransferObject[];
+		const objectsById = new Map(objects.map((object) => [object.id, object]));
+		const allUids = [...new Set([...rows.map((row) => row.uid), ...objects.map((object) => object.uid)].filter((uid): uid is string => !!uid))];
+		const targetRowsByUid = new Map<string, TransferRow>();
+		const targetRowsById = new Map<string, TransferRow>();
+		const targetObjectsByUid = new Map<string, TransferObject>();
+		const targetObjectsById = new Map<string, TransferObject>();
+		const targetUids = new Set<string>();
+		const targetObjectUids = new Set<string>();
+		const targetNames = new Set<string>();
+		for (const part of chunks(allUids, 40)) {
+			if (ready) {
+				const found = await db.select({ id: calendarEvents.id, uid: calendarEvents.uid, organizer: calendarEvents.organizer, attendees: calendarEvents.attendees, inviteSender: calendarEvents.inviteSender, responseStatus: calendarEvents.responseStatus, inviteMessageId: calendarEvents.inviteMessageId })
+					.from(calendarEvents).where(and(eq(calendarEvents.userId, toId), inArray(calendarEvents.uid, part))) as TransferRow[];
+				for (const row of found) {
+					if (!row.uid) continue;
+					targetUids.add(row.uid);
+					targetRowsByUid.set(row.uid, row);
+					targetRowsById.set(row.id, row);
+				}
+			}
+			const foundObjects = await db.select({ id: davCalendarObjects.id, name: davCalendarObjects.name, uid: davCalendarObjects.uid, body: davCalendarObjects.body })
+				.from(davCalendarObjects).where(and(eq(davCalendarObjects.collectionId, targetCollection), inArray(davCalendarObjects.uid, part))) as TransferObject[];
+			for (const object of foundObjects) {
+				targetObjectUids.add(object.uid);
+				targetObjectsByUid.set(object.uid, object);
+				targetObjectsById.set(object.id, object);
+			}
+		}
+		if (ready) {
+			const missingIds = [...targetObjectsById.keys()].filter((id) => !targetRowsById.has(id));
+			for (const part of chunks(missingIds, 45)) {
+				const found = await db.select({ id: calendarEvents.id, uid: calendarEvents.uid, organizer: calendarEvents.organizer, attendees: calendarEvents.attendees, inviteSender: calendarEvents.inviteSender, responseStatus: calendarEvents.responseStatus, inviteMessageId: calendarEvents.inviteMessageId })
+					.from(calendarEvents).where(and(eq(calendarEvents.userId, toId), inArray(calendarEvents.id, part))) as TransferRow[];
+				for (const row of found) {
+					targetRowsById.set(row.id, row);
+					if (row.uid) targetRowsByUid.set(row.uid, row);
+				}
+			}
+		}
+		if (objects.length) {
+			for (const found of await db.select({ name: davCalendarObjects.name }).from(davCalendarObjects).where(and(eq(davCalendarObjects.collectionId, targetCollection), inArray(davCalendarObjects.name, objects.map((object) => object.name))))) targetNames.add(found.name);
+		}
+		const usedUids = new Set([...targetUids, ...targetObjectUids, ...allUids]);
+		const usedNames = new Set(targetNames);
+		const now = new Date();
+		for (const row of rows) {
+			const object = objectsById.get(row.id);
+			const sourceOrganizer = organizerOwnsTransferRow(row, object?.body, ownFrom);
+			const sourceUids = [row.uid, object?.uid].filter((uid): uid is string => !!uid);
+			const collidingTargets = new Map<string, { row: TransferRow; organizer: boolean; object?: TransferObject }>();
+			for (const uid of sourceUids) {
+				const targetRow = targetRowsByUid.get(uid);
+				if (targetRow) {
+					const targetObject = targetObjectsById.get(targetRow.id);
+					collidingTargets.set(targetRow.id, { row: targetRow, organizer: organizerOwnsTransferRow(targetRow, targetObject?.body, ownTo), object: targetObject });
+				}
+				const targetObject = targetObjectsByUid.get(uid);
+				if (targetObject) {
+					const targetRow = targetRowsById.get(targetObject.id) ?? { id: targetObject.id };
+					collidingTargets.set(targetObject.id, { row: targetRow, organizer: organizerOwnsTransferRow(targetRow, targetObject.body, ownTo), object: targetObject });
+				}
+			}
+			let renamedUid: string | null = null;
+			if (collidingTargets.size) {
+				const targetOrganizer = [...collidingTargets.values()].some((entry) => entry.organizer);
+				if (sourceOrganizer && !targetOrganizer) {
+					// The transferred row is the organizer's copy: it keeps the UID; the receiver's invitee copy moves.
+					for (const entry of collidingTargets.values()) {
+						const targetId = entry.row.id;
+						let candidate = defaultCalendarUid(targetId);
+						let suffix = 1;
+						while (usedUids.has(candidate)) candidate = `${targetId}-${suffix++}@mailflare`;
+						usedUids.add(candidate);
+						if (ready && entry.row.uid != null) await db.update(calendarEvents).set({ uid: candidate, updatedAt: now }).where(and(eq(calendarEvents.id, targetId), eq(calendarEvents.userId, toId)));
+						if (entry.object) {
+							const body = replaceBodyUid(entry.object.body, candidate);
+							await db.update(davCalendarObjects).set({
+								uid: candidate,
+								...(body !== null && body !== undefined ? { body } : {}),
+								updatedAt: now,
+							}).where(and(eq(davCalendarObjects.id, entry.object.id), eq(davCalendarObjects.userId, toId)));
+						}
+					}
+				} else {
+					let candidate = defaultCalendarUid(row.id);
+					let suffix = 1;
+					while (usedUids.has(candidate)) candidate = `${row.id}-${suffix++}@mailflare`;
+					usedUids.add(candidate);
+					renamedUid = candidate;
+					// Only rows that already had a uid get rewritten by the transfer; NULL legacy rows stay for the backfill.
+					if (ready && row.uid != null) await db.update(calendarEvents).set({ uid: candidate, updatedAt: now }).where(and(eq(calendarEvents.id, row.id), eq(calendarEvents.userId, fromId)));
+				}
+			}
+			if (object) {
+				let name = object.name;
+				if (usedNames.has(name)) {
+					name = defaultCalendarUid(row.id).replace("@mailflare", ".ics");
+					let suffix = 1;
+					while (usedNames.has(name)) name = `${row.id}-${suffix++}.ics`;
+				}
+				usedNames.add(name);
+				// Keep a stored body's UID lines in step with the renamed resource UID, or the resource would serve the old UID.
+				const body = renamedUid && object.body ? replaceBodyUid(object.body, renamedUid) : object.body;
+				await db.update(davCalendarObjects).set({
+					userId: toId,
+					collectionId: targetCollection,
+					name,
+					...(renamedUid ? { uid: renamedUid, body } : {}),
+					updatedAt: now,
+				}).where(and(eq(davCalendarObjects.id, object.id), eq(davCalendarObjects.userId, fromId)));
+			}
+		}
+		await db.update(calendarEvents).set({ userId: toId, updatedAt: now }).where(and(eq(calendarEvents.userId, fromId), inArray(calendarEvents.id, ids)));
 		if (rows.length < CHUNK) return;
 	}
 }

@@ -29,7 +29,7 @@ const CAL = "/dav/calendars/u1/default/";
 const appMigration = (name) => readFileSync(join(root, `extensions/plugin-app-calendar/migrations/sqlite/${name}.sql`), "utf8")
 	.split("--> statement-breakpoint").map((part) => part.trim()).filter(Boolean);
 function upgrade(sqlite) {
-	for (const name of ["0001_jmap_calendar", "0002_calendar_changelog"]) for (const statement of appMigration(name)) sqlite.exec(statement);
+	for (const name of ["0001_jmap_calendar", "0002_calendar_changelog", "0003_calendar_occurrence_messages"]) for (const statement of appMigration(name)) sqlite.exec(statement);
 }
 const ics = (...lines) => `${lines.join("\r\n")}\r\n`;
 const requestIcs = (lines) => ics("BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Test//EN", "METHOD:REQUEST", "BEGIN:VEVENT", ...lines, "END:VEVENT", "END:VCALENDAR");
@@ -80,7 +80,9 @@ test("new inbound invitations store the original uid, raw body and participants 
 	assert.equal(object.name, `${expectedId}.ics`);
 	assert.equal(object.body, invite);
 	assert.ok(object.rows_hash);
-	assert.deepEqual(sqlite.prepare("SELECT object_key AS k, change_type AS t FROM dav_changes WHERE collection_id = 'cal:u1'").all(), [{ k: expectedId, t: "created" }]);
+	const logged = sqlite.prepare("SELECT object_key AS k, change_type AS t FROM dav_changes WHERE collection_id = 'cal:u1'").all();
+	assert.deepEqual(logged.filter((row) => !row.k.startsWith("ntf_")), [{ k: expectedId, t: "created" }]);
+	assert.ok(logged.some((row) => row.k.startsWith("ntf_") && row.t === "created"));
 });
 
 test("pre-migration inbound invitations keep working; the raw body lets the backfill recover the original uid", async (t) => {

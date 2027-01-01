@@ -875,6 +875,44 @@ test("plans stay in memory after 0001, 0002, 0003 and a failed 0004 until 0004 i
 	assert.equal(f.sent.length, 4);
 });
 
+test("REPLY and CANCEL notices still go out after their event row is deleted", async (t) => {
+	const f = await fixture(t);
+	const accepted = state({
+		id: "inv_destroy_reply", uid: "received-reply-uid@example.test", title: "Design review", description: "", location: "",
+		organizer: "organizer@example.test",
+		participants: { p1: participant("organizer@example.test", { isOwner: true, role: "chair" }), p2: participant("owner@example.test", { participationStatus: "accepted" }) },
+		attendees: JSON.stringify(["organizer@example.test", "owner@example.test"]),
+		responseStatus: "accepted", inviteSequence: 5, eventSequence: 0, mailboxId: "mb1",
+	});
+	f.sqlite.prepare(`INSERT INTO calendar_events (id, user_id, mailbox_id, title, description, location, attendees, color, repeat, repeat_days, repeat_interval, excluded_occurrences, time_zone, starts_at, ends_at, event_sequence, response_status, invite_message_id, invite_sender, invite_sequence, uid, organizer, participants, is_draft, use_default_alerts, created_at, updated_at)
+		VALUES ('inv_destroy_reply', 'u1', 'mb1', 'Design review', '', '', '["organizer@example.test","owner@example.test"]', 'blue', 'none', '[]', 1, '[]', 'Europe/Berlin', 1893456000, 1893459600, 0, 'accepted', NULL, 'noreply@example.test', 5, 'received-reply-uid@example.test', 'organizer@example.test', ?, 0, 0, 1, 1)`)
+		.run(buildParticipantsForTest([participant("organizer@example.test", { isOwner: true, role: "chair" }), participant("owner@example.test", { participationStatus: "accepted" })]));
+	const replyPlan = await planOnly(f, { changes: [{ action: "destroy", eventId: "inv_destroy_reply", before: accepted, after: null }] });
+	const replyRow = f.outbox().find((row) => row.event_id === "inv_destroy_reply");
+	assert.equal(replyRow.method, "REPLY");
+	f.sqlite.prepare("DELETE FROM calendar_events WHERE id = 'inv_destroy_reply'").run();
+	const replyJob = await app.deliverPendingOutbox(f.env, new Date());
+	assert.equal(replyJob.delivered, 1, "a declined REPLY goes out after the received event row is gone");
+	assert.equal(f.sent.length, 1);
+	assert.equal(f.sent[0].subject, "Declined: Design review");
+	assert.match(icsText(f.sent[0]), /ATTENDEE;PARTSTAT=DECLINED:mailto:owner@example\.test/);
+	assert.ok(replyPlan.messageCount >= 1);
+
+	// Web delete still sends CANCEL after the event row is gone.
+	const created = await app.eventsPost(new Request(`${ORIGIN}/api/calendar/events`, {
+		method: "POST", headers: f.auth,
+		body: JSON.stringify({ title: "Delete me", startsAt: "2030-01-07T10:00:00.000Z", endsAt: "2030-01-07T11:00:00.000Z", mailboxId: "mb1", from: "owner@example.test", attendees: ["guest@example.test"], timeZone: "UTC" }),
+	}));
+	assert.equal(created.status, 200, await created.clone().text());
+	const webId = (await created.json()).event.id;
+	const sentBeforeDelete = f.sent.length;
+	const removed = await app.eventDelete(new Request(`${ORIGIN}/api/calendar/events/${webId}`, { method: "DELETE", headers: f.auth, body: JSON.stringify({ from: "owner@example.test" }) }), { params: Promise.resolve({ eventId: webId }) });
+	assert.equal(removed.status, 200, await removed.clone().text());
+	assert.equal(f.event(webId), undefined);
+	assert.equal(f.sent.length, sentBeforeDelete + 1);
+	assert.match(icsText(f.sent.at(-1)), /\r\nMETHOD:CANCEL\r\n/);
+});
+
 test("pending rows for a deleted event are never sent unless they are CANCEL", async (t) => {
 	const f = await fixture(t);
 	const vanished = state({ id: "evt_vanished", uid: "evt_vanished@mailflare", title: "Vanished" });
@@ -1542,6 +1580,21 @@ test("failed cancellations of deleted events stay findable, resend from the stor
 	f.sqlite.prepare("UPDATE calendar_itip_outbox SET status = 'refused', updated_at = ? WHERE id = ?").run(Math.floor(Date.now() / 1000) - 31 * 86_400, row.id);
 	const job31 = await app.deliverPendingOutbox(f.env, new Date());
 	assert.equal(job31.purged, 1, "failed cancellations purge after 30 days");
+
+	// A key with calendar write/read but no send scope cannot resend a failed cancellation.
+	const scopeId = await createWithGuest("Scope");
+	globalThis.__schedFail = () => { throw new Error("request timed out"); };
+	await deleteEvent(scopeId);
+	globalThis.__schedFail = null;
+	const sentBeforeScope = f.sent.length;
+	const limitedKey = await issueSchedulingKey(f, ["calendar:read", "calendar:write"]);
+	const limited = await app.outboxFailuresPost(new Request(`${ORIGIN}/api/calendar/outbox/failures`, {
+		method: "POST", headers: { Authorization: `Bearer ${limitedKey}`, "Content-Type": "application/json" },
+		body: JSON.stringify({ action: "resend", eventId: scopeId, confirmUnknown: true }),
+	}));
+	assert.equal(limited.status, 403, "resending a cancellation requires the send scope for its mailbox");
+	assert.equal(f.sent.length, sentBeforeScope, "no mail is sent without the send scope");
+	assert.equal((await (await app.outboxFailuresGet(new Request(`${ORIGIN}/api/calendar/outbox/failures`, { headers: f.auth }))).json()).failures.some((entry) => entry.eventId === scopeId), true);
 });
 
 test("iCloud gone is final: declined is done, accepted/tentative is refused with reason gone and no mail", async (t) => {

@@ -766,7 +766,8 @@ export async function registerInboundInvite(env: CloudflareEnv, input: { userId:
 			}
 			const masterPatch = {
 				inviteSequence: invite.sequence, inviteMessageId: input.messageId, inviteSender: existing.inviteSender || sender,
-				uid: existing.uid ?? invite.uid, organizer: inviteOrganizer, participants: inviteParticipants(existing), inviteDtstamp: invite.dtstamp ?? null, updatedAt: now,
+				uid: existing.uid ?? invite.uid, organizer: inviteOrganizer, participants: inviteParticipants(existing), inviteDtstamp: invite.dtstamp ?? null,
+				...(isDavResource ? { excludedOccurrences: addExcludedOccurrence(existing.excludedOccurrences, plan.occurrence) } : {}), updatedAt: now,
 			};
 			await updateCalendarEvent(db, { id, userId: input.userId }, masterPatch, { schemaReady, existing, now, syncLegacy: false, batch });
 			if (schemaReady) {

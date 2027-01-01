@@ -81,6 +81,33 @@ function upgrade(sqlite) {
 }
 const ics = (...lines) => `${lines.join("\r\n")}\r\n`;
 
+function parsedMasterRow(master) {
+	return {
+		startsAt: master.startsAt, endsAt: master.endsAt, timeZone: master.timeZone, repeat: master.repeat, rrule: master.rrule,
+		repeatDays: master.repeatDays, repeatAnchorDay: master.repeatAnchorDay, repeatUntil: master.repeatUntil,
+		repeatInterval: master.repeatInterval ?? 1, repeatWeekday: master.repeatWeekday ?? null, repeatWeek: master.repeatWeek ?? null,
+		excludedOccurrences: JSON.stringify(Array.isArray(master.excludedOccurrences) ? master.excludedOccurrences : []),
+	};
+}
+
+function expandParsedWithin(parsed, start, end) {
+	return [
+		...app.expandEvent(parsedMasterRow(parsed.master), new Date(start), new Date(end), 500).starts.map((date) => date.toISOString()),
+		...parsed.overrides.map((override) => override.startsAt.toISOString()),
+	].sort();
+}
+
+function feedSeriesParsed(feedBody, uid, zone = "Europe/Berlin") {
+	const doc = app.readComponent(feedBody, "VCALENDAR");
+	assert.ok(doc);
+	const events = doc.children.filter((child) => child.name === "VEVENT" && app.firstProp(child, "UID")?.value === uid);
+	assert.ok(events.length, `feed has ${uid}`);
+	const text = `${["BEGIN:VCALENDAR", "VERSION:2.0", ...events.flatMap((event) => ["BEGIN:VEVENT", ...event.props.map((property) => property.raw), "END:VEVENT"]), "END:VCALENDAR"].join("\r\n")}\r\n`;
+	const parsed = app.parseCalendarObject(text, zone, []);
+	assert.ok(!("error" in parsed), JSON.stringify(parsed));
+	return parsed;
+}
+
 async function newKey(f, scopes = ["jmap"]) {
 	app.clearApiKeyVerificationCache();
 	const key = await app.generateAppPassword();
@@ -2101,6 +2128,247 @@ test("web time change dedupes overrides and moves COUNT and UNTIL ends across DS
 	});
 	const custom = f.sqlite.prepare("SELECT rrule FROM calendar_events WHERE id = ?").get(customId);
 	assert.match(custom.rrule, /UNTIL=20270401T090000Z/, "custom UNTIL moves from 10:00 to 11:00 Berlin");
+});
+
+test("web delete last occurrence of a COUNT series wins on every reader", async (t) => {
+	const rangeStart = "2027-05-03T00:00:00.000Z";
+	const rangeEnd = "2027-05-26T00:00:00.000Z";
+	const expected = ["2027-05-04T08:00:00.000Z", "2027-05-11T08:00:00.000Z", "2027-05-18T08:00:00.000Z"];
+	for (const base of ["caldav", "jmap"]) {
+		const f = await fixture(t);
+		f.sqlite.exec("UPDATE app_settings SET dav_enabled = 1 WHERE id = 'default'");
+		app.clearDavEnabledCache();
+		const davKey = await newKey(f, ["dav"]);
+		const feedKey = await newKey(f, ["calendar:read"]);
+		const basic = `Basic ${Buffer.from(`owner@example.test:${davKey}`).toString("base64")}`;
+		const davEnv = { ...f.env, MAILFLARE_RUNTIME: undefined };
+		const uid = `delete-last-${base}@example.test`;
+		let id;
+		let resourceName;
+		if (base === "caldav") {
+			const response = await app.handleDavRequest(new Request(`${ORIGIN}${CAL}${uid}.ics`, {
+				method: "PUT", headers: { Authorization: basic, "Content-Type": "text/calendar", "If-None-Match": "*" },
+				body: ics("BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Test//EN", "BEGIN:VEVENT", `UID:${uid}`, "DTSTAMP:20270401T000000Z",
+					"DTSTART;TZID=Europe/Berlin:20270504T100000", "DTEND;TZID=Europe/Berlin:20270504T110000", "RRULE:FREQ=WEEKLY;COUNT=4",
+					"SUMMARY:Delete last", "END:VEVENT", "END:VCALENDAR"),
+			}), davEnv);
+			assert.equal(response.status, 201, await response.clone().text());
+			id = f.sqlite.prepare("SELECT id FROM dav_calendar_objects WHERE name = ?").get(`${uid}.ics`).id;
+			resourceName = `${uid}.ics`;
+		} else {
+			id = (await createEvent(f, baseEvent({
+				uid, title: "Delete last", start: "2027-05-04T10:00:00", duration: "PT1H", timeZone: "Europe/Berlin",
+				recurrenceRule: { frequency: "weekly", count: 4 },
+			}))).id;
+			resourceName = `${id}.ics`;
+		}
+		f.sqlite.prepare("UPDATE calendar_events SET reminder_minutes = 10 WHERE id = ?").run(id);
+		const lastStart = "2027-05-25T08:00:00.000Z";
+		const removed = await app.eventDelete(new Request(`${ORIGIN}/api/calendar/events/${id}`, {
+			method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ effectiveFrom: lastStart }),
+		}), { params: Promise.resolve({ eventId: id }) });
+		assert.equal(removed.status, 200, `${base}: ${await removed.clone().text()}`);
+
+		const web = await app.eventsGet(new Request(`${ORIGIN}/api/calendar/events?start=${encodeURIComponent(rangeStart)}&end=${encodeURIComponent(rangeEnd)}`));
+		const webData = await web.json();
+		const webExpanded = app.expandCalendarEvents(webData.events, new Date(rangeStart), new Date(rangeEnd), app.toCalendarOverrides(webData.overrides));
+		assert.deepEqual(webExpanded.filter((event) => event.title === "Delete last").map((event) => new Date(event.startsAt).toISOString()).sort(), expected, `${base} web`);
+
+		const feed = await app.feedGet(new Request(`${ORIGIN}/api/calendar/feed?key=${encodeURIComponent(feedKey)}`));
+		assert.equal(feed.status, 200);
+		const feedParsed = feedSeriesParsed(await feed.text(), uid);
+		assert.deepEqual(expandParsedWithin(feedParsed, rangeStart, rangeEnd), expected, `${base} feed`);
+
+		const davGet = await app.handleDavRequest(new Request(`${ORIGIN}${CAL}${resourceName}`, { headers: { Authorization: basic } }), davEnv);
+		assert.equal(davGet.status, 200, await davGet.clone().text());
+		const davBody = await davGet.text();
+		const davParsed = app.parseCalendarObject(davBody, "Europe/Berlin", []);
+		assert.ok(!("error" in davParsed), JSON.stringify(davParsed));
+		assert.deepEqual(expandParsedWithin(davParsed, rangeStart, rangeEnd), expected, `${base} caldav`);
+		assert.ok(!/COUNT=4/.test(davBody), `${base} CalDAV drops the shortened COUNT rule`);
+
+		const jmap = await call(f, "CalendarEvent/get", { ids: [id] });
+		const jmapEvent = jmap.list[0];
+		assert.equal(jmapEvent.recurrenceRule.count, undefined, `${base} JMAP does not keep COUNT=4`);
+		assert.equal(jmapEvent.recurrenceRule.until, "2027-05-25T09:59:59", `${base} JMAP end excludes the deleted occurrence`);
+		assert.equal(jmapEvent.iCalendar, undefined);
+
+		const toolContext = { env: f.env, user: { id: "u1", email: "owner@example.test", calendarEnabled: true, timeZone: "Etc/UTC" }, confirmed: true, origin: "auto" };
+		const schedule = await app.runCalendarTool(toolContext, "get_schedule", { start: "2027-05-03T00:00:00+00:00", end: "2027-05-26T00:00:00+00:00" });
+		assert.deepEqual(schedule.events.filter((event) => event.title === "Delete last").map((event) => new Date(event.startsAt).toISOString()).sort(), expected, `${base} tool`);
+
+		f.sqlite.prepare("UPDATE calendar_events SET last_reminded_start = NULL WHERE id = ?").run(id);
+		globalThis.__jmapPush = [];
+		await app.runCalendarReminders(f.env, new Date("2027-05-18T07:55:00Z"));
+		assert.equal(globalThis.__jmapPush.filter((push) => push.tag === `calendar:${id}:${Date.parse("2027-05-18T08:00:00Z")}`).length, 1, `${base} reminds the last remaining occurrence`);
+		f.sqlite.prepare("UPDATE calendar_events SET last_reminded_start = NULL WHERE id = ?").run(id);
+		globalThis.__jmapPush = [];
+		await app.runCalendarReminders(f.env, new Date("2027-05-25T07:55:00Z"));
+		assert.equal(globalThis.__jmapPush.filter((push) => push.tag?.startsWith(`calendar:${id}:`)).length, 0, `${base} no reminder for the deleted last occurrence`);
+	}
+});
+
+test("JMAP time change keeps COUNT and UNTIL ends; reader times writer matrix for COUNT, UNTIL and endless", async (t) => {
+	const rangeStart = "2027-05-03T00:00:00.000Z";
+	const rangeEnd = "2027-05-26T00:00:00.000Z";
+	const expected = ["2027-05-04T09:00:00.000Z", "2027-05-11T09:00:00.000Z", "2027-05-18T09:00:00.000Z", "2027-05-25T09:00:00.000Z"];
+	for (const base of ["caldav", "jmap"]) {
+		for (const writer of ["web", "jmap"]) {
+			const f = await fixture(t);
+			f.sqlite.exec("UPDATE app_settings SET dav_enabled = 1 WHERE id = 'default'");
+			app.clearDavEnabledCache();
+			const davKey = await newKey(f, ["dav"]);
+			const feedKey = await newKey(f, ["calendar:read"]);
+			const basic = `Basic ${Buffer.from(`owner@example.test:${davKey}`).toString("base64")}`;
+			const davEnv = { ...f.env, MAILFLARE_RUNTIME: undefined };
+			const kinds = ["count", "until", "endless"];
+			const ids = {}, uids = {}, titles = {}, resourceNames = {};
+			for (const kind of kinds) {
+				const uid = `${base}-${writer}-${kind}@example.test`;
+				const title = `Matrix ${base} ${writer} ${kind}`;
+				uids[kind] = uid;
+				titles[kind] = title;
+				if (base === "caldav") {
+					const rule = kind === "count" ? "RRULE:FREQ=WEEKLY;COUNT=4" : kind === "until" ? "RRULE:FREQ=WEEKLY;UNTIL=20270525T080000Z" : "RRULE:FREQ=WEEKLY";
+					const name = `${base}-${writer}-${kind}.ics`;
+					const response = await app.handleDavRequest(new Request(`${ORIGIN}${CAL}${name}`, {
+						method: "PUT", headers: { Authorization: basic, "Content-Type": "text/calendar", "If-None-Match": "*" },
+						body: ics("BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Test//EN", "BEGIN:VEVENT", `UID:${uid}`, "DTSTAMP:20270401T000000Z",
+							"DTSTART;TZID=Europe/Berlin:20270504T100000", "DTEND;TZID=Europe/Berlin:20270504T110000", rule, `SUMMARY:${title}`, "END:VEVENT", "END:VCALENDAR"),
+					}), davEnv);
+					assert.equal(response.status, 201, await response.clone().text());
+					ids[kind] = f.sqlite.prepare("SELECT id FROM dav_calendar_objects WHERE name = ?").get(name).id;
+					resourceNames[kind] = name;
+				} else {
+					const rule = kind === "count" ? { frequency: "weekly", count: 4 } : kind === "until" ? { frequency: "weekly", until: "2027-05-25T10:00:00" } : { frequency: "weekly" };
+					ids[kind] = (await createEvent(f, baseEvent({ uid, title, start: "2027-05-04T10:00:00", duration: "PT1H", timeZone: "Europe/Berlin", recurrenceRule: rule }))).id;
+					resourceNames[kind] = `${ids[kind]}.ics`;
+				}
+				f.sqlite.prepare("UPDATE calendar_events SET reminder_minutes = 10 WHERE id = ?").run(ids[kind]);
+			}
+			if (writer === "web") {
+				for (const kind of kinds) {
+					const response = await app.eventPatch(new Request(`${ORIGIN}/api/calendar/events/${ids[kind]}`, {
+						method: "PATCH", headers: { "Content-Type": "application/json" },
+						body: JSON.stringify({
+							title: titles[kind], startsAt: "2027-05-04T09:00:00.000Z", endsAt: "2027-05-04T10:00:00.000Z",
+							repeat: "weekly", repeatDays: [], timeZone: "Europe/Berlin", attendees: [],
+						}),
+					}), { params: Promise.resolve({ eventId: ids[kind] }) });
+					assert.equal(response.status, 200, `${base}/${writer}/${kind} web patch: ${await response.clone().text()}`);
+				}
+			} else {
+				const updated = await call(f, "CalendarEvent/set", {
+					update: Object.fromEntries(kinds.map((kind) => [ids[kind], { start: "2027-05-04T11:00:00", duration: "PT1H" }])),
+				});
+				assert.equal(updated.error, undefined, JSON.stringify(updated));
+				for (const kind of kinds) assert.ok(updated.updated?.[ids[kind]], `${base}/${writer}/${kind} JMAP update: ${JSON.stringify(updated)}`);
+			}
+
+			const key = `${base}/${writer}`;
+			const web = await app.eventsGet(new Request(`${ORIGIN}/api/calendar/events?start=${encodeURIComponent(rangeStart)}&end=${encodeURIComponent(rangeEnd)}`));
+			const webData = await web.json();
+			const webExpanded = app.expandCalendarEvents(webData.events, new Date(rangeStart), new Date(rangeEnd), app.toCalendarOverrides(webData.overrides));
+			const feedResponse = await app.feedGet(new Request(`${ORIGIN}/api/calendar/feed?key=${encodeURIComponent(feedKey)}`));
+			assert.equal(feedResponse.status, 200);
+			const feedBody = await feedResponse.text();
+			const toolContext = { env: f.env, user: { id: "u1", email: "owner@example.test", calendarEnabled: true, timeZone: "Etc/UTC" }, confirmed: true, origin: "auto" };
+			const schedule = await app.runCalendarTool(toolContext, "get_schedule", { start: "2027-05-03T00:00:00+00:00", end: "2027-05-26T00:00:00+00:00" });
+			const jmap = await call(f, "CalendarEvent/get", { ids: kinds.map((kind) => ids[kind]) });
+			assert.equal(jmap.error, undefined, JSON.stringify(jmap));
+			for (const kind of kinds) {
+				const label = `${key}/${kind}`;
+				assert.deepEqual(webExpanded.filter((event) => event.title === titles[kind]).map((event) => new Date(event.startsAt).toISOString()).sort(), expected, `${label} web`);
+				const feedParsed = feedSeriesParsed(feedBody, uids[kind]);
+				assert.deepEqual(expandParsedWithin(feedParsed, rangeStart, rangeEnd), expected, `${label} feed`);
+				const davGet = await app.handleDavRequest(new Request(`${ORIGIN}${CAL}${resourceNames[kind]}`, { headers: { Authorization: basic } }), davEnv);
+				assert.equal(davGet.status, 200, `${label} caldav GET: ${await davGet.clone().text()}`);
+				const davParsed = app.parseCalendarObject(await davGet.text(), "Europe/Berlin", []);
+				assert.ok(!("error" in davParsed), JSON.stringify(davParsed));
+				assert.deepEqual(expandParsedWithin(davParsed, rangeStart, rangeEnd), expected, `${label} caldav`);
+				assert.deepEqual(schedule.events.filter((event) => event.title === titles[kind]).map((event) => new Date(event.startsAt).toISOString()).sort(), expected, `${label} tool`);
+				const event = jmap.list.find((item) => item.id === ids[kind]);
+				assert.ok(event, `${label} JMAP get`);
+				assert.equal(event.start, "2027-05-04T11:00:00", `${label} JMAP start`);
+				if (kind === "count") {
+					assert.equal(event.recurrenceRule.count, 4, `${label} JMAP COUNT`);
+					assert.equal(event.recurrenceRule.until, undefined, `${label} JMAP COUNT has no UNTIL`);
+				} else if (kind === "until") {
+					assert.equal(event.recurrenceRule.until, "2027-05-25T11:00:00", `${label} JMAP UNTIL moved`);
+					assert.equal(event.recurrenceRule.count, undefined, `${label} JMAP UNTIL has no COUNT`);
+				} else {
+					assert.equal(event.recurrenceRule.count, undefined, `${label} JMAP endless has no COUNT`);
+					assert.equal(event.recurrenceRule.until, undefined, `${label} JMAP endless has no UNTIL`);
+				}
+				f.sqlite.prepare("UPDATE calendar_events SET last_reminded_start = NULL WHERE id = ?").run(ids[kind]);
+				globalThis.__jmapPush = [];
+				await app.runCalendarReminders(f.env, new Date("2027-05-25T08:55:00Z"));
+				assert.equal(globalThis.__jmapPush.filter((push) => push.tag === `calendar:${ids[kind]}:${Date.parse("2027-05-25T09:00:00Z")}`).length, 1, `${label} reminder at moved last occurrence`);
+				f.sqlite.prepare("UPDATE calendar_events SET last_reminded_start = NULL WHERE id = ?").run(ids[kind]);
+				globalThis.__jmapPush = [];
+				await app.runCalendarReminders(f.env, new Date("2027-05-25T07:55:00Z"));
+				assert.equal(globalThis.__jmapPush.filter((push) => push.tag?.startsWith(`calendar:${ids[kind]}:`)).length, 0, `${label} no reminder at old time`);
+			}
+		}
+	}
+});
+
+test("a mail-moved occurrence of a CalDAV series appears once for every reader", async (t) => {
+	const f = await fixture(t);
+	f.sqlite.exec("UPDATE app_settings SET dav_enabled = 1 WHERE id = 'default'");
+	app.clearDavEnabledCache();
+	const davKey = await newKey(f, ["dav"]);
+	const feedKey = await newKey(f, ["calendar:read"]);
+	const basic = `Basic ${Buffer.from(`owner@example.test:${davKey}`).toString("base64")}`;
+	const davEnv = { ...f.env, MAILFLARE_RUNTIME: undefined };
+	const uid = "mail-move-caldav@example.test";
+	const put = await app.handleDavRequest(new Request(`${ORIGIN}${CAL}${uid}.ics`, {
+		method: "PUT", headers: { Authorization: basic, "Content-Type": "text/calendar", "If-None-Match": "*" },
+		body: ics("BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Test//EN", "BEGIN:VEVENT", `UID:${uid}`, "DTSTAMP:20270401T000000Z",
+			"DTSTART;TZID=Europe/Berlin:20270504T100000", "DTEND;TZID=Europe/Berlin:20270504T110000", "RRULE:FREQ=WEEKLY;COUNT=4",
+			"SUMMARY:Mail move series", "ORGANIZER:mailto:org@example.test", "ATTENDEE;PARTSTAT=ACCEPTED:mailto:owner@example.test", "END:VEVENT", "END:VCALENDAR"),
+	}), davEnv);
+	assert.equal(put.status, 201, await put.clone().text());
+	const id = f.sqlite.prepare("SELECT id FROM dav_calendar_objects WHERE name = ?").get(`${uid}.ics`).id;
+	await app.registerInboundInvite(f.env, {
+		userId: "u1", mailboxId: "mb1", messageId: "msg-mail-move", senderAddress: "org@example.test", dmarc: "pass",
+		attachments: [{ filename: "request.ics", type: "text/calendar; charset=utf-8", content: new TextEncoder().encode(ics(
+			"BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Test//EN", "METHOD:REQUEST", "BEGIN:VEVENT", `UID:${uid}`, "DTSTAMP:20270402T000000Z",
+			"RECURRENCE-ID;TZID=Europe/Berlin:20270511T100000", "DTSTART;TZID=Europe/Berlin:20270511T130000", "DTEND;TZID=Europe/Berlin:20270511T140000",
+			"SUMMARY:Moved by mail", "ORGANIZER:mailto:org@example.test", "ATTENDEE;PARTSTAT=ACCEPTED:mailto:owner@example.test", "END:VEVENT", "END:VCALENDAR",
+		)).buffer }],
+	});
+	const master = f.sqlite.prepare("SELECT excluded_occurrences FROM calendar_events WHERE id = ?").get(id);
+	assert.deepEqual(JSON.parse(master.excluded_occurrences), [Date.parse("2027-05-11T08:00:00Z")], "the original occurrence is excluded for the moved override");
+	const dayStart = "2027-05-11T00:00:00.000Z";
+	const dayEnd = "2027-05-12T00:00:00.000Z";
+	const expected = ["2027-05-11T11:00:00.000Z"];
+
+	const web = await app.eventsGet(new Request(`${ORIGIN}/api/calendar/events?start=${encodeURIComponent(dayStart)}&end=${encodeURIComponent(dayEnd)}`));
+	const webData = await web.json();
+	const webExpanded = app.expandCalendarEvents(webData.events, new Date(dayStart), new Date(dayEnd), app.toCalendarOverrides(webData.overrides));
+	assert.deepEqual(webExpanded.map((event) => new Date(event.startsAt).toISOString()), expected, "web shows the moved occurrence once");
+
+	const feed = await app.feedGet(new Request(`${ORIGIN}/api/calendar/feed?key=${encodeURIComponent(feedKey)}`));
+	assert.equal(feed.status, 200);
+	const feedParsed = feedSeriesParsed(await feed.text(), uid);
+	assert.deepEqual(expandParsedWithin(feedParsed, dayStart, dayEnd), expected, "feed shows the moved occurrence once");
+
+	const davGet = await app.handleDavRequest(new Request(`${ORIGIN}${CAL}${uid}.ics`, { headers: { Authorization: basic } }), davEnv);
+	assert.equal(davGet.status, 200, await davGet.clone().text());
+	const davParsed = app.parseCalendarObject(await davGet.text(), "Europe/Berlin", []);
+	assert.ok(!("error" in davParsed), JSON.stringify(davParsed));
+	assert.deepEqual(expandParsedWithin(davParsed, dayStart, dayEnd), expected, "CalDAV shows the moved occurrence once");
+
+	const toolContext = { env: f.env, user: { id: "u1", email: "owner@example.test", calendarEnabled: true, timeZone: "Etc/UTC" }, confirmed: true, origin: "auto" };
+	const schedule = await app.runCalendarTool(toolContext, "get_schedule", { start: "2027-05-11T00:00:00+00:00", end: "2027-05-12T00:00:00+00:00" });
+	assert.deepEqual(schedule.events.map((event) => new Date(event.startsAt).toISOString()), expected, "tool shows the moved occurrence once");
+	assert.equal(schedule.events[0].title, "Moved by mail");
+
+	const jmap = await call(f, "CalendarEvent/get", { ids: [id] });
+	const event = jmap.list[0];
+	assert.equal(event.recurrenceOverrides?.["2027-05-11T10:00:00"]?.start, "2027-05-11T13:00:00", JSON.stringify(event.recurrenceOverrides));
+	assert.equal(Object.hasOwn(event.recurrenceOverrides ?? {}, "2027-05-11T11:00:00"), false, "no duplicate moved occurrence key");
 });
 
 test("corpus unmapped lines survive mail cancel, mail decline, web and JMAP edits", async (t) => {

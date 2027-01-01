@@ -153,6 +153,8 @@ export async function createAgentChatStream(context: AgentToolContext, text: str
 			let thinkingFrom = 0;
 			let thinkingTo = 0;
 			let proposed = false;
+			// What the provider answered when it refused the request.
+			let failure = "";
 			const emit = (event: unknown) => controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`));
 			// Each stretch of thinking is stored on its own, so a reload shows the same blocks as the live reply.
 			const saveReasoning = async () => {
@@ -214,7 +216,8 @@ export async function createAgentChatStream(context: AgentToolContext, text: str
 						await db.insert(agentChatMessages).values({ id: newId("chat"), conversationId: id, role: "tool", toolName: part.toolName, content: message });
 						emit({ type: "tool", id: part.toolCallId, name: part.toolName, state: "failed", result: message });
 					} else if (part.type === "error") {
-						emit({ type: "error", message: agentProviderErrorMessage(part.error) });
+						failure = agentProviderErrorMessage(part.error);
+						emit({ type: "error", message: failure });
 					}
 				}
 				await saveReasoning();
@@ -225,8 +228,9 @@ export async function createAgentChatStream(context: AgentToolContext, text: str
 					response = [response.trim(), notice].filter(Boolean).join("\n\n");
 					emit({ type: "error", message: notice });
 				} else if (!response.trim() && !proposed && !signal?.aborted) {
-					response = "The assistant finished without an answer. Try again, or say what you want in more detail.";
-					emit({ type: "error", message: response });
+					// The reason is kept in the chat, so it is still there after a reload.
+					response = failure || "The assistant finished without an answer. Try again, or say what you want in more detail.";
+					if (!failure) emit({ type: "error", message: response });
 				}
 				if (response.trim()) await db.insert(agentChatMessages).values({ id: newId("chat"), conversationId: id, role: "assistant", content: response });
 				await db.update(agentConversations).set({ updatedAt: new Date() }).where(eq(agentConversations.id, id));

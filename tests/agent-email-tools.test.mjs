@@ -226,6 +226,24 @@ test("chat receives pagination correction guidance and can retry with a null cur
 	assert.equal(JSON.parse(requests[2].messages.filter((message) => message.tool_calls?.length).at(-1).tool_calls[0].function.arguments).cursor, null);
 });
 
+test("chat shows and keeps the provider's reason when it refuses the request", async (t) => {
+	const context = await paginationContext(t);
+	const server = createServer((request, response) => {
+		request.resume();
+		response.writeHead(401, { "Content-Type": "application/json" });
+		response.end(JSON.stringify({ success: false, error: { code: "UNAUTHORIZED", status: 401, message: "Invalid token." } }));
+	});
+	await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+	t.after(() => server.close());
+	context.env = { ...context.env, AI_BASE_URL: `http://127.0.0.1:${server.address().port}/v1`, AI_API_KEY: "test-key", AI_MODEL: "test-model" };
+	const { stream, conversationId } = await createAgentChatStream(context, "Hello");
+	const events = (await new Response(stream).text()).trim().split("\n").map((line) => JSON.parse(line));
+	const expected = "AI provider error 401: Invalid token.";
+	assert.deepEqual(events.filter((event) => event.type === "error").map((event) => event.message), [expected]);
+	const { results } = await context.env.DB.prepare("SELECT content FROM agent_chat_messages WHERE conversation_id = ? AND role = 'assistant'").bind(conversationId).all();
+	assert.deepEqual(results.map((row) => row.content), [expected]);
+});
+
 test("email pagination does not skip messages that share a created_at second", async (t) => {
 	const context = await paginationContext(t);
 	context.env.DB.db.exec(`

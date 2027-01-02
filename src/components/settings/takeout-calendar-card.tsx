@@ -5,10 +5,9 @@ import type { FormEvent, KeyboardEvent } from "react";
 import { useEffect, useRef, useState } from "react";
 import { Upload } from "@/components/icons";
 import { useLanguage } from "@/components/language-provider";
-import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Input } from "@/components/ui/input";
+import { Button, Checkbox, Input, Select } from "@/design-system";
 import { authFetch } from "@/lib/auth/client";
+import type { Calendar } from "@/lib/calendar/calendars";
 import { isIcsAddress } from "@/lib/calendar/ics";
 import { FOLDER_COLOR_OPTIONS, FOLDER_COLOR_VALUES } from "@/lib/folders/colors";
 import { folderColorKeys } from "@/lib/folders/color-keys";
@@ -39,7 +38,10 @@ export function TakeoutCalendarCard({ sources }: TakeoutCalendarCardProps) {
 		included: true,
 		color: FOLDER_COLOR_VALUES[index % FOLDER_COLOR_VALUES.length],
 		googleAddress: isIcsAddress(source.label) ? source.label : "",
+		target: "",
 	}])));
+	const [calendars, setCalendars] = useState<Calendar[]>([]);
+	const [canManage, setCanManage] = useState(false);
 	const [reminders, setReminders] = useState(true);
 	const [skipDeclined, setSkipDeclined] = useState(true);
 	const [progress, setProgress] = useState<CalendarRunProgress | null>(null);
@@ -60,8 +62,23 @@ export function TakeoutCalendarCard({ sources }: TakeoutCalendarCardProps) {
 	// Leaving the page stops the loop; running it again skips what was imported.
 	useEffect(() => () => controllerRef.current?.abort(), []);
 
+	useEffect(() => {
+		let active = true;
+		void authFetch("/api/calendar/calendars")
+			.then((response) => response.ok ? response.json() as Promise<{ calendars?: Calendar[]; canManage?: boolean }> : null)
+			.then((data) => {
+				if (!active || !data) return;
+				setCalendars(Array.isArray(data.calendars) ? data.calendars : []);
+				setCanManage(data.canManage === true);
+			})
+			.catch(() => undefined);
+		return () => { active = false; };
+	}, []);
+
 	const update = (id: string, patch: Partial<CalendarRowState>) => setRows((current) => ({ ...current, [id]: { ...current[id], ...patch } }));
 	const chosen = sources.filter((source) => rows[source.id]?.included);
+	const showTarget = calendars.length > 1 || canManage;
+	const fallbackTarget = canManage ? "__new" : calendars.find((calendar) => calendar.isDefault)?.id ?? calendars.find((calendar) => calendar.isBase)?.id ?? calendars[0]?.id ?? "";
 
 	// Arrow keys, Home and End move the selection inside a color group, as a native radio group does.
 	function onColorKeys(event: KeyboardEvent<HTMLDivElement>, id: string) {
@@ -89,7 +106,8 @@ export function TakeoutCalendarCard({ sources }: TakeoutCalendarCardProps) {
 				setProgress(base);
 				setAnnounce(t("importPage.takeoutReading", { source: source.label, index: index + 1, count: chosen.length }));
 				const bytes = await readTakeoutSource(source);
-				const settings = { name: source.label.slice(0, 120), color: row.color, googleAddress: row.googleAddress.trim(), reminders, skipDeclined };
+				const target = row.target || fallbackTarget;
+				const settings = { name: source.label.slice(0, 120), color: row.color, googleAddress: row.googleAddress.trim(), reminders, skipDeclined, calendarId: target === "__new" ? null : target || undefined };
 				const onProgress = (done: number, total: number) => setProgress({ ...base, done, total });
 				const summary = mode === "import"
 					? await importCalendarBytes(bytes, settings, { post, signal: controller.signal, onProgress })
@@ -131,7 +149,15 @@ export function TakeoutCalendarCard({ sources }: TakeoutCalendarCardProps) {
 										<Checkbox checked={row.included} onChange={(event) => update(source.id, { included: event.target.checked })} />
 										<span className="break-all">{source.label}</span>
 									</label>
-									<div role="radiogroup" aria-label={t("importPage.takeoutDataColorFor", { name: source.label })} onKeyDown={(event) => onColorKeys(event, source.id)} className="flex flex-wrap items-center gap-1.5 pl-6">
+									{showTarget && (
+									<div className="flex items-center gap-2 pl-6">
+										<Select value={row.target || fallbackTarget} onChange={(event) => update(source.id, { target: event.target.value })} aria-label={t("importPage.takeoutDataCalendarFor", { name: source.label })} density="compact" className="min-w-48" disabled={running}>
+											{canManage && <option value="__new">{t("importPage.takeoutDataNewCalendar", { name: source.label.slice(0, 120) })}</option>}
+											{calendars.map((calendar) => <option key={calendar.id} value={calendar.id}>{calendar.name}</option>)}
+										</Select>
+									</div>
+								)}
+								<div role="radiogroup" aria-label={t("importPage.takeoutDataColorFor", { name: source.label })} onKeyDown={(event) => onColorKeys(event, source.id)} className="flex flex-wrap items-center gap-1.5 pl-6">
 										{FOLDER_COLOR_OPTIONS.map((option) => (
 											<button
 												key={option.value}

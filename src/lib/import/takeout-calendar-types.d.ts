@@ -6,6 +6,8 @@ export type CalendarRunSettings = {
 	googleAddress: string;
 	reminders: boolean;
 	skipDeclined: boolean;
+	/** Target calendar: omitted means the default, a string an existing calendar, null a new calendar named and coloured after the file. */
+	calendarId?: string | null;
 };
 
 export type CalendarRunSummary = {

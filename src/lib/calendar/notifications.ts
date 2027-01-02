@@ -5,6 +5,7 @@ import { getEmailAddress, parseEmailAddressParts } from "@/lib/email/address";
 import { newId } from "@/lib/ids";
 import { normalizeTimeZone, zonedDateFields } from "@/lib/time/utils";
 import { calendarSchemaReady, type CalendarEventRow } from "./uid";
+import { calendarJmapIdForStored } from "./calendars";
 import { legacyRrule, parseRrule, type Rrule } from "./rrule";
 
 /**
@@ -159,7 +160,7 @@ function buildEventView(row: CalendarNotificationEventRow, context: { userId: st
 		created: utcText(row.createdAt),
 		updated: utcText(row.updatedAt),
 		sequence: context.isOrigin ? row.eventSequence ?? 0 : row.inviteSequence ?? row.eventSequence ?? 0,
-		calendarIds: { [`cal-${context.userId}`]: true },
+		calendarIds: { [calendarJmapIdForStored(context.userId, row.calendarId)]: true },
 		isOrigin: context.isOrigin,
 		isDraft: Boolean(row.isDraft),
 		title: row.title ?? "",

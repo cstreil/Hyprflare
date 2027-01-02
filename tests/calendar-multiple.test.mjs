@@ -412,12 +412,12 @@ test("JMAP and DAV on the new schema use the third shape and copy calendar membe
 	sqlite.prepare("INSERT INTO api_keys (id, user_id, name, prefix, key_hash, key_sha256, kind, scopes, created_at) VALUES ('k-new', 'u1', 'phone', ?, ?, ?, 'app', '[\"dav\",\"jmap\"]', 1)").run(davKey.prefix, davKey.hash, davKey.sha256);
 	const basic = `Basic ${Buffer.from(`one@example.test:${davKey.fullKey}`).toString("base64")}`;
 	const body = (summary) => ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Test//EN", "BEGIN:VEVENT", "UID:dav-new@example.test", "DTSTAMP:20261101T000000Z", "DTSTART:20300107T100000Z", "DTEND:20300107T110000Z", "RRULE:FREQ=DAILY;COUNT=2", `SUMMARY:${summary}`, "END:VEVENT", "BEGIN:VEVENT", "UID:dav-new@example.test", "DTSTAMP:20261101T000000Z", "RECURRENCE-ID:20300108T100000Z", "DTSTART:20300108T110000Z", "DTEND:20300108T120000Z", "SUMMARY:Moved", "END:VEVENT", "END:VCALENDAR"].join("\r\n") + "\r\n";
-	// Move the existing DAV event to Work first, then PUT again: overrides must copy the master's calendar.
-	const put = async (text) => app.handleDavRequest(new Request("https://mail.example.test/dav/calendars/u1/default/new.ics", { method: "PUT", body: text, headers: { Authorization: basic, "Content-Type": "text/calendar" } }), env);
+	// Move the existing DAV event to Work first, then PUT again there: overrides must copy the master's calendar.
+	const put = async (text, slug = "default") => app.handleDavRequest(new Request(`https://mail.example.test/dav/calendars/u1/${slug}/new.ics`, { method: "PUT", body: text, headers: { Authorization: basic, "Content-Type": "text/calendar" } }), env);
 	assert.equal((await put(body("First"))).status, 201);
 	const masterId = sqlite.prepare("SELECT id FROM calendar_events WHERE title = 'First'").get().id;
 	sqlite.prepare("UPDATE calendar_events SET calendar_id = ? WHERE id = ?").run(work, masterId);
-	assert.equal((await put(body("Second"))).status, 204);
+	assert.equal((await put(body("Second"), "work")).status, 204);
 	const rows = sqlite.prepare("SELECT id, calendar_id, dav_object_id FROM calendar_events WHERE dav_object_id = ? OR id = ? ORDER BY id").all(masterId, masterId);
 	assert.equal(rows.length, 2);
 	assert.ok(rows.every((row) => row.calendar_id === work), "master kept its calendar and overrides copied it");
@@ -432,7 +432,7 @@ test("JMAP and DAV on the new schema use the third shape and copy calendar membe
 	const danglingRows = sqlite.prepare("SELECT calendar_id FROM calendar_events WHERE id = ? OR dav_object_id = ?").all(danglingMaster, danglingMaster);
 	assert.equal(danglingRows.length, 2);
 	assert.ok(danglingRows.every((row) => row.calendar_id === null), "dangling inherited calendar falls back to base");
-	// JMAP create writes explicit base calendar and colour flag.
+	// JMAP create keeps the calendar the client names, even when another one is the default.
 	const jmapKey = await app.generateAppPassword();
 	sqlite.prepare("INSERT INTO api_keys (id, user_id, name, prefix, key_hash, key_sha256, kind, scopes, created_at) VALUES ('k-jmap-new', 'u1', 'jmap', ?, ?, ?, 'app', '[\"jmap\"]', 1)").run(jmapKey.prefix, jmapKey.hash, jmapKey.sha256);
 	const response = await app.handleJmapRequest(new Request("https://mail.example.test/jmap/api", {
@@ -444,7 +444,7 @@ test("JMAP and DAV on the new schema use the third shape and copy calendar membe
 	const jmapCreated = await response.json();
 	assert.ok(jmapCreated.methodResponses[0][1].created?.c, JSON.stringify(jmapCreated));
 	const jmapRow = sqlite.prepare("SELECT calendar_id, use_calendar_color FROM calendar_events WHERE title = 'New JMAP'").get();
-	assert.deepEqual(jmapRow, { calendar_id: work, use_calendar_color: 1 });
+	assert.deepEqual(jmapRow, { calendar_id: null, use_calendar_color: 1 });
 });
 
 test("account handover creates distinctly named calendars before events move, copies options without the default, and retries safely", async (t) => {

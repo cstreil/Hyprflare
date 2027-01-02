@@ -12,17 +12,21 @@ export function cleanupRefusal(entry: CatalogPlugin, available: CatalogPlugin[],
 }
 
 /** Triggers a plugin puts on tables it does not own must go with its data, or later changes to those tables fail once the log table is gone. */
-const SHARED_TRIGGERS: Record<string, string[]> = {
-	calendar_events: ["dav_changes_users_time_zone_au"],
+const SHARED_TRIGGERS: Record<string, { trigger: string; on: string }[]> = {
+	calendar_events: [
+		{ trigger: "dav_changes_users_time_zone_au", on: "users" },
+		{ trigger: "dav_calendar_collection_color_hash_ai", on: "dav_collections" },
+		{ trigger: "dav_calendar_collection_color_hash_au", on: "dav_collections" },
+	],
 };
 
 async function dropSharedTriggers(db: D1Database, tables: string[]) {
 	const dialect = dialectOf(db);
 	const quote = (name: string) => quoteIdentifier(dialect, name);
 	for (const table of tables) {
-		for (const trigger of SHARED_TRIGGERS[table] ?? []) {
+		for (const { trigger, on } of SHARED_TRIGGERS[table] ?? []) {
 			const sql = dialect === "postgres"
-				? `DROP TRIGGER IF EXISTS ${quote(trigger)} ON users`
+				? `DROP TRIGGER IF EXISTS ${quote(trigger)} ON ${quote(on)}`
 				: `DROP TRIGGER IF EXISTS ${quote(trigger)}`;
 			await db.prepare(sql).run().catch(() => undefined);
 		}

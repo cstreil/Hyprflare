@@ -112,6 +112,7 @@ Needs the **Read calendar** or **Manage calendar** permission. Calendar-only key
 Tools: `get_calendars`, `get_schedule`, `search_events`, `get_event`, `find_free_time`, `create_event`, `update_events`, `delete_events`.
 
 - With an MCP key, `create_event` saves at once. In the assistant, it is a proposal you approve. Updates and deletes are always proposals.
+- `get_calendars` lists the calendars with their ids, names, colours and which one is default. `create_event` takes an optional `calendarId`; `update_events` accepts it per event to move it to another calendar. Without it, new events go to the default calendar.
 - Updates and deletes affect the **whole recurring series**.
 - No invitations or cancellations are sent.
 - Use ISO 8601 times with offsets. Schedule and free-time ranges are limited to 90 days.

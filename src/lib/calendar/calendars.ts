@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, notExists, or, sql, type SQL } from "drizzle-orm";
 import type { AppDatabase } from "@/db";
 import { schemaDialect } from "@/db/dialect";
 import { calendarEvents, calendarOptions, davChanges, davCollections, davSyncState, users } from "@/db/schema";
@@ -36,6 +36,78 @@ const CALENDAR_COLOR_NAMES: Record<string, string> = {
 	indigo: "#4b0082", coral: "#ff7f50", crimson: "#dc143c", turquoise: "#40e0d0", salmon: "#fa8072",
 	amber: "#d97706", slate: "#64748b", sky: "#0ea5e9",
 };
+
+/** The CSS3 colour names RFC 7986 allows for iCalendar COLOR, mapped to `#rrggbb`. */
+export const CSS3_COLORS: Record<string, string> = {
+	aliceblue: "#f0f8ff", antiquewhite: "#faebd7", aqua: "#00ffff", aquamarine: "#7fffd4", azure: "#f0ffff",
+	beige: "#f5f5dc", bisque: "#ffe4c4", black: "#000000", blanchedalmond: "#ffebcd", blue: "#0000ff",
+	blueviolet: "#8a2be2", brown: "#a52a2a", burlywood: "#deb887", cadetblue: "#5f9ea0", chartreuse: "#7fff00",
+	chocolate: "#d2691e", coral: "#ff7f50", cornflowerblue: "#6495ed", cornsilk: "#fff8dc", crimson: "#dc143c",
+	cyan: "#00ffff", darkblue: "#00008b", darkcyan: "#008b8b", darkgoldenrod: "#b8860b", darkgray: "#a9a9a9",
+	darkgreen: "#006400", darkgrey: "#a9a9a9", darkkhaki: "#bdb76b", darkmagenta: "#8b008b", darkolivegreen: "#556b2f",
+	darkorange: "#ff8c00", darkorchid: "#9932cc", darkred: "#8b0000", darksalmon: "#e9967a", darkseagreen: "#8fbc8f",
+	darkslateblue: "#483d8b", darkslategray: "#2f4f4f", darkslategrey: "#2f4f4f", darkturquoise: "#00ced1", darkviolet: "#9400d3",
+	deeppink: "#ff1493", deepskyblue: "#00bfff", dimgray: "#696969", dimgrey: "#696969", dodgerblue: "#1e90ff",
+	firebrick: "#b22222", floralwhite: "#fffaf0", forestgreen: "#228b22", fuchsia: "#ff00ff", gainsboro: "#dcdcdc",
+	ghostwhite: "#f8f8ff", gold: "#ffd700", goldenrod: "#daa520", gray: "#808080", green: "#008000",
+	greenyellow: "#adff2f", grey: "#808080", honeydew: "#f0fff0", hotpink: "#ff69b4", indianred: "#cd5c5c",
+	indigo: "#4b0082", ivory: "#fffff0", khaki: "#f0e68c", lavender: "#e6e6fa", lavenderblush: "#fff0f5",
+	lawngreen: "#7cfc00", lemonchiffon: "#fffacd", lightblue: "#add8e6", lightcoral: "#f08080", lightcyan: "#e0ffff",
+	lightgoldenrodyellow: "#fafad2", lightgray: "#d3d3d3", lightgreen: "#90ee90", lightgrey: "#d3d3d3", lightpink: "#ffb6c1",
+	lightsalmon: "#ffa07a", lightseagreen: "#20b2aa", lightskyblue: "#87cefa", lightslategray: "#778899", lightslategrey: "#778899",
+	lightsteelblue: "#b0c4de", lightyellow: "#ffffe0", lime: "#00ff00", limegreen: "#32cd32", linen: "#faf0e6",
+	magenta: "#ff00ff", maroon: "#800000", mediumaquamarine: "#66cdaa", mediumblue: "#0000cd", mediumorchid: "#ba55d3",
+	mediumpurple: "#9370db", mediumseagreen: "#3cb371", mediumslateblue: "#7b68ee", mediumspringgreen: "#00fa9a", mediumturquoise: "#48d1cc",
+	mediumvioletred: "#c71585", midnightblue: "#191970", mintcream: "#f5fffa", mistyrose: "#ffe4e1", moccasin: "#ffe4b5",
+	navajowhite: "#ffdead", navy: "#000080", oldlace: "#fdf5e6", olive: "#808000", olivedrab: "#6b8e23",
+	orange: "#ffa500", orangered: "#ff4500", orchid: "#da70d6", palegoldenrod: "#eee8aa", palegreen: "#98fb98",
+	paleturquoise: "#afeeee", palevioletred: "#db7093", papayawhip: "#ffefd5", peachpuff: "#ffdab9", peru: "#cd853f",
+	pink: "#ffc0cb", plum: "#dda0dd", powderblue: "#b0e0e6", purple: "#800080", red: "#ff0000",
+	rosybrown: "#bc8f8f", royalblue: "#4169e1", saddlebrown: "#8b4513", salmon: "#fa8072", sandybrown: "#f4a460",
+	seagreen: "#2e8b57", seashell: "#fff5ee", sienna: "#a0522d", silver: "#c0c0c0", skyblue: "#87ceeb",
+	slateblue: "#6a5acd", slategray: "#708090", slategrey: "#708090", snow: "#fffafa", springgreen: "#00ff7f",
+	steelblue: "#4682b4", tan: "#d2b48c", teal: "#008080", thistle: "#d8bfd8", tomato: "#ff6347",
+	turquoise: "#40e0d0", violet: "#ee82ee", wheat: "#f5deb3", white: "#ffffff", whitesmoke: "#f5f5f5",
+	yellow: "#ffff00", yellowgreen: "#9acd32",
+};
+
+const rgbOfHex = (hex: string): [number, number, number] => [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16)];
+
+/** Parses a CSS3 colour name or `#rgb`/`#rrggbb`/`#rrggbbaa` into lower-case visible hex, else null. */
+export function parseDavColor(value: string | null | undefined): string | null {
+	if (typeof value !== "string") return null;
+	const raw = value.trim().toLowerCase();
+	if (!raw) return null;
+	if (/^#[0-9a-f]{3}$/.test(raw)) return `#${raw[1]}${raw[1]}${raw[2]}${raw[2]}${raw[3]}${raw[3]}`;
+	if (/^#[0-9a-f]{6}$/.test(raw)) return raw;
+	if (/^#[0-9a-f]{8}$/.test(raw)) return raw.endsWith("ff") ? raw.slice(0, 7) : raw;
+	return CSS3_COLORS[raw] ?? null;
+}
+
+/** Whether two colour values name the same RGB colour (ignoring opacity). */
+export function sameDavColor(left: string | null | undefined, right: string | null | undefined): boolean {
+	const a = parseDavColor(left);
+	const b = parseDavColor(right);
+	return !!a && !!b && a.slice(0, 7) === b.slice(0, 7);
+}
+
+/** The nearest CSS3 name for a colour value (RGB distance, deterministic tie-break), or null when unreadable. */
+export function davColorNameFor(value: string | null | undefined): string | null {
+	const parsed = parseDavColor(value);
+	if (!parsed) return null;
+	const [r, g, b] = rgbOfHex(parsed);
+	let best: string | null = null;
+	let bestDistance = Number.POSITIVE_INFINITY;
+	for (const [name, hex] of Object.entries(CSS3_COLORS)) {
+		const [nr, ng, nb] = rgbOfHex(hex);
+		const distance = (r - nr) ** 2 + (g - ng) ** 2 + (b - nb) ** 2;
+		if (distance < bestDistance || (distance === bestDistance && best !== null && (name.length < best.length || (name.length === best.length && name < best)))) {
+			best = name;
+			bestDistance = distance;
+		}
+	}
+	return best;
+}
 
 /** The colour a client sees: lower-case `#rrggbb`, or `#rrggbbaa` when it has alpha; the default when unset. */
 export function calendarVisibleColor(stored: string | null | undefined): string {
@@ -121,7 +193,12 @@ export type UpdateCalendarInput = {
 };
 
 export type CalendarDeleteMode = { mode: "delete-events" } | { mode: "move"; toCalendarId: string };
-export type CalendarDeleteOptions = { chunkSize?: number; maxEvents?: number };
+export type CalendarDeleteOptions = {
+	chunkSize?: number;
+	maxEvents?: number;
+	/** Runs for each page's deleted events before their rows are removed, so activity and rooms survive an interrupted request. */
+	beforeDelete?: (events: CalendarDeletedEvent[]) => Promise<void> | void;
+};
 export type CalendarDeletedEvent = { id: string; title: string; attendees: string };
 export type CalendarDeleteResult =
 	| { ok: true; done: boolean; deleted: number; moved: number; deletedEvents: CalendarDeletedEvent[] }
@@ -254,6 +331,22 @@ async function loadState(db: AppDatabase, userId: string): Promise<CalendarState
 	const calendars = slugged.map((entry) => calendarFrom(entry.row, userId, entry.slug, options.get(entry.id), entry.id === defaultId));
 	calendars.sort((a, b) => (a.sortOrder !== b.sortOrder ? a.sortOrder - b.sortOrder : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 	return { schemaReady, multipleReady, calendars, collections, options };
+}
+
+/**
+ * JMAP Calendar id of a stored `calendar_events.calendar_id`: the base id for null, foreign, malformed or unknown
+ * ids. With `calendars` loaded the lookup is exact; without it only the slug syntax is checked.
+ */
+export function calendarJmapIdForStored(
+	userId: string,
+	storedCalendarId: string | null | undefined,
+	calendars?: readonly Pick<Calendar, "id" | "jmapId" | "isBase">[],
+): string {
+	const base = baseJmapId(userId);
+	if (!storedCalendarId) return base;
+	if (calendars) return (calendars.find((calendar) => calendar.id === storedCalendarId) ?? calendars.find((calendar) => calendar.isBase))?.jmapId ?? base;
+	const slug = calendarSlugFromCollectionId(userId, storedCalendarId);
+	return slug && slug !== BASE_CALENDAR_SLUG ? furtherJmapId(slug) : base;
 }
 
 /** One user's calendars in display order, with options and defaults resolved; the base calendar is always present. */
@@ -458,18 +551,22 @@ function withCalendarWriteLock<T>(db: object, run: () => Promise<T>): Promise<T>
 	return next;
 }
 
-function calendarCreateGuardStatements(db: AppDatabase, userId: string, id: string): unknown[] {
-	const token = crypto.randomUUID();
-	const first = `guard:${token}:a`;
-	const second = `guard:${token}:b`;
+function calendarCreateInvalidSql(userId: string, id: string) {
 	const baseId = baseIdOf(userId);
 	// Inserting this row must not pass 49 further calendars or take a slug that differs only by case.
-	const invalid = sql`((select count(*) from ${davCollections} dc
+	return sql`((select count(*) from ${davCollections} dc
 		where dc.${sql.identifier("user_id")} = ${userId} and dc.${sql.identifier("kind")} = 'calendar'
 			and dc.${sql.identifier("id")} <> ${baseId}) > ${MAX_CALENDARS_PER_USER - 1})
 		or exists (select 1 from ${davCollections} dup
 			where dup.${sql.identifier("user_id")} = ${userId} and dup.${sql.identifier("kind")} = 'calendar'
 				and lower(dup.${sql.identifier("id")}) = lower(${id}) and dup.${sql.identifier("id")} <> ${id})`;
+}
+
+function calendarCreateGuardStatements(db: AppDatabase, userId: string, id: string): unknown[] {
+	const token = crypto.randomUUID();
+	const first = `guard:${token}:a`;
+	const second = `guard:${token}:b`;
+	const invalid = calendarCreateInvalidSql(userId, id);
 	return [
 		db.insert(davSyncState).values([
 			{ collectionId: first, epoch: "guard", floor: 0 },
@@ -480,17 +577,74 @@ function calendarCreateGuardStatements(db: AppDatabase, userId: string, id: stri
 }
 
 /**
+ * Statements that create several calendars in one batch: one user lock, chunked collection and option inserts,
+ * shared guards and one token cleanup. For callers that validated each calendar with createCalendarStatements.
+ */
+export function createCalendarsBatchStatements(db: AppDatabase, userId: string, calendars: readonly Calendar[], now = new Date()): unknown[] {
+	if (!calendars.length) return [];
+	const statements: unknown[] = [
+		// Serialises concurrent creates for this user on every database before the count is read.
+		db.update(users).set({ name: sql`name` } as never).where(eq(users.id, userId)),
+	];
+	for (let offset = 0; offset < calendars.length; offset += 10) {
+		statements.push(db.insert(davCollections).values(calendars.slice(offset, offset + 10).map((calendar) => ({
+			id: calendar.id,
+			userId,
+			kind: "calendar" as const,
+			displayName: calendar.name,
+			description: calendar.description,
+			color: normalizeCalendarColorInput(calendar.color) ?? `${DEFAULT_CALENDAR_COLOR}ff`,
+			sortOrder: calendar.sortOrder,
+			createdAt: now,
+			updatedAt: now,
+		}))));
+	}
+	const withOptions = calendars.filter((calendar) => !calendar.isVisible || !calendar.inAvailability);
+	for (let offset = 0; offset < withOptions.length; offset += 15) {
+		statements.push(db.insert(calendarOptions).values(withOptions.slice(offset, offset + 15).map((calendar) => ({
+			collectionId: calendar.id,
+			userId,
+			isVisible: calendar.isVisible,
+			inAvailability: calendar.inAvailability,
+			isDefault: false,
+		}))));
+	}
+	const prefix = `guard:batch:${crypto.randomUUID()}:`;
+	for (let offset = 0; offset < calendars.length; offset += 5) {
+		const group = calendars.slice(offset, offset + 5);
+		const rows: { collectionId: string; epoch: string; floor: number }[] = [];
+		for (const [index, calendar] of group.entries()) {
+			const first = `${prefix}${offset + index}:a`;
+			const second = `${prefix}${offset + index}:b`;
+			const invalid = calendarCreateInvalidSql(userId, calendar.id);
+			rows.push(
+				{ collectionId: first, epoch: "guard", floor: 0 },
+				{ collectionId: sql`case when ${invalid} then ${first} else ${second} end` as unknown as string, epoch: "guard", floor: 0 },
+			);
+		}
+		statements.push(db.insert(davSyncState).values(rows));
+	}
+	statements.push(db.delete(davSyncState).where(sql`${davSyncState.collectionId} like ${`${prefix}%`}`));
+	return statements;
+}
+
+/**
  * Statements that create a further calendar, for callers that must put them in a batch next to their own guard
  * statements. The insert only writes while the user has fewer than 50 calendars, so parallel creates cannot pass
  * the limit; a unique guard aborts the batch when the insert did not happen.
  */
-export async function createCalendarStatements(db: AppDatabase, userId: string, input: CreateCalendarInput): Promise<CalendarStatementsResult> {
+export async function createCalendarStatements(
+	db: AppDatabase,
+	userId: string,
+	input: CreateCalendarInput,
+	options: { reservedSlugs?: readonly string[]; reservedCount?: number } = {},
+): Promise<CalendarStatementsResult> {
 	const state = await loadState(db, userId);
 	if (!state.multipleReady) return { ok: false, error: "unavailable" };
 	if (!input || typeof input !== "object") return { ok: false, error: "invalidInput" };
 	const name = validName(input.name);
 	if (!name) return { ok: false, error: "invalidName" };
-	if (state.calendars.length >= MAX_CALENDARS_PER_USER) return { ok: false, error: "limitReached" };
+	if (state.calendars.length + (options.reservedCount ?? 0) >= MAX_CALENDARS_PER_USER) return { ok: false, error: "limitReached" };
 	const color = input.color === undefined || input.color === null ? DEFAULT_CALENDAR_COLOR : normalizeCalendarColorInput(input.color);
 	if (!color) return { ok: false, error: "invalidColor" };
 	const sortOrder = validSortOrder(input.sortOrder);
@@ -500,7 +654,10 @@ export async function createCalendarStatements(db: AppDatabase, userId: string, 
 	if (input.description !== undefined && input.description !== null && typeof input.description !== "string") return { ok: false, error: "invalidInput" };
 	const isVisible = input.isVisible ?? true;
 	const inAvailability = input.inAvailability ?? true;
-	const takenSlugs = new Set(state.calendars.map((calendar) => calendar.slug.toLowerCase()));
+	const takenSlugs = new Set([
+		...state.calendars.map((calendar) => calendar.slug.toLowerCase()),
+		...(options.reservedSlugs ?? []).map((slug) => slug.toLowerCase()),
+	]);
 	let slug: string;
 	if (input.slug !== undefined && input.slug !== null) {
 		if (typeof input.slug !== "string" || !isValidCalendarSlug(input.slug, userId)) return { ok: false, error: "invalidSlug" };
@@ -698,6 +855,45 @@ export async function setDefaultCalendarStatements(db: AppDatabase, userId: stri
 	return { ok: true, calendar: { ...target, isDefault: true }, statements };
 }
 
+/**
+ * Default-switch statements for a calendar that may only exist in the caller's uncommitted batch (a calendar
+ * created in the same JMAP request). Clears every default, writes the implicit base row when needed and upserts
+ * the target row.
+ */
+export async function setDefaultCalendarStatementsForTarget(
+	db: AppDatabase,
+	userId: string,
+	target: Pick<Calendar, "id" | "isDefault" | "isBase">,
+): Promise<{ ok: true; statements: unknown[] } | { ok: false; error: CalendarError }> {
+	const state = await loadState(db, userId);
+	if (!state.multipleReady) return { ok: false, error: "unavailable" };
+	if (target.isDefault) return { ok: true, statements: [] };
+	const implicitBase = ![...state.options.values()].some((option) => option.isDefault);
+	const statements: unknown[] = [
+		db.update(users).set({ name: sql`name` } as never).where(eq(users.id, userId)),
+		db.update(calendarOptions).set({ isDefault: false }).where(and(eq(calendarOptions.userId, userId), eq(calendarOptions.isDefault, true))),
+	];
+	if (implicitBase) {
+		const baseOption = state.options.get(baseIdOf(userId));
+		statements.push(db.insert(calendarOptions).values({
+			collectionId: baseIdOf(userId),
+			userId,
+			isVisible: baseOption?.isVisible ?? true,
+			inAvailability: baseOption?.inAvailability ?? true,
+			isDefault: false,
+		}).onConflictDoUpdate({ target: calendarOptions.collectionId, set: { isDefault: false } }));
+	}
+	const targetOption = state.options.get(target.id);
+	statements.push(db.insert(calendarOptions).values({
+		collectionId: target.id,
+		userId,
+		isVisible: targetOption?.isVisible ?? true,
+		inAvailability: targetOption?.inAvailability ?? true,
+		isDefault: true,
+	}).onConflictDoUpdate({ target: calendarOptions.collectionId, set: { isDefault: true } }));
+	return { ok: true, statements };
+}
+
 /** Makes one calendar of this user the default. Clears every old default and writes the target in one batch. */
 export async function setDefaultCalendar(db: AppDatabase, userId: string, ref: string): Promise<CalendarActionResult> {
 	return withCalendarWriteLock(db, async () => {
@@ -777,10 +973,13 @@ export async function deleteCalendar(
 			await db.update(calendarEvents).set({ calendarId: destinationCalendarId, updatedAt: now }).where(and(eq(calendarEvents.userId, userId), inArray(calendarEvents.id, ids)));
 			moved += ids.length;
 		} else {
+			const gone = new Set(ids);
+			const pageDeleted = rows.filter((row) => gone.has(row.id)).map((row) => ({ id: row.id, title: row.title, attendees: row.attendees }));
+			// Side effects first: if the request dies after this, the rows remain and a retry repeats the idempotent work.
+			if (pageDeleted.length) await options.beforeDelete?.(pageDeleted);
 			await db.delete(calendarEvents).where(and(eq(calendarEvents.userId, userId), inArray(calendarEvents.id, ids)));
 			deleted += ids.length;
-			const gone = new Set(ids);
-			for (const row of rows) if (gone.has(row.id)) deletedEvents.push({ id: row.id, title: row.title, attendees: row.attendees });
+			deletedEvents.push(...pageDeleted);
 		}
 		processed += ids.length;
 	}
@@ -819,6 +1018,34 @@ export function finalDeleteCalendarStatements(db: AppDatabase, userId: string, t
 			noEvents(),
 			noDefault(),
 		)),
+	];
+}
+
+/** The most event rows one atomic calendar destroy may remove in a single request (JMAP and CalDAV share it). */
+export const MAX_CALENDAR_DESTROY_EVENTS = 5000;
+
+/**
+ * Statements that delete a further calendar with all its events in one batch: the guarded event delete by calendar
+ * membership (a concurrent default switch leaves both untouched), then the guarded calendar row delete. Callers
+ * check the bound and read the affected event rows for activity/meeting cleanup before running the batch.
+ */
+export function deleteCalendarWithEventsStatements(
+	db: AppDatabase,
+	userId: string,
+	target: Pick<Calendar, "id" | "isBase">,
+): unknown[] {
+	if (target.isBase) return [];
+	return [
+		db.delete(calendarEvents).where(and(
+			eq(calendarEvents.userId, userId),
+			calendarMembershipCondition(userId, target),
+			notExists(db.select({ one: calendarOptions.collectionId }).from(calendarOptions).where(and(
+				eq(calendarOptions.collectionId, target.id),
+				eq(calendarOptions.userId, userId),
+				eq(calendarOptions.isDefault, true),
+			)).limit(1)),
+		)),
+		...finalDeleteCalendarStatements(db, userId, target),
 	];
 }
 

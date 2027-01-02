@@ -8,7 +8,7 @@ import { authFetch } from "@/lib/auth/client";
 
 type Preview = {
 	action: "create" | "delete" | "update";
-	events: { id: string; title: string; repeats: boolean; startsAt: string }[];
+	events: { id: string; title: string; repeats: boolean; startsAt: string; calendar?: string }[];
 	changes: Record<string, unknown>[] | null;
 };
 
@@ -51,7 +51,7 @@ function CalendarReview() {
 		{preview && !done && <>
 			<p className="mt-4">{preview.action === "delete" ? t("agent.calendarReview.deleteIntro") : t("agent.calendarReview.updateIntro")}</p>
 			<ul className="mt-2 list-disc pl-6">
-				{preview.events.map((event) => <li key={event.id}>{event.title} · {new Date(event.startsAt).toLocaleString()}{event.repeats ? ` · ${t("agent.calendarReview.repeats")}` : ""}</li>)}
+				{preview.events.map((event) => <li key={event.id}>{event.title} · {new Date(event.startsAt).toLocaleString()}{event.repeats ? ` · ${t("agent.calendarReview.repeats")}` : ""}{event.calendar ? ` · ${event.calendar}` : ""}</li>)}
 			</ul>
 			{preview.changes && <pre className="mt-4 overflow-x-auto rounded bg-muted p-3 text-xs">{JSON.stringify(preview.changes, null, 2)}</pre>}
 			<div className="mt-6 flex gap-2">

@@ -76,7 +76,11 @@ export async function importCalendarBytes(bytes: Uint8Array, settings: CalendarR
 	const summary = emptySummary();
 	summary.events = split.eventCount;
 	addSplitLosses(summary, split);
-	const source = { name: settings.name, color: settings.color, ...(settings.googleAddress ? { googleAddress: settings.googleAddress } : {}) };
+	const source = {
+		name: settings.name, color: settings.color,
+		...(settings.googleAddress ? { googleAddress: settings.googleAddress } : {}),
+		...(settings.calendarId === null ? { newCalendar: true } : settings.calendarId !== undefined ? { calendarId: settings.calendarId } : {}),
+	};
 	const options = { reminders: settings.reminders, skipDeclined: settings.skipDeclined };
 	// Progress counts events (a series and its changes are several), not UIDs, so "events processed" is exact.
 	const total = split.groups.reduce((sum, group) => sum + countEvents(group), 0);

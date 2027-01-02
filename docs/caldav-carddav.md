@@ -29,7 +29,7 @@ The settings page shows all of these with a copy button next to each:
 | What | Address |
 |---|---|
 | Server address | `https://mail.example.com/dav/` |
-| Calendar (CalDAV) | `https://mail.example.com/dav/calendars/<your user id>/default/` |
+| Calendar (CalDAV) | `https://mail.example.com/dav/calendars/<your user id>/` (home set listing every calendar; the original calendar is also at `.../default/`) |
 | Contacts (CardDAV) | `https://mail.example.com/dav/addressbooks/<your user id>/default/` |
 | Username | your account email (it is ignored; the password identifies you) |
 | Password | the app password |
@@ -64,7 +64,10 @@ Add a CalDAV and a CardDAV account with the server address, your email and the a
 
 ## What syncs
 
-- **One calendar** named "Mailflare" on the device (renamable there) and **one address book**. Events appear in the Mailflare calendar, reminders, booking availability and the assistant tools.
+- **All your calendars** and **one address book**. Each calendar has its own name, colour and order. Phones can create a calendar (MKCALENDAR), rename it, change its colour and order, and delete a calendar that is neither the default one nor the original `default` calendar; deleting a further calendar deletes its events. Events appear in their calendar in Mailflare, reminders, booking availability (per calendar) and the assistant tools.
+- **Event colour:** an event with no colour of its own shows its calendar's colour. A phone can give an event its own colour with any CSS3 colour name or hex value in the iCalendar `COLOR` property. Mailflare shows an own colour as the nearest CSS3 name; sending that name back keeps the exact stored colour, and omitting `COLOR` on a later update keeps the event's own colour. Sending the calendar's own colour switches back to the calendar colour. Mailflare sends no event colour while the event uses its calendar's colour.
+- **Moving events:** a phone can move an event between your calendars (CalDAV MOVE, or PUT with the same UID into another calendar); its answers and occurrences move with it.
+- **Calendar deletion** from the phone is the same as deleting the calendar in Mailflare with its events, in one atomic step: no cancellation mail goes to guests. A calendar with more than 5000 events is refused with 507 before anything is deleted; empty it first. Deleting a calendar on the phone marks its events' video-meeting links cancelled but does not close video provider rooms, the same limit as JMAP calendar destroy (the web calendar delete closes them).
 - **Repeats:** every repeat rule a phone creates shows correctly in Mailflare and on every device. A rule Mailflare's editor cannot express (every 2 weeks, 2nd Tuesday, yearly) shows as "Custom repeat (set in another app)": title, time, place and guests stay editable, the rule is kept. Changing one occurrence on a phone shows that occurrence moved in Mailflare.
 - **Invitations** still waiting for an answer, and declined or cancelled events, are not on the device calendar.
 - **Contacts** added on the phone with an email address appear on the Contacts page and in composer suggestions; contacts you add in Mailflare appear on the phone. Contacts collected automatically from mail are not pushed to phones.
@@ -90,7 +93,13 @@ Imported contacts from the web app become plain vCard 3.0 cards with their phone
 
 Tasks and journals (VTODO, VJOURNAL, Apple Reminders) are not supported and are refused. Editing an event in Mailflare rewrites the properties Mailflare understands (title, time, place, repeat); everything else is kept.
 
-Limits: 5000 contacts and 20 MB of contacts per user, 50 MB of calendar data, 1 MB per event or card. A write past a limit is refused (507).
+Limits: 5000 contacts and 20 MB of contacts per user, 50 MB of calendar data, 1 MB per event or card, 50 calendars per person, 5000 events in one calendar that is deleted on the phone. A write past a limit is refused (507).
+
+### Accepted limits of moving events on the phone
+
+- A client that imports a copy of an event into a second calendar moves the event there instead of creating a second copy.
+- A MOVE to a name held by an event in a third calendar answers 409 and changes nothing; it never overwrites that other calendar's event.
+- A client that deletes the event first and then adds it to another calendar loses what only Mailflare knew about it: the invitation link, mailbox and colour.
 
 ## Workers Free plan
 

@@ -102,6 +102,12 @@ export async function currentSeq(env: Pick<CloudflareEnv, "DB">, collectionId: s
 	return newestSeq(env, collectionId, floor);
 }
 
+/** The collection's epoch and current position in one pass, without creating or reading its sync state twice. */
+export async function currentSyncState(env: Pick<CloudflareEnv, "DB">, collectionId: string): Promise<{ epoch: string; floor: number; seq: number }> {
+	const state = await ensureSyncState(env, collectionId);
+	return { ...state, seq: await newestSeq(env, collectionId, state.floor) };
+}
+
 /** `name` is what a destroyed resource was served under (null for a native event, whose name is derived from its id). */
 export type DavChange = { objectKey: string; type: "created" | "updated" | "destroyed"; name: string | null };
 export type DavChanges = { changes: DavChange[]; hasMore: boolean; seq: number };
@@ -114,19 +120,30 @@ export type DavChanges = { changes: DavChange[]; hasMore: boolean; seq: number }
  * continue from), or the token's own when nothing changed.
  */
 export async function changesSince(env: Pick<CloudflareEnv, "DB">, collectionId: string, token: string): Promise<DavChanges | "invalid"> {
+	return changesSinceInStream(env, collectionId, collectionId, token);
+}
+
+/**
+ * Changes after `token` for one calendar of a shared change stream. The token names the calendar id, while the
+ * epoch, pruning floor, log rows and positions all belong to `streamId` (`cal:<userId>`), so every calendar of a
+ * user shares one stream and one sync position.
+ */
+export async function changesSinceInStream(env: Pick<CloudflareEnv, "DB">, streamId: string, collectionId: string, token: string): Promise<DavChanges | "invalid"> {
 	const parsed = parseSyncToken(token);
 	if (!parsed || parsed.collectionId !== collectionId) return "invalid";
-	const state = await ensureSyncState(env, collectionId);
+	const state = await ensureSyncState(env, streamId);
 	if (parsed.epoch !== state.epoch || parsed.seq < state.floor) return "invalid";
+	const configured = typeof env === "object" && env !== null && "DAV_SYNC_PAGE_SIZE" in env ? env.DAV_SYNC_PAGE_SIZE : undefined;
+	const pageSize = typeof configured === "number" && Number.isInteger(configured) && configured >= 1 && configured < MAX_SYNC_CHANGES ? configured : MAX_SYNC_CHANGES;
 	const rows = await getDb(env)
 		.select({ seq: davChanges.seq, objectKey: davChanges.objectKey, type: davChanges.changeType, name: davChanges.resourceName })
 		.from(davChanges)
-		.where(and(eq(davChanges.collectionId, collectionId), gt(davChanges.seq, parsed.seq)))
+		.where(and(eq(davChanges.collectionId, streamId), gt(davChanges.seq, parsed.seq)))
 		.orderBy(asc(davChanges.seq))
-		.limit(MAX_SYNC_CHANGES + 1);
-	if (!rows.length && parsed.seq > (await newestSeq(env, collectionId, state.floor))) return "invalid";
-	const hasMore = rows.length > MAX_SYNC_CHANGES;
-	const page = hasMore ? rows.slice(0, MAX_SYNC_CHANGES) : rows;
+		.limit(pageSize + 1);
+	if (!rows.length && parsed.seq > (await newestSeq(env, streamId, state.floor))) return "invalid";
+	const hasMore = rows.length > pageSize;
+	const page = hasMore ? rows.slice(0, pageSize) : rows;
 	const latest = new Map<string, DavChange>();
 	for (const row of page) latest.set(row.objectKey, { objectKey: row.objectKey, type: row.type, name: row.name ?? null });
 	return {

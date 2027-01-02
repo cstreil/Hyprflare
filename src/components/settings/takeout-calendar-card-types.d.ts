@@ -5,6 +5,8 @@ export type CalendarRowState = {
 	included: boolean;
 	color: string;
 	googleAddress: string;
+	/** Target calendar id, "__new" for a calendar made from the file, or "" before the calendar list loaded. */
+	target: string;
 };
 
 export type CalendarRunProgress = {

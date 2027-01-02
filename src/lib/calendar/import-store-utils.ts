@@ -89,7 +89,7 @@ export const MAX_GROUP_CHARS = 512 * 1024;
 /** Rows one request may insert; a UID with many overrides counts each. */
 export const MAX_REQUEST_EVENTS = 1000;
 
-export type CalendarImportBody = { name: string; color?: string; googleAddress?: string; reminders: boolean; skipDeclined: boolean; groups: string[] };
+export type CalendarImportBody = { name: string; color?: string; googleAddress?: string; reminders: boolean; skipDeclined: boolean; groups: string[]; calendarId?: string; newCalendar?: boolean };
 
 /** Checks the untrusted JSON body of POST /api/import/calendar. */
 export function readCalendarImportBody(body: unknown): { value: CalendarImportBody; error?: undefined } | { error: string; value?: undefined } {
@@ -104,6 +104,11 @@ export function readCalendarImportBody(body: unknown): { value: CalendarImportBo
 	if (!Array.isArray(groups) || groups.length < 1 || groups.length > MAX_REQUEST_GROUPS) return { error: `Send 1 to ${MAX_REQUEST_GROUPS} events per request` };
 	if (groups.some((group) => typeof group !== "string" || group.length > MAX_GROUP_CHARS)) return { error: "Invalid or oversized event" };
 	const address = typeof source.googleAddress === "string" ? source.googleAddress.trim().toLowerCase() : "";
+	if (source.calendarId !== undefined && (typeof source.calendarId !== "string" || !source.calendarId.trim())) return { error: "Invalid calendar" };
+	if (source.newCalendar !== undefined && typeof source.newCalendar !== "boolean") return { error: "Invalid calendar" };
+	const calendarId = typeof source.calendarId === "string" ? source.calendarId.trim() : undefined;
+	const newCalendar = source.newCalendar === true;
+	if (calendarId && newCalendar) return { error: "Choose a calendar or a new one, not both" };
 	return {
 		value: {
 			name: source.name,
@@ -112,6 +117,8 @@ export function readCalendarImportBody(body: unknown): { value: CalendarImportBo
 			reminders: options.reminders !== false,
 			skipDeclined: options.skipDeclined !== false,
 			groups: groups as string[],
+			...(calendarId ? { calendarId } : {}),
+			...(newCalendar ? { newCalendar: true } : {}),
 		},
 	};
 }

@@ -29,7 +29,8 @@ Accepted files:
 
 ## Calendar
 
-- Each Google calendar becomes a **color**. Calendar names are not kept.
+- Each file can go into its own **new calendar** named and coloured after the file, or into an existing calendar you pick. Events show the target calendar's colour in both cases. A new calendar that receives no event (for example because all events already exist) is removed again; file names longer than 255 bytes are shortened at a character boundary.
+- Re-importing the same file reuses the calendar with the same name instead of making another one.
 - Your address is removed from guest lists, and declined events are skipped (turn off **Skip events you declined**).
 - **Import reminders** keeps the smallest reminder before the start.
 - No emails or invitations are ever sent.

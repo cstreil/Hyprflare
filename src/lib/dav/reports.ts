@@ -1,6 +1,6 @@
 import { davArea } from "./area";
-import { changesSince, currentSeq, ensureSyncState, etagSeqs, formatSyncToken } from "./changes";
-import { collectionIdFor, collectionPath, etagOf, listMembers, memberResponse, type Area, type DavContext, type Member } from "./collections";
+import { CALENDAR_TOMBSTONE_PREFIX, changesSinceInStream, currentSyncState, ensureSyncState, etagSeqs, formatSyncToken, isCalendarCollectionKey, isCalendarObjectKey, isCalendarTombstoneKey, type DavChange } from "./changes";
+import { collectionIdOf, collectionPathFor, etagOf, listMembers, memberResponse, streamIdOf, type Area, type DavContext, type Member } from "./collections";
 import { inChunks, NS, precondition, streamMultistatus, text, wantedProps } from "./common";
 import type { DavElement } from "./xml";
 import type { DavResponse } from "./xml-writer";
@@ -24,7 +24,7 @@ export function memberNameFromHref(raw: string, area: Area, ctx: DavContext): st
 	} catch {
 		return null;
 	}
-	const base = collectionPath(area, ctx.userId);
+	const base = collectionPathFor(area, ctx);
 	// Same host, any scheme: behind a TLS proxy the request URL may say http while the client addresses https.
 	if (url.host !== new URL(ctx.origin).host || !url.pathname.startsWith(base)) return null;
 	let name: string;
@@ -45,7 +45,7 @@ function unsupportedData(wanted: DavElement | undefined, area: Area): boolean {
 	return adapter.unsupportedData(data);
 }
 
-const notFound = (area: Area, ctx: DavContext, name: string): DavResponse => ({ href: collectionPath(area, ctx.userId) + name, status: 404 });
+const notFound = (area: Area, ctx: DavContext, name: string): DavResponse => ({ href: collectionPathFor(area, ctx) + name, status: 404 });
 
 export const invalidFilter = (area: Area) => precondition(403, "valid-filter", davArea(area).dataPrecondition.prefix);
 export const unsupportedFilter = (area: Area) => precondition(403, "supported-filter", davArea(area).dataPrecondition.prefix);
@@ -74,7 +74,7 @@ async function multiget(area: Area, ctx: DavContext, root: DavElement, wanted: D
 	}
 	// Hrefs that are not this user's resources, are not there or are hidden all look the same: a 404 of their own.
 	const trailer = () => [...requested.filter((name) => !found.has(name)).map((name) => notFound(area, ctx, name)), ...invalid.map((href): DavResponse => ({ href, status: 404 }))];
-	return streamMultistatus(chunks(), { href: collectionPath(area, ctx.userId), trailer });
+	return streamMultistatus(chunks(), { href: collectionPathFor(area, ctx), trailer });
 }
 
 async function syncCollection(area: Area, ctx: DavContext, root: DavElement, wanted: DavElement | undefined): Promise<Response> {
@@ -84,15 +84,15 @@ async function syncCollection(area: Area, ctx: DavContext, root: DavElement, wan
 	const tokenElement = children(root, NS.dav, "sync-token")[0];
 	if (!tokenElement || !wanted || wanted.name !== "prop") return text(400, "sync-token and prop are required");
 	const token = tokenElement.text.trim();
-	const cid = collectionIdFor(area, ctx.userId);
-	const path = collectionPath(area, ctx.userId);
+	const cid = collectionIdOf(area, ctx);
+	const stream = streamIdOf(area, ctx.userId);
+	const path = collectionPathFor(area, ctx);
 	const lightWanted = wanted;
 	const live = (member: Omit<Member, "body">) => memberResponse(area, ctx, member, lightWanted);
 
 	if (!token) {
 		// First sync: the position is read before the listing, so a change made meanwhile is reported again next time.
-		const { epoch } = await ensureSyncState(ctx.env, cid);
-		const seq = await currentSeq(ctx.env, cid);
+		const { epoch, seq } = await currentSyncState(ctx.env, stream);
 		const members = await listMembers(area, ctx);
 		if (members === "truncated") return precondition(507, "number-of-matches-within-limits");
 		const pages = (async function* (): AsyncGenerator<DavResponse[]> {
@@ -100,24 +100,68 @@ async function syncCollection(area: Area, ctx: DavContext, root: DavElement, wan
 		})();
 		return streamMultistatus(pages, { href: path, syncToken: formatSyncToken(ctx.origin, cid, epoch, seq) });
 	}
-	const result = await changesSince(ctx.env, cid, token);
+	const result = await changesSinceInStream(ctx.env, stream, cid, token);
 	if (result === "invalid") return precondition(403, "valid-sync-token");
-	const keys = result.changes.map((change) => change.objectKey);
 	const adapter = davArea(area);
-	const names = await adapter.liveNames(ctx.env, ctx.userId, keys);
-	const seqs = await etagSeqs(ctx.env, cid, [...names.keys()]);
+	const calendarArea = area === "calendars";
+	type Entry = { change: (typeof result.changes)[number]; kind: "event" | "tombstone" };
+	const entries: Entry[] = [];
+	for (const change of result.changes) {
+		if (calendarArea) {
+			// Collection rows and notification rows are not resources of a calendar; a move tombstone is a 404 for its old name.
+			if (isCalendarCollectionKey(stream, change.objectKey) || change.objectKey.startsWith("ntf_")) continue;
+			if (isCalendarTombstoneKey(change.objectKey)) {
+				entries.push({ change, kind: "tombstone" });
+				continue;
+			}
+			if (!isCalendarObjectKey(stream, change.objectKey)) continue;
+		}
+		entries.push({ change, kind: "event" });
+	}
+	const eventKeys = entries.filter((entry) => entry.kind === "event").map((entry) => entry.change.objectKey);
+	const names = await adapter.liveNames(ctx.env, ctx.userId, eventKeys, calendarArea ? ctx.calendar : undefined);
+	const seqs = await etagSeqs(ctx.env, stream, [...names.keys()]);
 	const suffix = adapter.suffix;
 	// Gone or hidden: a destroyed resource carries the name it had in the change log, a hidden one still has its row.
-	const gone = result.changes.filter((change) => !names.has(change.objectKey));
-	const hidden = await adapter.hiddenNames(ctx.env, ctx.userId, gone.filter((change) => change.type !== "destroyed").map((change) => change.objectKey));
+	const gone = entries.filter((entry) => entry.kind === "event" && !names.has(entry.change.objectKey)).map((entry) => entry.change);
+	const hidden = await adapter.hiddenNames(ctx.env, ctx.userId, gone.filter((change) => change.type !== "destroyed").map((change) => change.objectKey), calendarArea ? ctx.calendar : undefined);
 	const nameOfGone = new Map(gone.map((change) => [change.objectKey, change.name ?? hidden.get(change.objectKey) ?? `${change.objectKey}${suffix}`]));
-	const responses: DavResponse[] = [];
-	for (const key of keys) {
-		const row = names.get(key);
-		if (row) responses.push(await live({ name: row.name, etag: etagOf(seqs, key, row.updatedAt), lastModified: row.updatedAt, contentType: adapter.contentType }));
-		else responses.push({ href: path + nameOfGone.get(key)!, status: 404 });
+	const tombstoneName = (change: DavChange) => change.name ?? change.objectKey.slice(CALENDAR_TOMBSTONE_PREFIX.length);
+	const goneCandidates = new Set<string>();
+	for (const entry of entries) {
+		if (entry.kind === "tombstone") goneCandidates.add(tombstoneName(entry.change));
+		else if (!names.has(entry.change.objectKey)) goneCandidates.add(nameOfGone.get(entry.change.objectKey)!);
 	}
-	const { epoch } = await ensureSyncState(ctx.env, cid);
+	const liveCurrently = goneCandidates.size && adapter.liveNamed
+		? await adapter.liveNamed(ctx.env, ctx.userId, calendarArea ? ctx.calendar : undefined, [...goneCandidates])
+		: new Set<string>();
+	const liveInAnswer = new Set([...names.values()].map((row) => path + row.name));
+	const goneResponses: DavResponse[] = [];
+	const presentResponses: DavResponse[] = [];
+	const seenGone = new Set<string>();
+	for (const entry of entries) {
+		const { change } = entry;
+		if (entry.kind === "tombstone") {
+			const name = tombstoneName(change);
+			const href = path + name;
+			if (liveCurrently.has(name) || liveInAnswer.has(href) || seenGone.has(href)) continue;
+			seenGone.add(href);
+			goneResponses.push({ href, status: 404 });
+			continue;
+		}
+		const row = names.get(change.objectKey);
+		if (row) {
+			presentResponses.push(await live({ name: row.name, etag: etagOf(seqs, change.objectKey, row.updatedAt), lastModified: row.updatedAt, contentType: adapter.contentType }));
+			continue;
+		}
+		const name = nameOfGone.get(change.objectKey)!;
+		const href = path + name;
+		if (liveCurrently.has(name) || liveInAnswer.has(href) || seenGone.has(href)) continue;
+		seenGone.add(href);
+		goneResponses.push({ href, status: 404 });
+	}
+	const responses: DavResponse[] = [...goneResponses, ...presentResponses];
+	const { epoch } = await ensureSyncState(ctx.env, stream);
 	const trailer = () => (result.hasMore ? [{ href: path, status: 507, error: "<D:number-of-matches-within-limits/>" }] : []);
 	return streamMultistatus(inChunks(responses, 90, (chunk) => chunk), { href: path, trailer, syncToken: formatSyncToken(ctx.origin, cid, epoch, result.seq) });
 }

@@ -234,3 +234,46 @@ test("MySQL: migration files define the same columns, tables and triggers; runs 
 		await connection.end();
 	}
 });
+
+const ownedCalendarTables = JSON.parse(readFileSync(join(root, "extensions/plugin-app-calendar/package.json"), "utf8")).mailflare.tables;
+const laterMigrations = (dialect) => readdirSync(calendarMigrations(dialect)).filter((name) => name.endsWith(".sql") && !name.startsWith("0000")).sort().map((name) => name.slice(0, -4));
+
+test("SQLite: address books and calendars stay writable after the Calendar app's data is removed", async (t) => {
+	const { env } = await newDatabase(t, "");
+	const sqlite = env.DB.db;
+	seedSqlite(sqlite);
+	for (const name of laterMigrations("sqlite")) for (const statement of statements(sqlFile("sqlite", name))) sqlite.exec(statement);
+	assert.equal((await app.dropOwnedTables(env.DB, ownedCalendarTables)).failed.size, 0);
+	for (const [id, kind] of [["card:u1", "addressbook"], ["cal:u1", "calendar"]]) {
+		sqlite.prepare("INSERT INTO dav_collections (id, user_id, kind, color, created_at, updated_at) VALUES (?, 'u1', ?, '#112233ff', 1, 1)").run(id, kind);
+		sqlite.prepare("UPDATE dav_collections SET display_name = 'Renamed', color = '#445566ff' WHERE id = ?").run(id);
+	}
+	assert.equal(sqlite.prepare("SELECT count(*) AS n FROM dav_collections WHERE display_name = 'Renamed'").get().n, 2);
+});
+
+test("PostgreSQL: address books and calendars stay writable after the Calendar app's data is removed", async (context) => {
+	let PGlite;
+	try {
+		({ PGlite } = await import("@electric-sql/pglite"));
+	} catch {
+		context.skip("PGlite is not installed");
+		return;
+	}
+	const pg = new PGlite();
+	try {
+		for (const file of readdirSync(join(root, "drizzle/migrations-pg")).filter((name) => name.endsWith(".sql")).sort()) {
+			for (const statement of splitStatements(readFileSync(join(root, "drizzle/migrations-pg", file), "utf8"))) await pg.exec(statement);
+		}
+		for (const name of laterMigrations("pg")) for (const statement of statements(sqlFile("pg", name))) await pg.exec(statement);
+		await pg.exec("INSERT INTO users (id, email, password_hash, name, role, time_zone, created_at) VALUES ('u1', 'one@example.test', 'h', 'One', 'user', 'Europe/Berlin', 1)");
+		const db = { config: { dialect: "postgres" }, createDrizzle() {}, prepare: (sql) => ({ run: () => pg.exec(sql) }) };
+		assert.equal((await app.dropOwnedTables(db, ownedCalendarTables)).failed.size, 0);
+		for (const [id, kind] of [["card:u1", "addressbook"], ["cal:u1", "calendar"]]) {
+			await pg.query("INSERT INTO dav_collections (id, user_id, kind, color, created_at, updated_at) VALUES ($1, 'u1', $2, '#112233ff', 1, 1)", [id, kind]);
+			await pg.query("UPDATE dav_collections SET display_name = 'Renamed', color = '#445566ff' WHERE id = $1", [id]);
+		}
+		assert.equal((await pg.query("SELECT count(*)::int AS n FROM dav_collections WHERE display_name = 'Renamed'")).rows[0].n, 2);
+	} finally {
+		await pg.close();
+	}
+});

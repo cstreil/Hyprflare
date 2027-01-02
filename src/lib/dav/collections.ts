@@ -2,20 +2,37 @@ import { eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { davCollections } from "@/db/schema";
 import { davArea } from "./area";
-import { ensureSyncState, etagFromSeq, formatSyncToken, currentSeq, addressBookCollectionId, calendarCollectionId } from "./changes";
+import { BASE_CALENDAR_SLUG, ensureSyncState, etagFromSeq, formatSyncToken, currentSeq, addressBookCollectionId, calendarCollectionId, calendarStreamId } from "./changes";
+import type { Calendar } from "@/lib/calendar/calendars";
 import { collection, el, href, MAX_LISTED, NS, precondition, selectProps, streamMultistatus, XML_HEADERS, type ListedRow, type Property } from "./common";
 import type { DavElement } from "./xml";
 import { escapeXml, multistatus, type DavResponse } from "./xml-writer";
 
 export type Area = "calendars" | "addressbooks";
-export type DavContext = { env: CloudflareEnv; userId: string; email: string; name: string; timeZone: string | null; origin: string; request?: Request };
+export type DavContext = {
+	env: CloudflareEnv;
+	userId: string;
+	email: string;
+	name: string;
+	timeZone: string | null;
+	origin: string;
+	request?: Request;
+	/** The calendar a `calendars` request addresses; absent for address books and callers of the one collection. */
+	calendar?: Calendar;
+};
 
-export const collectionPath = (area: Area, userId: string) => `/dav/${area}/${userId}/default/`;
+export const collectionPath = (area: Area, userId: string, slug = BASE_CALENDAR_SLUG) => `/dav/${area}/${userId}/${slug}/`;
+export const collectionPathFor = (area: Area, ctx: DavContext) => collectionPath(area, ctx.userId, area === "calendars" ? ctx.calendar?.slug ?? BASE_CALENDAR_SLUG : BASE_CALENDAR_SLUG);
 export const collectionIdFor = (area: Area, userId: string) => (area === "calendars" ? calendarCollectionId(userId) : addressBookCollectionId(userId));
+/** Collection id whose sync token this request carries: the addressed calendar or the address book. */
+export const collectionIdOf = (area: Area, ctx: DavContext) => (area === "calendars" ? ctx.calendar?.id ?? calendarCollectionId(ctx.userId) : addressBookCollectionId(ctx.userId));
+/** Change stream holding this area's epoch, floor, log rows and positions; all calendars of a user share one. */
+export const streamIdOf = (area: Area, userId: string) => (area === "calendars" ? calendarStreamId(userId) : addressBookCollectionId(userId));
 
 const RESOURCE_LIMIT = 1_048_576;
-// PROPPATCH is not served, so write-properties is not claimed.
+// PROPPATCH is served on calendars, so they claim write-properties; address books do not.
 const PRIVILEGES = ["read", "write", "write-content", "bind", "unbind", "read-current-user-privilege-set"];
+const CALENDAR_PRIVILEGES = [...PRIVILEGES, "write-properties"];
 
 /** A resource as the report and PROPFIND code sees it: what the live properties need, with the body produced on demand. */
 export type Member = { name: string; etag: string; lastModified: Date; contentType: string; /** Known without the body (a stored card), so the length is cheap. */ size?: number; body?: () => string };
@@ -52,18 +69,19 @@ export function memberProperties(area: Area, member: Member): Property[] {
 	return props;
 }
 
-export const memberResponse = (area: Area, ctx: DavContext, member: Member, wanted: DavElement | undefined) => selectProps(wanted, { href: collectionPath(area, ctx.userId) + member.name, props: memberProperties(area, member) });
+export const memberResponse = (area: Area, ctx: DavContext, member: Member, wanted: DavElement | undefined) => selectProps(wanted, { href: collectionPathFor(area, ctx) + member.name, props: memberProperties(area, member) });
 
-const privilegeSet = () => el(NS.dav, "current-user-privilege-set", PRIVILEGES.map((name) => `<D:privilege><D:${name}/></D:privilege>`).join(""));
+const privilegeSet = (area: Area) => el(NS.dav, "current-user-privilege-set", (area === "calendars" ? CALENDAR_PRIVILEGES : PRIVILEGES).map((name) => `<D:privilege><D:${name}/></D:privilege>`).join(""));
 
 /** Live properties of the calendar or address book collection. The expensive ones (stored settings, sync position) are read once and only when asked for. */
 export function collectionProperties(area: Area, ctx: DavContext): Property[] {
-	const cid = collectionIdFor(area, ctx.userId);
+	const cid = collectionIdOf(area, ctx);
+	const stream = streamIdOf(area, ctx.userId);
 	const settings = once(async () => (await getDb(ctx.env).select().from(davCollections).where(eq(davCollections.id, cid)).limit(1))[0]);
 	const token = once(async () => {
 		// The epoch is read first so a fresh collection gets its state row before the position is taken.
-		const { epoch } = await ensureSyncState(ctx.env, cid);
-		return formatSyncToken(ctx.origin, cid, epoch, await currentSeq(ctx.env, cid));
+		const { epoch } = await ensureSyncState(ctx.env, stream);
+		return formatSyncToken(ctx.origin, cid, epoch, await currentSeq(ctx.env, stream));
 	});
 	const principal = `/dav/principals/${ctx.userId}/`;
 	const calendar = area === "calendars";
@@ -72,7 +90,7 @@ export function collectionProperties(area: Area, ctx: DavContext): Property[] {
 		{ ns: NS.dav, name: "displayname", value: async () => el(NS.dav, "displayname", escapeXml((await settings())?.displayName || (calendar ? "Mailflare" : "Contacts"))) },
 		{ ns: NS.dav, name: "owner", value: () => el(NS.dav, "owner", href(principal)) },
 		{ ns: NS.dav, name: "current-user-principal", value: () => el(NS.dav, "current-user-principal", href(principal)) },
-		{ ns: NS.dav, name: "current-user-privilege-set", value: privilegeSet },
+		{ ns: NS.dav, name: "current-user-privilege-set", value: () => privilegeSet(area) },
 		{ ns: NS.dav, name: "supported-report-set", value: () => el(NS.dav, "supported-report-set", davArea(area).supportedReports.map((report) => `<D:supported-report><D:report>${report}</D:report></D:supported-report>`).join("")) },
 		{ ns: NS.dav, name: "sync-token", value: async () => el(NS.dav, "sync-token", escapeXml(await token())) },
 		{ ns: NS.cs, name: "getctag", value: async () => el(NS.cs, "getctag", escapeXml(await token())) },
@@ -98,7 +116,7 @@ export async function listMembers(area: Area, ctx: DavContext): Promise<AsyncGen
 
 /** PROPFIND on the collection itself and, at depth 1, on every member, streamed. */
 export async function propfindCollection(area: Area, ctx: DavContext, wanted: DavElement | undefined, depth: "0" | "1"): Promise<Response> {
-	const path = collectionPath(area, ctx.userId);
+	const path = collectionPathFor(area, ctx);
 	const self = await selectProps(wanted, { href: path, props: collectionProperties(area, ctx) });
 	if (depth === "0") return new Response(multistatus([self]), { status: 207, headers: XML_HEADERS });
 	const members = await listMembers(area, ctx);

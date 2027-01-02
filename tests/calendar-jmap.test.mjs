@@ -29,6 +29,7 @@ const { app, newDatabase } = await loadApp("calendar-jmap", `
 	export { expandEvent } from "./src/lib/calendar/rrule.ts";
 	export { PATCH as timeZonePatch } from "./src/app/api/settings/time-zone/route.ts";
 	export { POST as invitePost } from "./extensions/plugin-app-email/src/routes/messages/[messageId]/invite/route.ts";
+	export { calendarRowsHash } from "./src/lib/calendar/uid.ts";
 `, {
 	mocks: {
 		"@/lib/cloudflare": "export const getEnv = () => globalThis.__jmapEnv;",
@@ -44,7 +45,7 @@ const { app, newDatabase } = await loadApp("calendar-jmap", `
 		"@mailflare/plugin-sdk/host/lib/apps/gate": "export const appGate = (_id, handler) => handler;",
 		"@mailflare/plugin-sdk/host/lib/push/server": "export const sendPushContent = async (_env, _users, payload) => { (globalThis.__jmapPush ??= []).push(payload); };",
 		"@mailflare/plugin-sdk/host/lib/email/send": "export const sendEmail = async (...args) => { (globalThis.__jmapMails ??= []).push(args); return { id: 'sent' }; };",
-		"@mailflare/plugin-sdk/host/lib/activity/record": "export const recordActivity = async () => {}; export const recordActivities = async () => {}; export const isActivityOn = async () => false; export const recordAccessDenied = async () => {}; export const markForwardDraft = async () => {}; export const recordForwardSent = async () => {}; export const recordEditSession = async () => {};",
+		"@mailflare/plugin-sdk/host/lib/activity/record": "export const recordActivity = async () => {}; export const recordActivities = async (_env, inputs) => { (globalThis.__jmapActivities ??= []).push(...inputs); }; export const isActivityOn = async () => false; export const recordAccessDenied = async () => {}; export const markForwardDraft = async () => {}; export const recordForwardSent = async () => {}; export const recordEditSession = async () => {};",
 		"@/lib/activity/outside": "export const recordOutsideInvitation = async () => {};",
 		"@mailflare/plugin-sdk/host/lib/meetings/service": `
 			export class MeetingError extends Error { constructor(message, code) { super(message); this.code = code; } }
@@ -76,8 +77,10 @@ const USER_SEED = `
 `;
 const appMigration = (name) => readFileSync(join(root, `extensions/plugin-app-calendar/migrations/sqlite/${name}.sql`), "utf8")
 	.split("--> statement-breakpoint").map((part) => part.trim()).filter(Boolean);
-function upgrade(sqlite) {
-	for (const name of ["0001_jmap_calendar", "0002_calendar_changelog", "0003_calendar_occurrence_messages", "0004_calendar_itip_outbox"]) for (const statement of appMigration(name)) sqlite.exec(statement);
+function upgrade(sqlite, multiple = false) {
+	const names = ["0001_jmap_calendar", "0002_calendar_changelog", "0003_calendar_occurrence_messages", "0004_calendar_itip_outbox"];
+	if (multiple) names.push("0005_multiple_calendars");
+	for (const name of names) for (const statement of appMigration(name)) sqlite.exec(statement);
 }
 const ics = (...lines) => `${lines.join("\r\n")}\r\n`;
 
@@ -182,9 +185,9 @@ function injectAfterDavChangeRows(env, inject) {
 	return { env: { ...env, DB }, injected: () => fired };
 }
 
-async function fixture(t, { migrate = true, appOff = false, calendarEnabled = true } = {}) {
+async function fixture(t, { migrate = true, appOff = false, calendarEnabled = true, multiple = false } = {}) {
 	const created = await newDatabase(t, "");
-	if (migrate) upgrade(created.sqlite);
+	if (migrate) upgrade(created.sqlite, multiple);
 	created.sqlite.exec(USER_SEED);
 	if (!calendarEnabled) created.sqlite.prepare("UPDATE users SET calendar_enabled = 0 WHERE id = 'u1'").run();
 	if (appOff) created.sqlite.prepare("INSERT INTO plugin_states (plugin_id, enabled, updated_at) VALUES ('app-calendar', 0, 1)").run();
@@ -2735,6 +2738,1233 @@ test("CalendarEvent/set without ifInState refuses a row changed between read and
 	const [tag, error] = response.methodResponses[0];
 	assert.equal(tag, "error", JSON.stringify(response));
 	assert.equal(error.type, "stateMismatch", JSON.stringify(error));
-	assert.equal((await readEvent(f, id, ["id", "title", "sequence"])).title, "Concurrent winner");
-	assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM calendar_itip_outbox").get().n, 0, "no mail for the refused batch");
+		assert.equal((await readEvent(f, id, ["id", "title", "sequence"])).title, "Concurrent winner");
+		assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM calendar_itip_outbox").get().n, 0, "no mail for the refused batch");
+});
+
+async function createCalendar(f, props, extra = {}) {
+	const result = await call(f, "Calendar/set", { create: { c: props }, ...extra });
+	assert.ok(result.created?.c, JSON.stringify(result));
+	return result.created.c;
+}
+
+test("multiple calendars: Calendar get, changes, set, creation references, defaults, rights and destroy", async (t) => {
+	const f = await fixture(t, { multiple: true });
+	const sessionBefore = await session(f);
+	assert.equal(sessionBefore.accounts.u1.accountCapabilities["urn:ietf:params:jmap:calendars"].mayCreateCalendar, true);
+	const state0 = (await call(f, "Calendar/get", {})).state;
+	const initial = await call(f, "Calendar/get", {});
+	assert.equal(initial.list.length, 1);
+	assert.equal(initial.list[0].id, "cal-u1");
+	assert.equal(initial.list[0].isDefault, true);
+	assert.equal(initial.list[0].myRights.mayDelete, false);
+
+	const created = await call(f, "Calendar/set", {
+		ifInState: state0,
+		create: { work: { name: "Work", description: "Team", color: "#ff0000", sortOrder: 3, isVisible: false, includeInAvailability: "none" } },
+	});
+	const work = created.created.work;
+	assert.equal(work.id, "cal-work");
+	assert.equal(work.name, "Work");
+	assert.equal(work.description, "Team");
+	assert.equal(work.color, "#ff0000");
+	assert.equal(work.sortOrder, 3);
+	assert.equal(work.isVisible, false);
+	assert.equal(work.includeInAvailability, "none");
+	assert.equal(work.isDefault, false);
+	assert.equal(work.myRights.mayDelete, true);
+	assert.equal(created.updated, undefined);
+	const afterCreate = await call(f, "Calendar/changes", { sinceState: state0 });
+	assert.deepEqual(afterCreate.created, ["cal-work"]);
+
+	const list = await call(f, "Calendar/get", {});
+	assert.deepEqual(list.list.map((item) => item.id).sort(), ["cal-u1", "cal-work"]);
+	const workObject = list.list.find((item) => item.id === "cal-work");
+	assert.equal(workObject.isVisible, false);
+	assert.equal(workObject.includeInAvailability, "none");
+	const baseObject = list.list.find((item) => item.id === "cal-u1");
+	assert.equal(baseObject.myRights.mayDelete, false);
+
+	const createdRefs = await api(f, [[
+		"Calendar/set",
+		{ accountId: "u1", create: { direct: { name: "Direct default" } }, onSuccessSetIsDefault: "#direct" },
+		"c-ref",
+	]], USING);
+	const direct = createdRefs.methodResponses[0][1];
+	assert.equal(direct.created.direct.isDefault, true, JSON.stringify(direct));
+	assert.equal(direct.created.direct.myRights.mayDelete, false);
+	const afterDirect = await call(f, "Calendar/get", {});
+	assert.equal(afterDirect.list.find((item) => item.id === direct.created.direct.id).isDefault, true);
+	assert.equal(afterDirect.list.find((item) => item.id === "cal-u1").isDefault, false);
+	assert.equal(afterDirect.list.find((item) => item.id === direct.created.direct.id).myRights.mayDelete, false);
+	const restoredDefault = await call(f, "Calendar/set", { onSuccessSetIsDefault: "cal-u1" });
+	assert.equal(restoredDefault.updated["cal-u1"].isDefault, true);
+
+	// onSuccessSetIsDefault switches only when nothing failed and silently ignores unknown or forbidden targets.
+	const failedCreate = await call(f, "Calendar/set", { create: { bad: { name: "" } }, onSuccessSetIsDefault: "cal-work" });
+	assert.equal(failedCreate.notCreated.bad.type, "invalidProperties");
+	assert.equal((await call(f, "Calendar/get", { ids: ["cal-u1", "cal-work"] })).list.find((item) => item.id === "cal-u1").isDefault, true, "a failed create skips the default switch");
+	const failedUpdate = await call(f, "Calendar/set", { update: { "cal-work": { isDefault: true } }, onSuccessSetIsDefault: "cal-work" });
+	assert.equal(failedUpdate.notUpdated["cal-work"].type, "invalidProperties");
+	assert.equal((await call(f, "Calendar/get", { ids: ["cal-u1", "cal-work"] })).list.find((item) => item.id === "cal-u1").isDefault, true, "a failed update skips the default switch");
+	const failedDestroy = await call(f, "Calendar/set", { destroy: ["cal-u1"], onSuccessSetIsDefault: "cal-work" });
+	assert.equal(failedDestroy.notDestroyed["cal-u1"].type, "forbidden");
+	assert.equal((await call(f, "Calendar/get", { ids: ["cal-u1", "cal-work"] })).list.find((item) => item.id === "cal-u1").isDefault, true, "a failed destroy skips the default switch");
+	const unknownDefault = await call(f, "Calendar/set", { onSuccessSetIsDefault: "cal-nope" });
+	assert.equal(unknownDefault.error, undefined, JSON.stringify(unknownDefault));
+	assert.equal(unknownDefault.updated, undefined);
+	assert.equal((await call(f, "Calendar/get", { ids: ["cal-u1"] })).list[0].isDefault, true, "an unknown target is ignored silently");
+
+	// A Calendar created in an earlier call of the same request is usable as a CalendarEvent calendarIds reference.
+	const chain = await api(f, [
+		["Calendar/set", { accountId: "u1", create: { chain: { name: "Chain" } } }, "c-chain"],
+		["CalendarEvent/set", {
+			accountId: "u1",
+			create: { e: baseEvent({ calendarIds: { "#chain": true }, uid: "chain@example.test" }) },
+		}, "c-event"],
+	], USING);
+	const chainId = chain.methodResponses[0][1].created.chain.id;
+	assert.equal(chainId, "cal-chain");
+	const chainEvent = chain.methodResponses[1][1].created.e;
+	assert.ok(chainEvent, JSON.stringify(chain));
+	const chainRead = await call(f, "CalendarEvent/get", { ids: [chainEvent.id] });
+	assert.deepEqual(chainRead.list[0].calendarIds, { "cal-chain": true });
+
+	// A calendar created in this call can be updated through its creation reference in the same batch.
+	const inlineUpdate = await call(f, "Calendar/set", {
+		create: { z: { name: "Zed" } },
+		update: { "#z": { name: "Zed Two", description: "Updated early", isVisible: false } },
+	});
+	assert.equal(inlineUpdate.created.z.id, "cal-zed", JSON.stringify(inlineUpdate));
+	assert.equal(inlineUpdate.created.z.name, "Zed Two");
+	assert.equal(inlineUpdate.created.z.description, "Updated early");
+	assert.equal(inlineUpdate.created.z.isVisible, false);
+	assert.equal(inlineUpdate.updated["cal-zed"], null);
+	const zedRead = (await call(f, "Calendar/get", { ids: ["cal-zed"] })).list[0];
+	assert.equal(zedRead.name, "Zed Two");
+	assert.equal(zedRead.description, "Updated early");
+	assert.equal(zedRead.isVisible, false);
+
+	// calendarIds moves through patch paths and creation references: apply every path to the current map first.
+	const pathMove = await call(f, "CalendarEvent/set", { update: { [chainEvent.id]: { "calendarIds/cal-work": true, "calendarIds/cal-chain": null } } });
+	assert.equal(typeof pathMove.updated?.[chainEvent.id]?.updated, "string", JSON.stringify(pathMove));
+	assert.deepEqual((await readEvent(f, chainEvent.id, ["calendarIds"])).calendarIds, { "cal-work": true });
+	const loneNew = await call(f, "CalendarEvent/set", { update: { [chainEvent.id]: { "calendarIds/cal-u1": true } } });
+	assert.equal(loneNew.notUpdated[chainEvent.id].type, "invalidProperties");
+	assert.deepEqual(loneNew.notUpdated[chainEvent.id].properties, ["calendarIds"]);
+	const slashMove = await call(f, "CalendarEvent/set", { update: { [chainEvent.id]: { "/calendarIds/cal-u1": true, "/calendarIds/cal-work": null } } });
+	assert.equal(typeof slashMove.updated?.[chainEvent.id]?.updated, "string", JSON.stringify(slashMove));
+	assert.deepEqual((await readEvent(f, chainEvent.id, ["calendarIds"])).calendarIds, { "cal-u1": true });
+	const refMove = await api(f, [
+		["Calendar/set", { accountId: "u1", create: { play: { name: "Play" } } }, "c-play"],
+		["CalendarEvent/set", { accountId: "u1", update: { [chainEvent.id]: { "calendarIds/#play": true, "calendarIds/cal-u1": null } } }, "c-move-ref"],
+	], USING);
+	assert.equal(refMove.methodResponses[0][1].created.play.id, "cal-play");
+	assert.equal(typeof refMove.methodResponses[1][1].updated?.[chainEvent.id]?.updated, "string", JSON.stringify(refMove));
+	assert.deepEqual((await readEvent(f, chainEvent.id, ["calendarIds"])).calendarIds, { "cal-play": true });
+	const loneRemove = await call(f, "CalendarEvent/set", { update: { [chainEvent.id]: { "calendarIds/cal-play": null } } });
+	assert.equal(loneRemove.notUpdated[chainEvent.id].type, "invalidProperties");
+
+	// Update metadata and options; read-only isDefault stays refused.
+	const updated = await call(f, "Calendar/set", {
+		update: { "cal-work": { name: "Job", description: null, color: "#00ff00", sortOrder: 1, isVisible: true, includeInAvailability: "all" } },
+	});
+	assert.equal(updated.updated["cal-work"], null);
+	const workAfter = (await call(f, "Calendar/get", { ids: ["cal-work"] })).list[0];
+	assert.equal(workAfter.name, "Job");
+	assert.equal(workAfter.description, null);
+	assert.equal(workAfter.color, "#00ff00");
+	assert.equal(workAfter.sortOrder, 1);
+	assert.equal(workAfter.isVisible, true);
+	assert.equal(workAfter.includeInAvailability, "all");
+	assert.equal((await call(f, "Calendar/set", { update: { "cal-work": { isDefault: true } } })).notUpdated["cal-work"].type, "invalidProperties");
+	assert.equal((await call(f, "Calendar/set", { update: { "cal-work": { includeInAvailability: "attending" } } })).notUpdated["cal-work"].type, "invalidProperties");
+	assert.equal((await call(f, "Calendar/set", { update: { "cal-work": { unknownProp: 1 } } })).notUpdated["cal-work"].type, "invalidProperties");
+	assert.equal((await call(f, "Calendar/set", { update: { "cal-nope": { name: "X" } } })).notUpdated["cal-nope"].type, "notFound");
+
+	// Making another calendar default reports both changed calendars and removes mayDelete from the default.
+	const beforeDefault = (await call(f, "Calendar/get", {})).state;
+	const defaulted = await call(f, "Calendar/set", { onSuccessSetIsDefault: "cal-work", ifInState: beforeDefault });
+	assert.equal(defaulted.updated["cal-work"].isDefault, true, JSON.stringify(defaulted));
+	assert.equal(defaulted.updated["cal-u1"].isDefault, false);
+	const defaults = await call(f, "Calendar/get", {});
+	assert.equal(defaults.list.find((item) => item.id === "cal-work").isDefault, true);
+	assert.equal(defaults.list.find((item) => item.id === "cal-work").myRights.mayDelete, false);
+	assert.equal(defaults.list.find((item) => item.id === "cal-u1").isDefault, false);
+	const changes = await call(f, "Calendar/changes", { sinceState: state0 });
+	assert.ok(changes.created.includes("cal-work") || changes.updated.includes("cal-work"));
+	assert.ok(changes.updated.includes("cal-u1"));
+	const changesAfterDefault = await call(f, "Calendar/changes", { sinceState: beforeDefault });
+	assert.ok(changesAfterDefault.updated.includes("cal-work"));
+	assert.ok(changesAfterDefault.updated.includes("cal-u1"));
+
+	// Two concurrent ifInState updates let exactly one win; the guard is in the write batch.
+	const raceState = (await call(f, "Calendar/get", {})).state;
+	const [left, right] = await Promise.all([
+		call(f, "Calendar/set", { ifInState: raceState, update: { "cal-work": { name: "Left" } } }),
+		call(f, "Calendar/set", { ifInState: raceState, update: { "cal-work": { name: "Right" } } }),
+	]);
+	const raceErrors = [left, right].filter((result) => result.error);
+	const raceWins = [left, right].filter((result) => !result.error);
+	assert.equal(raceErrors.length, 1, JSON.stringify({ left, right }));
+	assert.equal(raceErrors[0].error.type, "stateMismatch");
+	assert.equal(raceWins.length, 1);
+
+	// Calendar destruction: default and base are refused; events need onDestroyRemoveEvents.
+	const temp = await createCalendar(f, { name: "Temp" });
+	const tempEvent = await createEvent(f, baseEvent({ calendarIds: { [temp.id]: true }, uid: "temp@example.test" }));
+	const noRemove = await call(f, "Calendar/set", { destroy: [temp.id] });
+	assert.equal(noRemove.notDestroyed[temp.id].type, "calendarHasEvent");
+	f.sqlite.prepare("INSERT INTO meeting_links (id, user_id, event_id, request_id, provider, status, starts_at, ends_at, created_at, updated_at) VALUES ('mtg_temp', 'u1', ?, 'req_temp', 'test', 'ready', 1, 2, 1, 1)").run(tempEvent.id);
+	const beforeTempDestroy = (await call(f, "Calendar/get", {})).state;
+	assert.equal((await call(f, "Calendar/set", { destroy: [temp.id], onDestroyRemoveEvents: true })).destroyed[0], temp.id);
+	const afterTempDestroy = await call(f, "Calendar/changes", { sinceState: beforeTempDestroy });
+	assert.ok(afterTempDestroy.destroyed.includes(temp.id));
+	assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM calendar_events WHERE id = ?").get(tempEvent.id).n, 0);
+	assert.ok((globalThis.__jmapActivities ?? []).some((entry) => entry.type === "calendar.event_deleted" && entry.metadata?.eventId === tempEvent.id), "destroy logs deleted events");
+	assert.equal(f.sqlite.prepare("SELECT status FROM meeting_links WHERE id = 'mtg_temp'").get().status, "cancelled", "destroy cancels the event meeting link");
+	assert.equal((await call(f, "Calendar/get", { ids: [temp.id] })).notFound.includes(temp.id), true);
+	assert.equal((await call(f, "Calendar/set", { destroy: ["cal-u1"] })).notDestroyed["cal-u1"].type, "forbidden");
+	assert.equal((await call(f, "Calendar/set", { destroy: ["cal-work"] })).notDestroyed["cal-work"].type, "forbidden");
+
+	// The 50-calendar limit answers overQuota.
+	const limit = await fixture(t, { multiple: true });
+	const insert = limit.sqlite.prepare("INSERT INTO dav_collections (id, user_id, kind, display_name, created_at, updated_at) VALUES (?, 'u1', 'calendar', ?, 1, 1)");
+	for (let index = 0; index < 49; index++) insert.run(`cal:u1:limit-${index}`, `Limit ${index}`);
+	const over = await call(limit, "Calendar/set", { create: { over: { name: "Over" } } });
+	assert.equal(over.notCreated.over.type, "overQuota");
+});
+
+test("multiple calendars: event calendarIds, moving, colors, inCalendar, notifications and skipped change keys", async (t) => {
+	const f = await fixture(t, { multiple: true });
+	const work = await createCalendar(f, { name: "Work" });
+	const baseId = "cal-u1";
+	const workEvent = await createEvent(f, baseEvent({ calendarIds: { [work.id]: true }, uid: "work-event@example.test" }));
+	const baseEventRow = await createEvent(f, baseEvent({ uid: "base-event@example.test" }));
+	const readWork = await readEvent(f, workEvent.id);
+	assert.deepEqual(readWork.calendarIds, { [work.id]: true });
+	assert.equal(readWork.color, undefined, "no event colour while use_calendar_color is true");
+	const pinned = await call(f, "CalendarEvent/set", { update: { [workEvent.id]: { color: "#ff0000" } } });
+	assert.equal(typeof pinned.updated[workEvent.id].updated, "string");
+	assert.equal((await readEvent(f, workEvent.id)).color, "#ff0000");
+	assert.equal(f.sqlite.prepare("SELECT use_calendar_color FROM calendar_events WHERE id = ?").get(workEvent.id).use_calendar_color, 0);
+	await call(f, "CalendarEvent/set", { update: { [workEvent.id]: { color: null } } });
+	assert.equal((await readEvent(f, workEvent.id)).color, undefined, "null returns to the calendar colour");
+	assert.equal(f.sqlite.prepare("SELECT use_calendar_color FROM calendar_events WHERE id = ?").get(workEvent.id).use_calendar_color, 1);
+
+	// Move to another calendar keeps the sequence and sends nothing.
+	const moved = await call(f, "CalendarEvent/set", { update: { [workEvent.id]: { calendarIds: { [baseId]: true } } } });
+	assert.equal(typeof moved.updated[workEvent.id].updated, "string");
+	const movedRead = await readEvent(f, workEvent.id, ["id", "calendarIds", "sequence"]);
+	assert.deepEqual(movedRead.calendarIds, { [baseId]: true });
+	assert.equal(movedRead.sequence, 0);
+	assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM calendar_itip_outbox").get().n, 0);
+	assert.equal((globalThis.__jmapMails ?? []).length, 0);
+	await call(f, "CalendarEvent/set", { update: { [workEvent.id]: { calendarIds: { [work.id]: true } } } });
+
+	// Two ids and a foreign calendar id are invalidProperties.
+	const twoIds = await call(f, "CalendarEvent/set", { create: { c: baseEvent({ calendarIds: { [work.id]: true, [baseId]: true }, uid: "two@example.test" }) } });
+	assert.equal(twoIds.notCreated.c.type, "invalidProperties");
+	assert.deepEqual(twoIds.notCreated.c.properties, ["calendarIds"]);
+	const foreign = await call(f, "CalendarEvent/set", { create: { c: baseEvent({ calendarIds: { "cal-other": true }, uid: "foreign@example.test" }) } });
+	assert.equal(foreign.notCreated.c.type, "invalidProperties");
+	const foreignMove = await call(f, "CalendarEvent/set", { update: { [baseEventRow.id]: { calendarIds: { "cal-other": true } } } });
+	assert.equal(foreignMove.notUpdated[baseEventRow.id].type, "invalidProperties");
+
+	// inCalendar filters by the event's calendar; an unknown calendar matches nothing.
+	const inWork = await call(f, "CalendarEvent/query", { filter: { inCalendar: work.id } });
+	assert.ok(inWork.ids.includes(workEvent.id));
+	assert.ok(!inWork.ids.includes(baseEventRow.id));
+	const inBase = await call(f, "CalendarEvent/query", { filter: { inCalendar: baseId } });
+	assert.ok(inBase.ids.includes(baseEventRow.id));
+	assert.ok(!inBase.ids.includes(workEvent.id));
+	assert.deepEqual((await call(f, "CalendarEvent/query", { filter: { inCalendar: "cal-other" } })).ids, []);
+
+	// New invitations go to the default calendar, are returned there, and can be moved; moving a received invitation sends no mail.
+	await call(f, "Calendar/set", { onSuccessSetIsDefault: work.id });
+	const deliver = (messageId, sender, text) => app.registerInboundInvite(f.env, {
+		userId: "u1", mailboxId: "mb1", messageId, senderAddress: sender, dmarc: "pass",
+		attachments: [{ filename: "invite.ics", type: "text/calendar; charset=utf-8", content: new TextEncoder().encode(text).buffer }],
+	});
+	await deliver("m-multi-invite", "organizer@example.test", ics(
+		"BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Test//EN", "METHOD:REQUEST", "BEGIN:VEVENT",
+		"UID:multi-invite@example.test", "DTSTAMP:20270101T000000Z", "DTSTART:20270601T090000Z", "DTEND:20270601T100000Z",
+		"SEQUENCE:0", "SUMMARY:Multi invite", "ORGANIZER:mailto:organizer@example.test",
+		"ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:owner@example.test", "END:VEVENT", "END:VCALENDAR",
+	));
+	const invitedId = await app.inviteEventId("u1", "multi-invite@example.test");
+	const invitedEvent = await readEvent(f, invitedId, ["id", "calendarIds", "sequence"]);
+	assert.deepEqual(invitedEvent.calendarIds, { [work.id]: true });
+	const notifications = await call(f, "CalendarEventNotification/get", {});
+	const notificationEvent = notifications.list.find((item) => item.calendarEventId === invitedId)?.event;
+	assert.ok(notificationEvent, JSON.stringify(notifications));
+	assert.deepEqual(notificationEvent.calendarIds, { [work.id]: true }, "notifications carry the event calendar id");
+	const mailsBeforeMove = (globalThis.__jmapMails ?? []).length;
+	const outboxBeforeMove = f.sqlite.prepare("SELECT count(*) AS n FROM calendar_itip_outbox").get().n;
+	const moveReceived = await call(f, "CalendarEvent/set", { update: { [invitedId]: { calendarIds: { [baseId]: true } } }, sendSchedulingMessages: true });
+	assert.ok(!moveReceived.notUpdated, JSON.stringify(moveReceived));
+	assert.deepEqual((await readEvent(f, invitedId, ["id", "calendarIds", "sequence"])).calendarIds, { [baseId]: true });
+	assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM calendar_itip_outbox").get().n, outboxBeforeMove);
+	assert.equal((globalThis.__jmapMails ?? []).length, mailsBeforeMove);
+
+	// dav~ move tombstones and ntf_ notification keys are skipped by event and calendar object changes.
+	const changesState = (await call(f, "CalendarEvent/get", { ids: [] })).state;
+	f.sqlite.prepare("INSERT INTO dav_changes (collection_id, object_key, change_type) VALUES ('cal:u1', 'dav~old.ics', 'destroyed'), ('cal:u1', 'ntf_skip', 'created')").run();
+	const eventChanges = await call(f, "CalendarEvent/changes", { sinceState: changesState });
+	assert.equal(eventChanges.error, undefined);
+	assert.deepEqual([...eventChanges.created, ...eventChanges.updated, ...eventChanges.destroyed], []);
+	const calendarChanges = await call(f, "Calendar/changes", { sinceState: changesState });
+	assert.deepEqual([...calendarChanges.created, ...calendarChanges.updated, ...calendarChanges.destroyed], []);
+	const notificationChanges = await call(f, "CalendarEventNotification/changes", { sinceState: changesState });
+	assert.deepEqual(notificationChanges.created, ["ntf_skip"]);
+
+	// Destroying a calendar with many events is one atomic batch with one DELETE by membership, no id lists.
+	const bulk = await createCalendar(f, { name: "Bulk" });
+	const bulkCollectionId = "cal:u1:bulk";
+	const now = 1000;
+	const insert = f.sqlite.prepare("INSERT INTO calendar_events (id, user_id, title, starts_at, ends_at, time_zone, repeat, repeat_days, excluded_occurrences, attendees, uid, privacy, event_status, is_draft, use_default_alerts, calendar_id, use_calendar_color, created_at, updated_at) VALUES (?, 'u1', ?, ?, ?, 'UTC', 'none', '[]', '[]', '[]', ?, 'public', 'confirmed', 0, 0, ?, 1, 1, 1)");
+	f.sqlite.exec("BEGIN");
+	for (let index = 0; index < 950; index++) insert.run(`bulk_${String(index).padStart(4, "0")}`, `Bulk ${index}`, now + index, now + index + 60, `bulk-${index}@example.test`, bulkCollectionId);
+	f.sqlite.exec("COMMIT");
+	const user = f.sqlite.prepare("SELECT * FROM users WHERE id='u1'").get();
+	const auth = { keyId: "k", keyKind: "app", userId: "u1", email: "owner@example.test", scopes: ["jmap"], mailboxIds: null, user: { ...user, calendarEnabled: true, timeZone: user.time_zone } };
+	const runDestroy = async (targets = [bulk.id]) => {
+		const counted = countingProxy(f.env.DB);
+		let batchStatements = 0;
+		const base = counted.proxy;
+		const DB = new Proxy(base, {
+			get(target, prop) {
+				const value = Reflect.get(target, prop, target);
+				if (prop === "batch") return async (statements) => {
+					batchStatements = Math.max(batchStatements, statements.length);
+					return value.call(target, statements);
+				};
+				return typeof value === "function" ? value.bind(target) : value;
+			},
+		});
+		const env = { ...f.env, DB };
+		const response = await app.processRequest({ env, db: app.getDb(env), auth, accountId: "u1", origin: ORIGIN, createdIds: {} }, {
+			using: USING, methodCalls: [["Calendar/set", { accountId: "u1", destroy: targets, onDestroyRemoveEvents: true }, "destroy"]],
+		});
+		return { result: response.methodResponses[0][1], stats: counted.stats, batchStatements };
+	};
+	const firstDestroy = await runDestroy();
+	assert.deepEqual(firstDestroy.result.destroyed, [bulk.id], JSON.stringify(firstDestroy.result));
+	assert.ok(firstDestroy.stats.maxBoundParams <= 100, `destroy bound params ${firstDestroy.stats.maxBoundParams}`);
+	assert.ok(firstDestroy.stats.statements <= 50, `destroy statements ${firstDestroy.stats.statements}`);
+	assert.ok(firstDestroy.batchStatements <= 12, `destroy batch statements ${firstDestroy.batchStatements}`);
+	assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM calendar_events WHERE calendar_id = ?").get(bulkCollectionId).n, 0);
+	assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM dav_collections WHERE id = ?").get(bulkCollectionId).n, 0);
+});
+
+test("calendar destroy refuses above the shared bound before deleting anything", async (t) => {
+	const f = await fixture(t, { multiple: true });
+	const huge = await createCalendar(f, { name: "Huge" });
+	const first = await createCalendar(f, { name: "First" });
+	const second = await createCalendar(f, { name: "Second" });
+	const now = 1000;
+	const insert = f.sqlite.prepare("INSERT INTO calendar_events (id, user_id, title, starts_at, ends_at, time_zone, repeat, repeat_days, excluded_occurrences, attendees, uid, privacy, event_status, is_draft, use_default_alerts, calendar_id, use_calendar_color, created_at, updated_at) VALUES (?, 'u1', ?, ?, ?, 'UTC', 'none', '[]', '[]', '[]', ?, 'public', 'confirmed', 0, 0, ?, 1, 1, 1)");
+	const seed = (calendarId, count) => {
+		f.sqlite.exec("BEGIN");
+		for (let index = 0; index < count; index++) insert.run(`${calendarId}_${String(index).padStart(5, "0")}`, `Bulk ${index}`, now + index, now + index + 60, `${calendarId}-${index}@example.test`, calendarId);
+		f.sqlite.exec("COMMIT");
+	};
+	const hugeCollectionId = "cal:u1:huge";
+	const firstCollectionId = "cal:u1:first";
+	const secondCollectionId = "cal:u1:second";
+	seed(hugeCollectionId, 5001);
+	seed(firstCollectionId, 3000);
+	seed(secondCollectionId, 2001);
+	const hugeDestroy = await call(f, "Calendar/set", { destroy: [huge.id], onDestroyRemoveEvents: true });
+	assert.equal(hugeDestroy.destroyed, undefined, JSON.stringify(hugeDestroy));
+	assert.equal(hugeDestroy.notDestroyed[huge.id].type, "tooLarge");
+	assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM calendar_events WHERE calendar_id = ?").get(hugeCollectionId).n, 5001, "nothing is deleted when over the bound");
+	assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM dav_collections WHERE id = ?").get(hugeCollectionId).n, 1);
+	// The bound is shared across all calendars in one call; the second calendar is refused without touching its events.
+	const shared = await call(f, "Calendar/set", { destroy: [first.id, second.id], onDestroyRemoveEvents: true });
+	assert.deepEqual(shared.destroyed, [first.id], JSON.stringify(shared));
+	assert.equal(shared.notDestroyed[second.id].type, "tooLarge");
+	assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM calendar_events WHERE calendar_id = ?").get(firstCollectionId).n, 0);
+	assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM dav_collections WHERE id = ?").get(firstCollectionId).n, 0);
+	assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM calendar_events WHERE calendar_id = ?").get(secondCollectionId).n, 2001, "the refused calendar keeps every event");
+	assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM dav_collections WHERE id = ?").get(secondCollectionId).n, 1);
+});
+
+function seedOccurrenceOnlyGuest(f, prefix, ownerAddress) {
+	const now = Math.floor(Date.now() / 1000);
+	const masterId = `${prefix}_master`;
+	const overrideId = `${prefix}_override`;
+	const uid = `${prefix}@example.test`;
+	const masterStart = Date.parse("2027-05-10T10:00:00Z") / 1000;
+	const occurrenceStart = Date.parse("2027-05-11T10:00:00Z") / 1000;
+	const movedStart = Date.parse("2027-05-11T12:00:00Z") / 1000;
+	const masterParticipants = {
+		p1: { "@type": "Participant", calendarAddress: "mailto:organizer@example.test", email: "organizer@example.test", role: "chair", isOwner: true, participationStatus: "accepted", expectReply: false },
+		p2: { "@type": "Participant", calendarAddress: "mailto:alice@example.test", email: "alice@example.test", role: "required", participationStatus: "needs-action", expectReply: true },
+	};
+	const overrideParticipants = {
+		p1: { "@type": "Participant", calendarAddress: `mailto:${ownerAddress}`, email: ownerAddress, role: "required", participationStatus: "needs-action", expectReply: true },
+	};
+	const insert = f.sqlite.prepare(`INSERT INTO calendar_events (id, user_id, mailbox_id, title, description, location, attendees, color, repeat, repeat_days, excluded_occurrences, time_zone, starts_at, ends_at, response_status, invite_message_id, invite_sender, invite_sequence, event_sequence, recurrence_id, dav_object_id, uid, organizer, privacy, event_status, participants, is_draft, use_default_alerts, created_at, updated_at)
+		VALUES (?, 'u1', 'mb1', ?, '', '', ?, 'blue', ?, '[]', '[]', 'UTC', ?, ?, 'needs-action', 'msg-bug', 'organizer@example.test', 0, 0, ?, ?, ?, 'organizer@example.test', 'public', 'confirmed', ?, 0, 0, ?, ?)`);
+	insert.run(masterId, "Series", JSON.stringify(["alice@example.test"]), "daily", masterStart, masterStart + 3600, null, null, uid, JSON.stringify(masterParticipants), now, now);
+	insert.run(overrideId, "Moved title", JSON.stringify([ownerAddress]), "none", movedStart, movedStart + 3600, occurrenceStart, masterId, null, JSON.stringify(overrideParticipants), now, now);
+	const body = ics(
+		"BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Test//EN",
+		"BEGIN:VEVENT", `UID:${uid}`, "DTSTAMP:20270101T000000Z", "DTSTART:20270510T100000Z", "DTEND:20270510T110000Z",
+		"RRULE:FREQ=DAILY;COUNT=3", "SUMMARY:Series", "ORGANIZER;CN=Org:mailto:organizer@example.test",
+		"ATTENDEE;CN=Alice;PARTSTAT=NEEDS-ACTION:mailto:alice@example.test", "END:VEVENT",
+		"BEGIN:VEVENT", `UID:${uid}`, "DTSTAMP:20270101T000000Z", "RECURRENCE-ID:20270511T100000Z",
+		"DTSTART:20270511T120000Z", "DTEND:20270511T130000Z", "SUMMARY:Moved title",
+		"ORGANIZER;CN=Org:mailto:organizer@example.test",
+		`ATTENDEE;CN=Owner;PARTSTAT=NEEDS-ACTION:mailto:${ownerAddress}`, "END:VEVENT", "END:VCALENDAR",
+	);
+	f.sqlite.prepare("INSERT INTO dav_calendar_objects (id, user_id, collection_id, name, uid, body, rows_hash, size, created_at, updated_at) VALUES (?, 'u1', 'cal:u1', ?, ?, ?, NULL, ?, ?, ?)")
+		.run(masterId, `${masterId}.ics`, uid, body, new TextEncoder().encode(body).byteLength, now, now);
+	return { masterId, overrideId, uid, occurrenceMs: occurrenceStart * 1000 };
+}
+
+test("an occurrence-only guest answers over JMAP in both shapes and queues a REPLY preserving address and title", async (t) => {
+	for (const [prefix, shape] of [["bug-pointer", "pointer"], ["bug-object", "object"]]) {
+		const f = await fixture(t, { multiple: true });
+		const seeded = seedOccurrenceOnlyGuest(f, prefix, "owner@example.test");
+		const delivered = await readEvent(f, seeded.masterId);
+		assert.equal(delivered.participants.p1.calendarAddress, "mailto:organizer@example.test");
+		assert.equal(delivered.participants.p2.calendarAddress, "mailto:alice@example.test");
+		const keys = Object.keys(delivered.recurrenceOverrides ?? {});
+		assert.equal(keys.length, 1, JSON.stringify(delivered));
+		const key = keys[0];
+		const override = delivered.recurrenceOverrides[key];
+		assert.equal(override.title, "Moved title");
+		assert.equal(override.start, "2027-05-11T12:00:00");
+		const ownEntry = Object.entries(override.participants).find(([, participant]) => String(participant.calendarAddress ?? "").toLowerCase() === "mailto:owner@example.test");
+		assert.ok(ownEntry, JSON.stringify(override.participants));
+		const [selfId, selfParticipant] = ownEntry;
+		assert.notEqual(selfId, "p1", "must not reuse the master organizer's id for another address");
+		assert.notEqual(selfId, "p2", "must not reuse the master guest's id for another address");
+		assert.equal(selfParticipant["@type"], "Participant");
+		assert.equal(selfParticipant.calendarAddress, "mailto:owner@example.test");
+		assert.equal(override.participants.p1.calendarAddress, "mailto:organizer@example.test");
+
+		// A direct calendarAddress pointer is ignored and never changes an existing address.
+		const ignored = await call(f, "CalendarEvent/set", { update: { [seeded.masterId]: { [`recurrenceOverrides/${key}/participants/${selfId}/calendarAddress`]: "mailto:evil@example.test" } } });
+		assert.equal(ignored.updated[seeded.masterId], null);
+		assert.equal((await readEvent(f, seeded.masterId)).recurrenceOverrides[key].participants[selfId].calendarAddress, "mailto:owner@example.test");
+
+		const update = shape === "pointer"
+			? { [`recurrenceOverrides/${key}/participants/${selfId}/participationStatus`]: "accepted" }
+			: { [`recurrenceOverrides/${key}/participants/${selfId}`]: { ...selfParticipant, participationStatus: "accepted" } };
+		const mailsBefore = (globalThis.__jmapMails ?? []).length;
+		const answered = await call(f, "CalendarEvent/set", { sendSchedulingMessages: true, update: { [seeded.masterId]: update } });
+		assert.ok(answered.updated?.[seeded.masterId]?.updated, JSON.stringify(answered));
+		const outbox = f.sqlite.prepare("SELECT * FROM calendar_itip_outbox WHERE event_id = ? AND method = 'REPLY'").all(seeded.masterId);
+		assert.equal(outbox.length, 1, JSON.stringify(outbox));
+		assert.equal(outbox[0].recipient, "organizer@example.test");
+		assert.equal(outbox[0].from_address, "owner@example.test");
+		assert.equal(outbox[0].recurrence_id, String(seeded.occurrenceMs));
+		assert.equal(outbox[0].sequence, 0);
+		const content = f.sqlite.prepare("SELECT ics_body, subject FROM calendar_itip_outbox_content WHERE id = ?").get(outbox[0].content_id);
+		assert.match(content.ics_body, /ATTENDEE;PARTSTAT=ACCEPTED:mailto:owner@example\.test/);
+		assert.match(content.ics_body, /RECURRENCE-ID/);
+		assert.match(content.ics_body, /SUMMARY:Moved title/);
+		assert.equal((globalThis.__jmapMails ?? []).length, mailsBefore + 1);
+
+		const stored = f.sqlite.prepare("SELECT participants FROM calendar_events WHERE id = ?").get(seeded.overrideId);
+		const storedParticipants = JSON.parse(stored.participants);
+		const storedOwn = Object.values(storedParticipants).find((participant) => participant.calendarAddress === "mailto:owner@example.test");
+		assert.equal(storedOwn.participationStatus, "accepted");
+		const responseRow = f.sqlite.prepare("SELECT status, guest FROM calendar_occurrence_responses WHERE event_id = ? AND occurrence_ms = ?").get(seeded.masterId, seeded.occurrenceMs);
+		assert.ok(responseRow, "the response row survives storage for the override-only guest");
+		assert.equal(responseRow.guest, "owner@example.test");
+		assert.equal(responseRow.status, "accepted");
+		const storedBody = f.sqlite.prepare("SELECT body FROM dav_calendar_objects WHERE id = ?").get(seeded.masterId);
+		assert.ok(storedBody?.body, "canonical body is stored");
+		const unfoldedBody = storedBody.body.replace(/\r?\n[ \t]/g, "");
+		assert.match(unfoldedBody, /ATTENDEE[^:\r\n]*:mailto:owner@example\.test/i);
+		assert.match(unfoldedBody, /RECURRENCE-ID[^:\r\n]*:20270511T100000Z/i);
+		const overrideBlock = unfoldedBody.split("BEGIN:VEVENT").find((part) => /RECURRENCE-ID/i.test(part)) ?? "";
+		assert.ok(overrideBlock, "override VEVENT is stored");
+		assert.match(overrideBlock, /ORGANIZER[^:\r\n]*:mailto:organizer@example\.test/i);
+		assert.doesNotMatch(overrideBlock, /ATTENDEE[^:\r\n]*:mailto:alice@example\.test/i, "the override keeps its own ATTENDEE list, not the series guest");
+		assert.doesNotMatch(overrideBlock, /ATTENDEE[^:\r\n]*:mailto:organizer@example\.test/i, "the override does not add an organiser ATTENDEE line");
+		const storedOverrideRow = f.sqlite.prepare("SELECT attendees, participants FROM calendar_events WHERE id = ?").get(seeded.overrideId);
+		assert.deepEqual(JSON.parse(storedOverrideRow.attendees), ["owner@example.test"], "the override row keeps its own attendee list");
+		const reread = await readEvent(f, seeded.masterId);
+		assert.equal(reread.recurrenceOverrides[key].title, "Moved title");
+		assert.equal(reread.recurrenceOverrides[key].start, "2027-05-11T12:00:00");
+		const rereadOwn = Object.entries(reread.recurrenceOverrides[key].participants).find(([, participant]) => String(participant.calendarAddress ?? "").toLowerCase() === "mailto:owner@example.test");
+		assert.equal(rereadOwn[1].participationStatus, "accepted");
+		assert.equal(rereadOwn[0], selfId);
+		assert.equal(reread.recurrenceOverrides[key].participants.p1.calendarAddress, "mailto:organizer@example.test", "the effective participant map stays complete");
+		assert.equal(reread.recurrenceOverrides[key].participants.p2.calendarAddress, "mailto:alice@example.test");
+	}
+});
+
+test("occurrence responses deliver a complete participant map and drop rows with their overrides", async (t) => {
+	const f = await fixture(t, { multiple: true });
+	const { id } = await createEvent(f, baseEvent({
+		uid: "responses@example.test", title: "Series with answers", start: "2027-05-10T10:00:00", duration: "PT1H", timeZone: "UTC",
+		recurrenceRule: { frequency: "daily", count: 3 }, organizerCalendarAddress: "mailto:owner@example.test",
+		participants: {
+			p1: { "@type": "Participant", calendarAddress: "mailto:owner@example.test", email: "owner@example.test", isOwner: true, role: "chair", participationStatus: "accepted", expectReply: false },
+			p2: { "@type": "Participant", calendarAddress: "mailto:guest@example.test", email: "guest@example.test", role: "required", participationStatus: "needs-action", expectReply: true },
+		},
+	}));
+	const key1 = "2027-05-11T10:00:00";
+	const key2 = "2027-05-12T10:00:00";
+	const ms1 = Date.parse("2027-05-11T10:00:00Z");
+	const ms2 = Date.parse("2027-05-12T10:00:00Z");
+	const insertResponse = f.sqlite.prepare("INSERT INTO calendar_occurrence_responses (id, event_id, occurrence_ms, guest, status, updated_at) VALUES (?, ?, ?, 'guest@example.test', ?, 1)");
+	insertResponse.run("resp-1", id, ms1, "declined");
+	insertResponse.run("resp-2", id, ms2, "needs-action");
+	const before = await readEvent(f, id);
+	assert.deepEqual(Object.keys(before.recurrenceOverrides).sort(), [key1, key2]);
+	const firstOverride = before.recurrenceOverrides[key1];
+	assert.deepEqual(Object.keys(firstOverride.participants).sort(), ["p1", "p2"], "a response row delivers the complete effective participant map");
+	assert.equal(firstOverride.participants.p1["@type"], "Participant");
+	assert.equal(firstOverride.participants.p1.calendarAddress, "mailto:owner@example.test");
+	assert.equal(firstOverride.participants.p2["@type"], "Participant");
+	assert.equal(firstOverride.participants.p2.calendarAddress, "mailto:guest@example.test");
+	assert.equal(firstOverride.participants.p2.participationStatus, "declined");
+	// A sync that keeps the guest listed carries over its unchanged response row.
+	const renamed = await call(f, "CalendarEvent/set", { update: { [id]: { [`recurrenceOverrides/${key2}/title`]: "Second renamed" } } });
+	assert.equal(typeof renamed.updated?.[id]?.updated, "string", JSON.stringify(renamed));
+	assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM calendar_occurrence_responses WHERE event_id = ?").get(id).n, 2, "response rows for listed guests survive an unrelated override change");
+	assert.equal((await readEvent(f, id)).recurrenceOverrides[key1].participants.p2.participationStatus, "declined");
+	// Removing one override drops only its occurrence's response row.
+	const removedOne = await call(f, "CalendarEvent/set", { update: { [id]: { [`recurrenceOverrides/${key1}`]: null } } });
+	assert.equal(typeof removedOne.updated?.[id]?.updated, "string", JSON.stringify(removedOne));
+	const afterOne = await readEvent(f, id);
+	assert.equal(afterOne.recurrenceOverrides[key1], undefined);
+	assert.ok(afterOne.recurrenceOverrides[key2]);
+	assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM calendar_occurrence_responses WHERE event_id = ? AND occurrence_ms = ?").get(id, ms1).n, 0);
+	assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM calendar_occurrence_responses WHERE event_id = ? AND occurrence_ms = ?").get(id, ms2).n, 1);
+	// Setting recurrenceOverrides to null drops every remaining response row and override.
+	const removedAll = await call(f, "CalendarEvent/set", { update: { [id]: { recurrenceOverrides: null } } });
+	assert.equal(typeof removedAll.updated?.[id]?.updated, "string", JSON.stringify(removedAll));
+	assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM calendar_occurrence_responses WHERE event_id = ?").get(id).n, 0);
+	const afterAll = await readEvent(f, id);
+	assert.equal(afterAll.recurrenceOverrides, undefined);
+});
+
+test("moving or changing keywords of a received invitation keeps inviteSequence in the stored body", async (t) => {
+	const f = await fixture(t, { multiple: true });
+	const work = await createCalendar(f, { name: "Work" });
+	const id = "evt_received";
+	const now = Math.floor(Date.now() / 1000);
+	const participants = {
+		p1: { "@type": "Participant", calendarAddress: "mailto:owner@example.test", email: "owner@example.test", participationStatus: "needs-action", role: "required" },
+		p2: { "@type": "Participant", calendarAddress: "mailto:org@example.test", email: "org@example.test", isOwner: true, role: "chair", participationStatus: "accepted" },
+	};
+	f.sqlite.prepare(`INSERT INTO calendar_events (id, user_id, title, starts_at, ends_at, time_zone, repeat, repeat_days, excluded_occurrences, attendees, response_status, invite_message_id, invite_sender, invite_sequence, event_sequence, attendee_responses, uid, organizer, privacy, event_status, participants, is_draft, use_default_alerts, created_at, updated_at)
+		VALUES (?, 'u1', 'Invited series', ?, ?, 'UTC', 'none', '[]', '[]', ?, 'needs-action', 'msg-rec', 'org@example.test', 4, 0, NULL, 'received-seq@example.test', 'org@example.test', 'public', 'confirmed', ?, 0, 0, ?, ?)`)
+		.run(id, now + 86400, now + 90000, JSON.stringify(["owner@example.test", "org@example.test"]), JSON.stringify(participants), now, now);
+	const body = ics(
+		"BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Test//EN",
+		"BEGIN:VEVENT", "UID:received-seq@example.test", "DTSTAMP:20270101T000000Z", "DTSTART:20270102T090000Z", "DTEND:20270102T100000Z",
+		"SEQUENCE:4", "SUMMARY:Invited series", "ORGANIZER;CN=Org:mailto:org@example.test",
+		"ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:owner@example.test", "END:VEVENT",
+		"BEGIN:VEVENT", "UID:received-seq@example.test", "DTSTAMP:20270101T000000Z", "RECURRENCE-ID:20270103T090000Z",
+		"DTSTART:20270103T100000Z", "DTEND:20270103T110000Z", "SEQUENCE:7", "SUMMARY:Invited occurrence",
+		"ORGANIZER;CN=Org:mailto:org@example.test", "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:owner@example.test", "END:VEVENT", "END:VCALENDAR",
+	);
+	const bodyHash = await app.calendarRowsHash({
+		title: "Invited series", description: "", location: "", attendees: JSON.stringify(["owner@example.test", "org@example.test"]),
+		attendeeResponses: null, repeat: "none", rrule: null, repeatDays: "[]", repeatAnchorDay: null, repeatUntil: null,
+		excludedOccurrences: "[]", timeZone: "UTC", startsAt: new Date((now + 86400) * 1000), endsAt: new Date((now + 90000) * 1000),
+		allDay: false, reminderMinutes: null, responseStatus: "needs-action", recurrenceId: null,
+	}, []);
+	f.sqlite.prepare("INSERT INTO dav_calendar_objects (id, user_id, collection_id, name, uid, body, rows_hash, size, created_at, updated_at) VALUES (?, 'u1', 'cal:u1', ?, 'received-seq@example.test', ?, ?, ?, ?, ?)")
+		.run(id, `${id}.ics`, body, bodyHash, new TextEncoder().encode(body).byteLength, now, now);
+	const bodyText = () => f.sqlite.prepare("SELECT body FROM dav_calendar_objects WHERE id = ?").get(id).body;
+	const sequenceLines = (text) => [...text.matchAll(/(?:^|\r?\n)SEQUENCE:(\d+)\r?\n/g)].map((match) => match[1]);
+	assert.equal((await readEvent(f, id, ["sequence"])).sequence, 4);
+	const moved = await call(f, "CalendarEvent/set", { update: { [id]: { "calendarIds/cal-u1": null, [`calendarIds/${work.id}`]: true } } });
+	assert.equal(typeof moved.updated?.[id]?.updated, "string", JSON.stringify(moved));
+	assert.deepEqual(sequenceLines(bodyText()), ["4", "7"], "the move keeps the series at inviteSequence and the existing override at its own higher SEQUENCE");
+	const rowAfterMove = f.sqlite.prepare("SELECT invite_sequence, event_sequence FROM calendar_events WHERE id = ?").get(id);
+	assert.equal(rowAfterMove.invite_sequence, 4);
+	assert.equal(rowAfterMove.event_sequence, 0);
+	const keywords = await call(f, "CalendarEvent/set", { update: { [id]: { keywords: { vacation: true } } } });
+	assert.equal(typeof keywords.updated?.[id]?.updated, "string", JSON.stringify(keywords));
+	assert.deepEqual(sequenceLines(bodyText()), ["4", "7"], "a keyword edit keeps the series at inviteSequence and the existing override at its own higher SEQUENCE");
+	assert.equal((await readEvent(f, id, ["sequence"])).sequence, 4);
+});
+
+test("an edit without calendarIds does not undo a concurrent move", async (t) => {
+	const f = await fixture(t, { multiple: true });
+	const work = await createCalendar(f, { name: "Work" });
+	const { id } = await createEvent(f, baseEvent({ calendarIds: { [work.id]: true }, uid: "concurrent-move@example.test", title: "Before" }));
+	let fired = false;
+	const DB = new Proxy(f.env.DB, {
+		get(target, prop) {
+			if (prop === "batch") {
+				return async (statements) => {
+					if (!fired) {
+						fired = true;
+						f.sqlite.prepare("UPDATE calendar_events SET calendar_id = NULL WHERE id = ?").run(id);
+					}
+					return target.batch(statements);
+				};
+			}
+			const value = Reflect.get(target, prop, target);
+			return typeof value === "function" ? value.bind(target) : value;
+		},
+	});
+	const response = await api(f, [["CalendarEvent/set", { accountId: "u1", update: { [id]: { title: "After" } } }, "c"]], USING, { ...f.env, DB });
+	assert.equal(fired, true);
+	const result = response.methodResponses[0][1];
+	assert.equal(typeof result.updated?.[id]?.updated, "string", JSON.stringify(response));
+	const row = f.sqlite.prepare("SELECT title, calendar_id FROM calendar_events WHERE id = ?").get(id);
+	assert.equal(row.title, "After");
+	assert.equal(row.calendar_id, null, "the title edit did not write the stale calendar_id");
+	assert.deepEqual((await readEvent(f, id, ["calendarIds"])).calendarIds, { "cal-u1": true });
+});
+
+test("Calendar/set batches many calendar creates under the statement and parameter limits", async (t) => {
+	const f = await fixture(t, { multiple: true });
+	const create = {};
+	for (let index = 0; index < 48; index++) create[`c${index}`] = { name: `Calendar ${index}` };
+	const counted = countingProxy(f.env.DB);
+	let maxBatchStatements = 0;
+	const base = counted.proxy;
+	const DB = new Proxy(base, {
+		get(target, prop) {
+			const value = Reflect.get(target, prop, target);
+			if (prop === "batch") {
+				return async (statements) => {
+					maxBatchStatements = Math.max(maxBatchStatements, statements.length);
+					return value.call(target, statements);
+				};
+			}
+			return typeof value === "function" ? value.bind(target) : value;
+		},
+	});
+	const response = await api(f, [["Calendar/set", { accountId: "u1", create }, "c"]], USING, { ...f.env, DB });
+	const result = response.methodResponses[0][1];
+	assert.equal(Object.keys(result.created ?? {}).length, 48, JSON.stringify(result.notCreated));
+	assert.equal(result.notCreated, undefined);
+	assert.ok(maxBatchStatements <= 30, `create batch statements ${maxBatchStatements}`);
+	assert.ok(counted.stats.maxBoundParams <= 100, `create bound params ${counted.stats.maxBoundParams}`);
+	assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM dav_collections WHERE user_id = 'u1' AND kind = 'calendar'").get().n, 48);
+});
+
+test("calendar destroy matches MariaDB query builders without .catch", async (t) => {
+	const f = await fixture(t, { multiple: true });
+	const temp = await createCalendar(f, { name: "Temp" });
+	const event = await createEvent(f, baseEvent({ calendarIds: { [temp.id]: true }, uid: "maria-destroy@example.test" }));
+	f.sqlite.prepare("INSERT INTO meeting_links (id, user_id, event_id, request_id, provider, status, starts_at, ends_at, created_at, updated_at) VALUES ('mtg_maria', 'u1', ?, 'req_maria', 'test', 'ready', 1, 2, 1, 1)").run(event.id);
+	const baseDb = app.getDb(f.env);
+	const withoutCatch = (builder) => new Proxy(builder, {
+		get(target, prop) {
+			if (prop === "then") return target.then.bind(target);
+			if (prop === "catch" || prop === "finally") return undefined;
+			const value = Reflect.get(target, prop, target);
+			return typeof value === "function" ? (...args) => withoutCatch(value.apply(target, args)) : value;
+		},
+	});
+	const db = new Proxy(baseDb, {
+		get(target, prop) {
+			if (prop === "update") return (...args) => withoutCatch(target.update(...args));
+			const value = Reflect.get(target, prop, target);
+			return typeof value === "function" ? value.bind(target) : value;
+		},
+	});
+	const user = f.sqlite.prepare("SELECT * FROM users WHERE id='u1'").get();
+	const auth = { keyId: "k", keyKind: "app", userId: "u1", email: "owner@example.test", scopes: ["jmap"], mailboxIds: null, user: { ...user, calendarEnabled: true, timeZone: user.time_zone } };
+	const response = await app.processRequest({ env: f.env, db, auth, accountId: "u1", origin: ORIGIN, createdIds: {} }, {
+		using: USING, methodCalls: [["Calendar/set", { accountId: "u1", destroy: [temp.id], onDestroyRemoveEvents: true }, "d"]],
+	});
+	const result = response.methodResponses[0][1];
+	assert.deepEqual(result.destroyed, [temp.id], JSON.stringify(result));
+	assert.equal(f.sqlite.prepare("SELECT status FROM meeting_links WHERE id = 'mtg_maria'").get().status, "cancelled");
+});
+
+test("an occurrence answer returns to the series answer and resets to needs-action", async (t) => {
+	const f = await fixture(t, { multiple: true });
+	const receivedId = "evt_answer_cycle";
+	const now = Math.floor(Date.now() / 1000);
+	const start = Date.parse("2027-05-10T10:00:00Z") / 1000;
+	const occurrenceKey = "2027-05-11T10:00:00";
+	const occurrenceMs = Date.parse("2027-05-11T10:00:00Z");
+	const receivedParticipants = {
+		p1: { "@type": "Participant", calendarAddress: "mailto:owner@example.test", email: "owner@example.test", role: "required", participationStatus: "accepted", expectReply: true },
+		p2: { "@type": "Participant", calendarAddress: "mailto:org@example.test", email: "org@example.test", isOwner: true, role: "chair", participationStatus: "accepted" },
+	};
+	f.sqlite.prepare(`INSERT INTO calendar_events (id, user_id, title, starts_at, ends_at, time_zone, repeat, repeat_days, excluded_occurrences, attendees, response_status, invite_message_id, invite_sender, invite_sequence, event_sequence, uid, organizer, privacy, event_status, participants, is_draft, use_default_alerts, created_at, updated_at)
+		VALUES (?, 'u1', 'Received cycle', ?, ?, 'UTC', 'none', '[]', '[]', ?, 'accepted', 'msg-cycle', 'org@example.test', 2, 0, 'received-cycle@example.test', 'org@example.test', 'public', 'confirmed', ?, 0, 0, ?, ?)`)
+		.run(receivedId, start, start + 3600, JSON.stringify(["owner@example.test", "org@example.test"]), JSON.stringify(receivedParticipants), now, now);
+	f.sqlite.prepare("INSERT INTO calendar_occurrence_responses (id, event_id, occurrence_ms, guest, status, updated_at) VALUES ('resp_cycle_1', ?, ?, 'owner@example.test', 'declined', 1)").run(receivedId, occurrenceMs);
+	const before = await readEvent(f, receivedId);
+	assert.equal(before.recurrenceOverrides[occurrenceKey].participants.p1.participationStatus, "declined");
+	const accepted = await call(f, "CalendarEvent/set", {
+		sendSchedulingMessages: true,
+		update: { [receivedId]: { [`recurrenceOverrides/${occurrenceKey}/participants/p1/participationStatus`]: "accepted" } },
+	});
+	assert.ok(accepted.updated?.[receivedId], JSON.stringify(accepted));
+	assert.equal(f.sqlite.prepare("SELECT status FROM calendar_occurrence_responses WHERE event_id = ? AND occurrence_ms = ?").get(receivedId, occurrenceMs).status, "accepted");
+	assert.equal((await readEvent(f, receivedId)).recurrenceOverrides[occurrenceKey].participants.p1.participationStatus, "accepted");
+	const replies = f.sqlite.prepare("SELECT * FROM calendar_itip_outbox WHERE event_id = ? AND method = 'REPLY'").all(receivedId);
+	assert.equal(replies.length, 1, JSON.stringify(replies));
+	assert.equal(replies[0].recipient, "org@example.test");
+	assert.match(f.sqlite.prepare("SELECT ics_body FROM calendar_itip_outbox_content WHERE id = ?").get(replies[0].content_id).ics_body, /PARTSTAT=ACCEPTED/);
+	const reset = await call(f, "CalendarEvent/set", { update: { [receivedId]: { [`recurrenceOverrides/${occurrenceKey}/participants/p1/participationStatus`]: "needs-action" } } });
+	assert.ok(reset.updated?.[receivedId], JSON.stringify(reset));
+	assert.equal(f.sqlite.prepare("SELECT status FROM calendar_occurrence_responses WHERE event_id = ? AND occurrence_ms = ?").get(receivedId, occurrenceMs).status, "needs-action");
+	assert.equal((await readEvent(f, receivedId)).recurrenceOverrides[occurrenceKey].participants.p1.participationStatus, "needs-action");
+
+	// The same reset works on an owned event answering for a guest.
+	const own = await createEvent(f, baseEvent({
+		uid: "own-cycle@example.test", title: "Own cycle", start: "2027-06-10T10:00:00", duration: "PT1H", timeZone: "UTC",
+		recurrenceRule: { frequency: "daily", count: 3 }, organizerCalendarAddress: "mailto:owner@example.test",
+		participants: {
+			p1: { "@type": "Participant", calendarAddress: "mailto:owner@example.test", email: "owner@example.test", isOwner: true, role: "chair", participationStatus: "accepted", expectReply: false },
+			p2: { "@type": "Participant", calendarAddress: "mailto:guest@example.test", email: "guest@example.test", role: "required", participationStatus: "needs-action", expectReply: true },
+		},
+	}));
+	const ownKey = "2027-06-11T10:00:00";
+	const ownMs = Date.parse("2027-06-11T10:00:00Z");
+	f.sqlite.prepare("INSERT INTO calendar_occurrence_responses (id, event_id, occurrence_ms, guest, status, updated_at) VALUES ('resp_own_1', ?, ?, 'guest@example.test', 'accepted', 1)").run(own.id, ownMs);
+	assert.equal((await readEvent(f, own.id)).recurrenceOverrides[ownKey].participants.p2.participationStatus, "accepted");
+	const ownReset = await call(f, "CalendarEvent/set", { update: { [own.id]: { [`recurrenceOverrides/${ownKey}/participants/p2/participationStatus`]: "needs-action" } } });
+	assert.ok(ownReset.updated?.[own.id], JSON.stringify(ownReset));
+	assert.equal(f.sqlite.prepare("SELECT status FROM calendar_occurrence_responses WHERE event_id = ? AND occurrence_ms = ?").get(own.id, ownMs).status, "needs-action");
+	assert.equal((await readEvent(f, own.id)).recurrenceOverrides[ownKey].participants.p2.participationStatus, "needs-action");
+});
+
+test("removing a guest from the series removes their answered occurrences from get and the stored body", async (t) => {
+	const f = await fixture(t, { multiple: true });
+	const participants = {
+		p1: { "@type": "Participant", calendarAddress: "mailto:owner@example.test", email: "owner@example.test", isOwner: true, role: "chair", participationStatus: "accepted", expectReply: false },
+		p2: { "@type": "Participant", calendarAddress: "mailto:guest@example.test", email: "guest@example.test", role: "required", participationStatus: "needs-action", expectReply: true },
+	};
+	const { id } = await createEvent(f, baseEvent({
+		uid: "remove-guest@example.test", title: "Remove guest", start: "2027-07-10T10:00:00", duration: "PT1H", timeZone: "UTC",
+		recurrenceRule: { frequency: "daily", count: 3 }, organizerCalendarAddress: "mailto:owner@example.test", participants,
+	}));
+	const key = "2027-07-11T10:00:00";
+	const answered = await call(f, "CalendarEvent/set", {
+		update: { [id]: { recurrenceOverrides: { [key]: { participants: {
+			p1: participants.p1,
+			p2: { ...participants.p2, participationStatus: "accepted" },
+		} } } } },
+	});
+	assert.ok(answered.updated?.[id], JSON.stringify(answered));
+	assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM calendar_occurrence_responses WHERE event_id = ?").get(id).n, 1);
+	assert.equal((await readEvent(f, id)).recurrenceOverrides[key].participants.p2.participationStatus, "accepted");
+	assert.match(f.sqlite.prepare("SELECT body FROM dav_calendar_objects WHERE id = ?").get(id).body.replace(/\r?\n[ \t]/g, ""), /ATTENDEE[^:\r\n]*PARTSTAT=ACCEPTED[^:\r\n]*:mailto:guest@example\.test/i);
+	const removed = await call(f, "CalendarEvent/set", { update: { [id]: { "participants/p2": null } } });
+	assert.ok(removed.updated?.[id], JSON.stringify(removed));
+	assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM calendar_occurrence_responses WHERE event_id = ?").get(id).n, 0, "the removed guest's response row goes");
+	const after = await readEvent(f, id);
+	assert.equal(JSON.stringify(after.recurrenceOverrides ?? {}).includes("guest@example.test"), false, JSON.stringify(after.recurrenceOverrides));
+	const body = f.sqlite.prepare("SELECT body FROM dav_calendar_objects WHERE id = ?").get(id).body;
+	const unfoldedBody = body.replace(/\r?\n[ \t]/g, "");
+	assert.equal(unfoldedBody.includes("mailto:guest@example.test"), false, unfoldedBody);
+	assert.equal(body.includes("RECURRENCE-ID"), false, "an override that only held the removed guest's answer is gone");
+});
+
+test("this and following on a native series moves stored occurrence overrides and answers to the fork", async (t) => {
+	const f = await fixture(t, { multiple: true });
+	const work = await createCalendar(f, { name: "Work" });
+	const uid = "native-split@example.test";
+	const participants = {
+		p1: { "@type": "Participant", calendarAddress: "mailto:owner@example.test", email: "owner@example.test", isOwner: true, role: "chair", participationStatus: "accepted", expectReply: false },
+		p2: { "@type": "Participant", calendarAddress: "mailto:guest@example.test", email: "guest@example.test", role: "required", participationStatus: "needs-action", expectReply: true },
+	};
+	const { id } = await createEvent(f, baseEvent({
+		calendarIds: { [work.id]: true }, uid, title: "Native series", start: "2027-07-10T10:00:00", duration: "PT1H", timeZone: "UTC",
+		recurrenceRule: { frequency: "daily", count: 5 }, organizerCalendarAddress: "mailto:owner@example.test", color: "#dc2626", participants,
+	}));
+	await app.registerInboundInvite(f.env, {
+		userId: "u1", mailboxId: "mb1", messageId: "m-native-reply", senderAddress: "guest@example.test", dmarc: "pass",
+		attachments: [{ filename: "reply.ics", type: "text/calendar; charset=utf-8", content: new TextEncoder().encode(ics(
+			"BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Test//EN", "METHOD:REPLY", "BEGIN:VEVENT", `UID:${uid}`, "DTSTAMP:20270101T000000Z",
+			"DTSTART:20270710T100000Z", "DTEND:20270710T110000Z", "SEQUENCE:0", "ORGANIZER:mailto:owner@example.test",
+			"ATTENDEE;PARTSTAT=ACCEPTED;CN=Guest:mailto:guest@example.test", "RECURRENCE-ID:20270712T100000Z", "END:VEVENT", "END:VCALENDAR",
+		)).buffer }],
+	});
+	const before = await readEvent(f, id);
+	const answeredKey = "2027-07-12T10:00:00";
+	const earlierKey = "2027-07-11T10:00:00";
+	// Editing another occurrence forces the answered occurrence into a stored override row on the native series.
+	const edited = await call(f, "CalendarEvent/set", {
+		update: { [id]: { recurrenceOverrides: {
+			[answeredKey]: before.recurrenceOverrides[answeredKey],
+			[earlierKey]: { title: "Earlier occurrence" },
+		} } },
+	});
+	assert.ok(edited.updated?.[id], JSON.stringify(edited));
+	assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM calendar_events WHERE dav_object_id = ? AND recurrence_id IS NOT NULL").get(id).n, 1, "the native series now holds a stored override row for the answered occurrence");
+	// Answering through the real web route still works on the native series before the split.
+	const webBefore = await app.eventsGet(new Request(`${ORIGIN}/api/calendar/events?start=2027-07-10T00:00:00.000Z&end=2027-07-16T00:00:00.000Z`));
+	assert.equal(webBefore.status, 200, await webBefore.clone().text());
+	const splitAt = "2027-07-12T10:00:00Z";
+	const split = await app.eventPatch(new Request(`${ORIGIN}/api/calendar/events/${id}`, {
+		method: "PATCH", headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({
+			title: "Native fork", description: "", location: "", attendees: ["guest@example.test"],
+			startsAt: splitAt, endsAt: "2027-07-12T11:00:00Z", repeat: "daily", timeZone: "UTC", effectiveFrom: splitAt,
+		}),
+	}), { params: Promise.resolve({ eventId: id }) });
+	assert.equal(split.status, 200, await split.clone().text());
+	const fork = f.sqlite.prepare("SELECT id FROM calendar_events WHERE user_id = 'u1' AND title = 'Native fork' AND recurrence_id IS NULL").get();
+	assert.ok(fork, "web split created the native fork");
+	const splitMs = Date.parse(splitAt);
+	const splitSec = splitMs / 1000;
+	assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM calendar_events WHERE dav_object_id = ? AND recurrence_id >= ?").get(id, splitSec).n, 0, "no DAV override row stays on the old series");
+	assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM calendar_events WHERE dav_object_id = ?").get(fork.id).n, 0, "the fork is a native series");
+	assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM calendar_occurrence_responses WHERE event_id = ? AND occurrence_ms >= ?").get(id, splitMs).n, 0, "the response row moved off the old series");
+	const moved = f.sqlite.prepare("SELECT occurrence_ms, title FROM calendar_event_overrides WHERE event_id = ? AND occurrence_ms = ?").get(fork.id, splitMs);
+	assert.ok(moved, "the override row lives on the native fork");
+	assert.equal(moved.occurrence_ms, splitMs);
+	const movedAnswer = f.sqlite.prepare("SELECT status FROM calendar_occurrence_responses WHERE event_id = ? AND occurrence_ms = ? AND guest = 'guest@example.test'").get(fork.id, splitMs);
+	assert.equal(movedAnswer?.status, "accepted", "the answered occurrence keeps its answer on the fork");
+	const oldAfter = await readEvent(f, id);
+	const forkAfter = await readEvent(f, fork.id);
+	assert.equal(oldAfter.recurrenceOverrides?.[answeredKey], undefined, "the old series no longer shows the moved occurrence");
+	assert.equal(oldAfter.recurrenceOverrides?.[earlierKey]?.title, "Earlier occurrence");
+	assert.equal(forkAfter.recurrenceOverrides?.[answeredKey]?.participants?.p2?.participationStatus, "accepted");
+	const web = await app.eventsGet(new Request(`${ORIGIN}/api/calendar/events?start=2027-07-10T00:00:00.000Z&end=2027-07-16T00:00:00.000Z`));
+	assert.equal(web.status, 200, await web.clone().text());
+	const webData = await web.json();
+	assert.ok(webData.overrides?.[fork.id]?.some((entry) => entry.occurrenceMs === splitMs), JSON.stringify(webData.overrides));
+	assert.ok(webData.occurrenceResponses?.[fork.id]?.some((entry) => entry.occurrenceMs === splitMs && entry.guest === "guest@example.test" && entry.status === "accepted"), JSON.stringify(webData.occurrenceResponses));
+	const expanded = app.expandCalendarEvents(webData.events, new Date("2027-07-10T00:00:00.000Z"), new Date("2027-07-16T00:00:00.000Z"), app.toCalendarOverrides(webData.overrides));
+	const starts = expanded.map((entry) => new Date(entry.startsAt).toISOString()).sort();
+	assert.deepEqual(starts, [
+		"2027-07-10T10:00:00.000Z", "2027-07-11T10:00:00.000Z", "2027-07-12T10:00:00.000Z", "2027-07-13T10:00:00.000Z", "2027-07-14T10:00:00.000Z",
+	], "the split leaves every occurrence exactly once");
+});
+
+test("this and following on a DAV series converts occurrence overrides for the fork and cleans them on a second split and delete", async (t) => {
+	const f = await fixture(t, { multiple: true });
+	f.sqlite.exec("UPDATE app_settings SET dav_enabled = 1 WHERE id = 'default'");
+	app.clearDavEnabledCache();
+	const davKey = await newKey(f, ["dav"]);
+	const basic = `Basic ${Buffer.from(`owner@example.test:${davKey}`).toString("base64")}`;
+	const davEnv = { ...f.env, MAILFLARE_RUNTIME: undefined };
+	const uid = "dav-split@example.test";
+	const put = await app.handleDavRequest(new Request(`${ORIGIN}${CAL}${uid}.ics`, {
+		method: "PUT", headers: { Authorization: basic, "Content-Type": "text/calendar", "If-None-Match": "*" },
+		body: ics("BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Test//EN", "BEGIN:VEVENT", `UID:${uid}`, "DTSTAMP:20270801T000000Z",
+			"DTSTART:20270801T090000Z", "DTEND:20270801T100000Z", "RRULE:FREQ=DAILY;COUNT=5", "SUMMARY:DAV series",
+			"ORGANIZER:mailto:owner@example.test", "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:guest@example.test", "END:VEVENT", "END:VCALENDAR"),
+	}), davEnv);
+	assert.equal(put.status, 201, await put.clone().text());
+	const id = f.sqlite.prepare("SELECT id FROM dav_calendar_objects WHERE name = ?").get(`${uid}.ics`).id;
+	const before = await readEvent(f, id);
+	const guestId = Object.entries(before.participants).find(([, participant]) => participant.email === "guest@example.test")?.[0];
+	assert.ok(guestId, JSON.stringify(before.participants));
+	const key = "2027-08-03T09:00:00";
+	const laterKey = "2027-08-05T09:00:00";
+	const edited = await call(f, "CalendarEvent/set", {
+		update: { [id]: { recurrenceOverrides: {
+			[key]: { title: "Moved DAV occurrence", participants: {
+				...before.participants,
+				[guestId]: { ...before.participants[guestId], participationStatus: "accepted" },
+			} },
+			[laterKey]: { title: "Later DAV occurrence", locations: { l1: { "@type": "Location", name: "Room 2" } } },
+		} } },
+	});
+	assert.ok(edited.updated?.[id], JSON.stringify(edited));
+	const splitSec = Date.parse("2027-08-03T09:00:00Z") / 1000;
+	const laterSec = Date.parse("2027-08-05T09:00:00Z") / 1000;
+	assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM calendar_events WHERE dav_object_id = ? AND recurrence_id = ?").get(id, splitSec).n, 1);
+	const split = await app.eventPatch(new Request(`${ORIGIN}/api/calendar/events/${id}`, {
+		method: "PATCH", headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({
+			title: "DAV fork", description: "", location: "", attendees: ["guest@example.test"],
+			startsAt: "2027-08-03T09:00:00Z", endsAt: "2027-08-03T10:00:00Z", repeat: "daily", timeZone: "UTC", effectiveFrom: "2027-08-03T09:00:00Z",
+		}),
+	}), { params: Promise.resolve({ eventId: id }) });
+	assert.equal(split.status, 200, await split.clone().text());
+	const fork = f.sqlite.prepare("SELECT id, dav_object_id FROM calendar_events WHERE user_id = 'u1' AND title = 'DAV fork' AND recurrence_id IS NULL").get();
+	assert.ok(fork, "web split created the fork from the DAV series");
+	assert.equal(fork.dav_object_id, null, "the fork is a native series");
+	assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM calendar_events WHERE dav_object_id = ? AND recurrence_id >= ?").get(id, splitSec).n, 0, "the old DAV series has no override row after the split");
+	assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM calendar_events WHERE dav_object_id = ?").get(fork.id).n, 0, "the fork has no DAV override rows");
+	const moved = f.sqlite.prepare("SELECT title FROM calendar_event_overrides WHERE event_id = ? AND occurrence_ms = ?").get(fork.id, splitSec * 1000);
+	assert.ok(moved, "the DAV override row became a native override on the fork");
+	assert.equal(moved.title, "Moved DAV occurrence");
+	const movedLater = f.sqlite.prepare("SELECT title, location FROM calendar_event_overrides WHERE event_id = ? AND occurrence_ms = ?").get(fork.id, laterSec * 1000);
+	assert.ok(movedLater, "the later override also moved to the fork");
+	assert.equal(movedLater.title, "Later DAV occurrence");
+	assert.equal(movedLater.location, "Room 2");
+	const movedAnswer = f.sqlite.prepare("SELECT status FROM calendar_occurrence_responses WHERE event_id = ? AND occurrence_ms = ? AND guest = 'guest@example.test'").get(fork.id, splitSec * 1000);
+	assert.equal(movedAnswer?.status, "accepted");
+	const oldAfter = await readEvent(f, id);
+	const forkAfter = await readEvent(f, fork.id);
+	assert.equal(oldAfter.recurrenceOverrides?.[key], undefined);
+	assert.equal(forkAfter.recurrenceOverrides?.[key]?.title, "Moved DAV occurrence");
+	assert.equal(forkAfter.recurrenceOverrides?.[key]?.participants?.[guestId]?.participationStatus, "accepted");
+	assert.equal(forkAfter.recurrenceOverrides?.[laterKey]?.locations?.l1?.name, "Room 2");
+	const web = await app.eventsGet(new Request(`${ORIGIN}/api/calendar/events?start=2027-08-01T00:00:00.000Z&end=2027-08-07T00:00:00.000Z`));
+	assert.equal(web.status, 200, await web.clone().text());
+	const webData = await web.json();
+	assert.ok(webData.overrides?.[fork.id]?.some((entry) => entry.occurrenceMs === splitSec * 1000 && entry.title === "Moved DAV occurrence"), JSON.stringify(webData.overrides));
+	assert.ok(webData.occurrenceResponses?.[fork.id]?.some((entry) => entry.occurrenceMs === splitSec * 1000 && entry.guest === "guest@example.test" && entry.status === "accepted"), JSON.stringify(webData.occurrenceResponses));
+	const dav = await app.handleDavRequest(new Request(`${ORIGIN}${CAL}${fork.id}.ics`, { headers: { Authorization: basic } }), davEnv);
+	assert.equal(dav.status, 200, await dav.clone().text());
+	const davBody = (await dav.text()).replace(/\r?\n[ \t]/g, "");
+	assert.match(davBody, /RECURRENCE-ID[^:\r\n]*:20270803T090000Z?/i);
+	assert.match(davBody, /SUMMARY:Moved DAV occurrence/i);
+	assert.match(davBody, /LOCATION:Room 2/i);
+	// A second split moves the later override to the next fork; deleting from there removes it.
+	const second = await app.eventPatch(new Request(`${ORIGIN}/api/calendar/events/${fork.id}`, {
+		method: "PATCH", headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({
+			title: "Second fork", description: "", location: "", attendees: ["guest@example.test"],
+			startsAt: "2027-08-04T09:00:00Z", endsAt: "2027-08-04T10:00:00Z", repeat: "daily", timeZone: "UTC", effectiveFrom: "2027-08-04T09:00:00Z",
+		}),
+	}), { params: Promise.resolve({ eventId: fork.id }) });
+	assert.equal(second.status, 200, await second.clone().text());
+	const fork2 = f.sqlite.prepare("SELECT id FROM calendar_events WHERE user_id = 'u1' AND title = 'Second fork' AND recurrence_id IS NULL").get();
+	assert.ok(fork2, "second split created its fork");
+	assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM calendar_event_overrides WHERE event_id = ? AND occurrence_ms >= ?").get(fork.id, Date.parse("2027-08-04T09:00:00Z")).n, 0);
+	assert.equal(f.sqlite.prepare("SELECT title FROM calendar_event_overrides WHERE event_id = ? AND occurrence_ms = ?").get(fork2.id, laterSec * 1000)?.title, "Later DAV occurrence");
+	assert.ok(f.sqlite.prepare("SELECT 1 FROM calendar_event_overrides WHERE event_id = ? AND occurrence_ms = ?").get(fork.id, splitSec * 1000), "the earlier override stays on the first fork");
+	const deleted = await app.eventDelete(new Request(`${ORIGIN}/api/calendar/events/${fork2.id}`, {
+		method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ effectiveFrom: "2027-08-05T09:00:00Z" }),
+	}), { params: Promise.resolve({ eventId: fork2.id }) });
+	assert.equal(deleted.status, 200, await deleted.clone().text());
+	assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM calendar_event_overrides WHERE event_id = ? AND occurrence_ms >= ?").get(fork2.id, laterSec * 1000).n, 0, "deleting from a date removes the override");
+	assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM calendar_occurrence_responses WHERE event_id = ? AND occurrence_ms >= ?").get(fork2.id, laterSec * 1000).n, 0, "deleting from a date removes its answers");
+});
+
+test("this and following promotes a DAV fork when a moved override carries data native tables cannot hold", async (t) => {
+	const f = await fixture(t, { multiple: true });
+	f.sqlite.exec("UPDATE app_settings SET dav_enabled = 1 WHERE id = 'default'");
+	app.clearDavEnabledCache();
+	const davKey = await newKey(f, ["dav"]);
+	const basic = `Basic ${Buffer.from(`owner@example.test:${davKey}`).toString("base64")}`;
+	const davEnv = { ...f.env, MAILFLARE_RUNTIME: undefined };
+	const uid = "rich-split@example.test";
+	const put = await app.handleDavRequest(new Request(`${ORIGIN}${CAL}${uid}.ics`, {
+		method: "PUT", headers: { Authorization: basic, "Content-Type": "text/calendar", "If-None-Match": "*" },
+		body: ics("BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Test//EN",
+			"BEGIN:VEVENT", `UID:${uid}`, "DTSTAMP:20270901T000000Z", "DTSTART:20270901T090000Z", "DTEND:20270901T100000Z", "RRULE:FREQ=DAILY;COUNT=5", "SUMMARY:Rich series",
+			"ORGANIZER:mailto:owner@example.test", "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:guest@example.test", "END:VEVENT",
+			"BEGIN:VEVENT", `UID:${uid}`, "DTSTAMP:20270901T000000Z", "RECURRENCE-ID:20270903T090000Z", "DTSTART:20270903T110000Z", "DTEND:20270903T120000Z",
+			"STATUS:TENTATIVE", "SUMMARY:Rich override", "DESCRIPTION:Keep me", "LOCATION:Room R",
+			"ORGANIZER:mailto:owner@example.test", "ATTENDEE;PARTSTAT=ACCEPTED;RSVP=TRUE:mailto:guest@example.test", "END:VEVENT", "END:VCALENDAR"),
+	}), davEnv);
+	assert.equal(put.status, 201, await put.clone().text());
+	const id = f.sqlite.prepare("SELECT id FROM dav_calendar_objects WHERE name = ?").get(`${uid}.ics`).id;
+	const overrideSec = Date.parse("2027-09-03T09:00:00Z") / 1000;
+	f.sqlite.prepare("UPDATE calendar_events SET color = '#ff0000', use_calendar_color = 0 WHERE dav_object_id = ? AND recurrence_id = ?").run(id, overrideSec);
+	assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM calendar_events WHERE dav_object_id = ? AND recurrence_id IS NOT NULL").get(id).n, 1);
+	const split = await app.eventPatch(new Request(`${ORIGIN}/api/calendar/events/${id}`, {
+		method: "PATCH", headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({
+			title: "Rich fork", description: "", location: "", attendees: ["guest@example.test"],
+			startsAt: "2027-09-02T09:00:00Z", endsAt: "2027-09-02T10:00:00Z", repeat: "daily", timeZone: "UTC", effectiveFrom: "2027-09-02T09:00:00Z",
+		}),
+	}), { params: Promise.resolve({ eventId: id }) });
+	assert.equal(split.status, 200, await split.clone().text());
+	const fork = f.sqlite.prepare("SELECT id, dav_object_id FROM calendar_events WHERE user_id = 'u1' AND title = 'Rich fork' AND recurrence_id IS NULL").get();
+	assert.ok(fork, "the split created the fork");
+	assert.equal(fork.dav_object_id, fork.id, "a rich override keeps the fork as a DAV-style master");
+	const moved = f.sqlite.prepare("SELECT title, color, use_calendar_color, event_status, participants FROM calendar_events WHERE dav_object_id = ? AND recurrence_id = ?").get(fork.id, overrideSec);
+	assert.ok(moved, "the rich override moved as a DAV row");
+	assert.equal(moved.title, "Rich override");
+	assert.equal(moved.color, "#ff0000");
+	assert.equal(moved.use_calendar_color, 0);
+	assert.equal(moved.event_status, "tentative");
+	assert.equal(JSON.parse(moved.participants).p2?.participationStatus ?? Object.values(JSON.parse(moved.participants)).find((participant) => participant.email === "guest@example.test")?.participationStatus, "accepted");
+	assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM calendar_event_overrides WHERE event_id = ?").get(fork.id).n, 0);
+	const stored = f.sqlite.prepare("SELECT body FROM dav_calendar_objects WHERE id = ?").get(fork.id);
+	assert.ok(stored?.body, "the promoted fork has a rendered stored body");
+	const forkAfter = await readEvent(f, fork.id);
+	const key = Object.keys(forkAfter.recurrenceOverrides ?? {}).find((entry) => entry.startsWith("2027-09-03"));
+	assert.equal(forkAfter.recurrenceOverrides?.[key]?.title, "Rich override");
+	assert.equal(forkAfter.recurrenceOverrides?.[key]?.description, "Keep me");
+	assert.equal(Object.values(forkAfter.recurrenceOverrides?.[key]?.participants ?? {}).find((participant) => participant.email === "guest@example.test")?.participationStatus, "accepted");
+	assert.equal(forkAfter.recurrenceOverrides?.[key]?.status, "tentative");
+	const dav = await app.handleDavRequest(new Request(`${ORIGIN}${CAL}${fork.id}.ics`, { headers: { Authorization: basic } }), davEnv);
+	assert.equal(dav.status, 200, await dav.clone().text());
+	const davBody = (await dav.text()).replace(/\r?\n[ \t]/g, "");
+	assert.match(davBody, /RECURRENCE-ID[^:\r\n]*:20270903T090000/i);
+	assert.match(davBody, /SUMMARY:Rich override/i);
+	assert.match(davBody, /STATUS:TENTATIVE/i);
+	assert.match(davBody, /COLOR:red/i);
+	assert.match(davBody, /ATTENDEE[^:\r\n]*PARTSTAT=ACCEPTED[^:\r\n]*:mailto:guest@example\.test/i);
+	const web = await app.eventsGet(new Request(`${ORIGIN}/api/calendar/events?start=2027-09-01T00:00:00.000Z&end=2027-09-06T00:00:00.000Z`));
+	const webData = await web.json();
+	assert.ok(webData.events.some((event) => event.id === fork.id));
+	const webOverride = webData.events.find((event) => event.title === "Rich override");
+	assert.ok(webOverride, "web GET still sees the rich override");
+	assert.equal(webOverride.color, "#ff0000");
+	assert.ok(webOverride.useCalendarColor === false || webOverride.useCalendarColor === 0, JSON.stringify(webOverride.useCalendarColor));
+	const second = await app.eventPatch(new Request(`${ORIGIN}/api/calendar/events/${fork.id}`, {
+		method: "PATCH", headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({
+			title: "Rich second", description: "", location: "", attendees: ["guest@example.test"],
+			startsAt: "2027-09-03T09:00:00Z", endsAt: "2027-09-03T10:00:00Z", repeat: "daily", timeZone: "UTC", effectiveFrom: "2027-09-03T09:00:00Z",
+		}),
+	}), { params: Promise.resolve({ eventId: fork.id }) });
+	assert.equal(second.status, 200, await second.clone().text());
+	const fork2 = f.sqlite.prepare("SELECT id, dav_object_id FROM calendar_events WHERE user_id = 'u1' AND title = 'Rich second' AND recurrence_id IS NULL").get();
+	assert.ok(fork2, "the second split created a fork");
+	assert.equal(fork2.dav_object_id, fork2.id);
+	assert.equal(f.sqlite.prepare("SELECT dav_object_id, title FROM calendar_events WHERE user_id = 'u1' AND title = 'Rich override' AND recurrence_id = ?").get(overrideSec)?.dav_object_id, fork2.id);
+	const oldRichAfter = await readEvent(f, fork.id);
+	assert.equal(oldRichAfter.recurrenceOverrides?.[key], undefined, "the old fork drops the moved override");
+	const oldDav = await app.handleDavRequest(new Request(`${ORIGIN}${CAL}${fork.id}.ics`, { headers: { Authorization: basic } }), davEnv);
+	assert.equal(oldDav.status, 200, await oldDav.clone().text());
+	assert.doesNotMatch((await oldDav.text()).replace(/\r?\n[ \t]/g, ""), /RECURRENCE-ID[^:\r\n]*:20270903T090000/i);
+	const fork2After = await readEvent(f, fork2.id);
+	const fork2Key = Object.keys(fork2After.recurrenceOverrides ?? {}).find((entry) => entry.startsWith("2027-09-03"));
+	assert.equal(fork2After.recurrenceOverrides?.[fork2Key]?.title, "Rich override");
+	const deleted = await app.eventDelete(new Request(`${ORIGIN}/api/calendar/events/${fork2.id}`, {
+		method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({}),
+	}), { params: Promise.resolve({ eventId: fork2.id }) });
+	assert.equal(deleted.status, 200, await deleted.clone().text());
+	assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM calendar_events WHERE id = ? OR dav_object_id = ?").get(fork2.id, fork2.id).n, 0, "deleting the rich fork removes its DAV override rows");
+});
+
+test("web invite route answers a mail-updated single occurrence", async (t) => {
+	const f = await fixture(t, { multiple: true });
+	const uid = "mail-occ-answer@example.test";
+	f.sqlite.exec("UPDATE app_settings SET dav_enabled = 1 WHERE id = 'default'");
+	app.clearDavEnabledCache();
+	const davKey = await newKey(f, ["dav"]);
+	const basic = `Basic ${Buffer.from(`owner@example.test:${davKey}`).toString("base64")}`;
+	const davEnv = { ...f.env, MAILFLARE_RUNTIME: undefined };
+	const put = await app.handleDavRequest(new Request(`${ORIGIN}${CAL}${uid}.ics`, {
+		method: "PUT", headers: { Authorization: basic, "Content-Type": "text/calendar", "If-None-Match": "*" },
+		body: ics("BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Test//EN", "BEGIN:VEVENT", `UID:${uid}`, "DTSTAMP:20270801T000000Z",
+			"DTSTART:20270801T090000Z", "DTEND:20270801T100000Z", "RRULE:FREQ=DAILY;COUNT=3", "SUMMARY:Mail series",
+			"ORGANIZER:mailto:org@example.test", "ATTENDEE;PARTSTAT=ACCEPTED;RSVP=TRUE:mailto:owner@example.test", "END:VEVENT", "END:VCALENDAR"),
+	}), davEnv);
+	assert.equal(put.status, 201, await put.clone().text());
+	const id = f.sqlite.prepare("SELECT id FROM dav_calendar_objects WHERE name = ?").get(`${uid}.ics`).id;
+	const occurrenceText = ics(
+		"BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Test//EN", "METHOD:REQUEST", "BEGIN:VEVENT", `UID:${uid}`, "DTSTAMP:20270801T100000Z",
+		"RECURRENCE-ID:20270802T090000Z", "DTSTART:20270802T110000Z", "DTEND:20270802T120000Z", "SEQUENCE:1", "SUMMARY:Moved by mail",
+		"ORGANIZER:mailto:org@example.test", "ATTENDEE;PARTSTAT=ACCEPTED;RSVP=TRUE:mailto:owner@example.test", "END:VEVENT", "END:VCALENDAR",
+	);
+	await seedInviteMessage(f, "m-occ-update", occurrenceText, "org@example.test");
+	await app.registerInboundInvite(f.env, {
+		userId: "u1", mailboxId: "mb1", messageId: "m-occ-update", senderAddress: "org@example.test", dmarc: "pass",
+		attachments: [{ filename: "invite.ics", type: "text/calendar; charset=utf-8", content: new TextEncoder().encode(occurrenceText).buffer }],
+	});
+	const answered = await app.invitePost(new Request(`${ORIGIN}/api/messages/m-occ-update/invite`, {
+		method: "POST", headers: { "Content-Type": "application/json", Origin: ORIGIN }, body: JSON.stringify({ response: "accepted", sendReply: false }),
+	}), { params: Promise.resolve({ messageId: "m-occ-update" }) });
+	assert.equal(answered.status, 200, await answered.clone().text());
+	const event = await readEvent(f, id);
+	const key = Object.keys(event.recurrenceOverrides ?? {}).find((entry) => entry.startsWith("2027-08-02"));
+	assert.ok(key, JSON.stringify(event.recurrenceOverrides));
+	const own = Object.values(event.recurrenceOverrides[key].participants ?? {}).find((participant) => String(participant.email ?? participant.calendarAddress ?? "").toLowerCase().includes("owner@example.test"));
+	assert.equal(own?.participationStatus, "accepted", JSON.stringify(event.recurrenceOverrides[key]));
+	assert.ok(event.recurrenceOverrides[key].participants, "the occurrence carries its participant map");
+	const web = await app.eventsGet(new Request(`${ORIGIN}/api/calendar/events?start=2027-08-01T00:00:00.000Z&end=2027-08-04T00:00:00.000Z`));
+	assert.equal(web.status, 200, await web.clone().text());
+	const webData = await web.json();
+	assert.ok(webData.occurrenceResponses?.[id]?.some((entry) => entry.guest === "owner@example.test" && entry.status === "accepted"), JSON.stringify(webData.occurrenceResponses));
+	// The CalDAV body carries the answer on the occurrence override.
+	const dav = await app.handleDavRequest(new Request(`${ORIGIN}${CAL}${uid}.ics`, { headers: { Authorization: basic } }), davEnv);
+	assert.equal(dav.status, 200, await dav.clone().text());
+	const davBody = (await dav.text()).replace(/\r?\n[ \t]/g, "");
+	assert.match(davBody, /RECURRENCE-ID[^:\r\n]*:20270802T090000Z/i);
+	assert.match(davBody, /ATTENDEE[^:\r\n]*PARTSTAT=ACCEPTED[^:\r\n]*:mailto:owner@example\.test/i);
+});
+
+test("an occurrence answer records only the invited address the reply goes out from", async (t) => {
+	const f = await fixture(t, { multiple: true });
+	f.sqlite.exec("INSERT INTO mailbox_aliases (id, mailbox_id, domain_id, local_part, label, enabled, created_at) VALUES ('al3', 'mb1', 'd1', 'team', 'Team alias', 1, 1)");
+	const id = "evt_multi_answer";
+	const now = Math.floor(Date.now() / 1000);
+	const start = Date.parse("2027-10-01T09:00:00Z") / 1000;
+	const participants = {
+		p1: { "@type": "Participant", calendarAddress: "mailto:team@example.test", email: "team@example.test", role: "required", participationStatus: "needs-action", expectReply: true },
+		p2: { "@type": "Participant", calendarAddress: "mailto:owner@example.test", email: "owner@example.test", role: "required", participationStatus: "needs-action", expectReply: true },
+		p3: { "@type": "Participant", calendarAddress: "mailto:org@example.test", email: "org@example.test", isOwner: true, role: "chair", participationStatus: "accepted" },
+	};
+	f.sqlite.prepare(`INSERT INTO calendar_events (id, user_id, mailbox_id, title, starts_at, ends_at, time_zone, repeat, repeat_days, repeat_until, excluded_occurrences, attendees, response_status, invite_message_id, invite_sender, invite_sequence, event_sequence, uid, organizer, privacy, event_status, participants, is_draft, use_default_alerts, created_at, updated_at)
+		VALUES (?, 'u1', 'mb1', 'Multi answer', ?, ?, 'UTC', 'daily', '[]', ?, '[]', ?, 'needs-action', 'm-multi-answer', 'org@example.test', 0, 0, 'multi-answer@example.test', 'org@example.test', 'public', 'confirmed', ?, 0, 0, ?, ?)`)
+		.run(id, start, start + 3600, start + 4 * 86400, JSON.stringify(["team@example.test", "owner@example.test", "org@example.test"]), JSON.stringify(participants), now, now);
+	await seedInviteMessage(f, "m-multi-answer", ics(
+		"BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Test//EN", "METHOD:REQUEST", "BEGIN:VEVENT", "UID:multi-answer@example.test",
+		"DTSTAMP:20270101T000000Z", "RECURRENCE-ID:20271002T090000Z", "DTSTART:20271002T090000Z", "DTEND:20271002T100000Z", "SEQUENCE:1", "SUMMARY:Multi answer",
+		"ORGANIZER:mailto:org@example.test", "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:team@example.test", "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:owner@example.test", "END:VEVENT", "END:VCALENDAR",
+	), "org@example.test", "team@example.test, owner@example.test");
+	const answered = await app.invitePost(new Request(`${ORIGIN}/api/messages/m-multi-answer/invite`, {
+		method: "POST", headers: { "Content-Type": "application/json", Origin: ORIGIN }, body: JSON.stringify({ response: "accepted" }),
+	}), { params: Promise.resolve({ messageId: "m-multi-answer" }) });
+	assert.equal(answered.status, 200, await answered.clone().text());
+	const occurrenceMs = Date.parse("2027-10-02T09:00:00Z");
+	const rows = f.sqlite.prepare("SELECT guest, status FROM calendar_occurrence_responses WHERE event_id = ? AND occurrence_ms = ? ORDER BY guest").all(id, occurrenceMs);
+	assert.deepEqual(rows, [{ guest: "team@example.test", status: "accepted" }], "only the address the reply goes out from answers");
+	assert.equal(globalThis.__jmapMails.at(-1)[1].from, "team@example.test");
+});
+
+test("a read-only delegate records no occurrence answer", async (t) => {
+	const f = await fixture(t, { multiple: true });
+	f.sqlite.exec("UPDATE users SET email = 'reader@example.test' WHERE id = 'u2'");
+	f.sqlite.exec("INSERT INTO mailboxes (id, user_id, domain_id, local_part, display_name, type, disabled, created_at) VALUES ('mb-team', 'u1', 'd1', 'shared', 'Shared', 'shared', 0, 1)");
+	f.sqlite.exec("INSERT INTO mailbox_access (id, mailbox_id, user_id, permission, created_at) VALUES ('ma1', 'mb-team', 'u2', 'read_only', 1)");
+	globalThis.__jmapUser = { ...f.sqlite.prepare("SELECT * FROM users WHERE id = 'u2'").get(), calendarEnabled: true, timeZone: "Europe/Berlin" };
+	const id = "evt_readonly_answer";
+	const now = Math.floor(Date.now() / 1000);
+	const start = Date.parse("2027-10-01T09:00:00Z") / 1000;
+	const uid = "readonly-answer@example.test";
+	const participants = {
+		p1: { "@type": "Participant", calendarAddress: "mailto:shared@example.test", email: "shared@example.test", role: "required", participationStatus: "needs-action", expectReply: true },
+		p2: { "@type": "Participant", calendarAddress: "mailto:org@example.test", email: "org@example.test", isOwner: true, role: "chair", participationStatus: "accepted" },
+	};
+	f.sqlite.prepare(`INSERT INTO calendar_events (id, user_id, mailbox_id, title, starts_at, ends_at, time_zone, repeat, repeat_days, repeat_until, excluded_occurrences, attendees, response_status, invite_message_id, invite_sender, invite_sequence, event_sequence, uid, organizer, privacy, event_status, participants, is_draft, use_default_alerts, created_at, updated_at)
+		VALUES (?, 'u2', 'mb-team', 'Read only answer', ?, ?, 'UTC', 'daily', '[]', ?, '[]', ?, 'needs-action', 'm-readonly-answer', 'org@example.test', 0, 0, ?, 'org@example.test', 'public', 'confirmed', ?, 0, 0, ?, ?)`)
+		.run(id, start, start + 3600, start + 4 * 86400, JSON.stringify(["shared@example.test", "org@example.test"]), uid, JSON.stringify(participants), now, now);
+	const text = ics(
+		"BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Test//EN", "METHOD:REQUEST", "BEGIN:VEVENT", `UID:${uid}`,
+		"DTSTAMP:20270101T000000Z", "RECURRENCE-ID:20271002T090000Z", "DTSTART:20271002T090000Z", "DTEND:20271002T100000Z", "SEQUENCE:1", "SUMMARY:Read only answer",
+		"ORGANIZER:mailto:org@example.test", "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:shared@example.test", "END:VEVENT", "END:VCALENDAR",
+	);
+	const bytes = new TextEncoder().encode(text);
+	const key = "attachments/m-readonly-answer/att/invite.ics";
+	await f.env.BUCKET.put(key, bytes);
+	f.sqlite.prepare("INSERT INTO messages (id, user_id, mailbox_id, direction, provider_message_id, from_addr, to_addr, subject, status, read, thread_id, created_at) VALUES ('m-readonly-answer', 'u2', 'mb-team', 'inbound', '<m-readonly@example.test>', 'org@example.test', 'shared@example.test', 'Invitation', 'received', 1, 'thr-readonly', 1)").run();
+	f.sqlite.prepare("INSERT INTO message_attachments (id, message_id, filename, content_type, size, disposition, r2_key, created_at) VALUES ('att-readonly', 'm-readonly-answer', 'invite.ics', 'text/calendar', ?, 'attachment', ?, 1)").run(bytes.byteLength, key);
+	const answered = await app.invitePost(new Request(`${ORIGIN}/api/messages/m-readonly-answer/invite`, {
+		method: "POST", headers: { "Content-Type": "application/json", Origin: ORIGIN }, body: JSON.stringify({ response: "accepted", sendReply: false }),
+	}), { params: Promise.resolve({ messageId: "m-readonly-answer" }) });
+	assert.equal(answered.status, 200, await answered.clone().text());
+	assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM calendar_occurrence_responses WHERE event_id = ?").get(id).n, 0, "a read-only delegate records no answer");
+});
+
+test("an occurrence answer on an older revision leaves the series responseStatus alone", async (t) => {
+	const f = await fixture(t, { multiple: true });
+	const id = "evt_status_branch";
+	const now = Math.floor(Date.now() / 1000);
+	const start = Date.parse("2027-10-01T09:00:00Z") / 1000;
+	const uid = "status-branch@example.test";
+	const participants = {
+		p1: { "@type": "Participant", calendarAddress: "mailto:owner@example.test", email: "owner@example.test", role: "required", participationStatus: "accepted", expectReply: true },
+		p2: { "@type": "Participant", calendarAddress: "mailto:org@example.test", email: "org@example.test", isOwner: true, role: "chair", participationStatus: "accepted" },
+	};
+	f.sqlite.prepare(`INSERT INTO calendar_events (id, user_id, mailbox_id, title, starts_at, ends_at, time_zone, repeat, repeat_days, repeat_until, excluded_occurrences, attendees, response_status, invite_message_id, invite_sender, invite_sequence, event_sequence, uid, organizer, privacy, event_status, participants, is_draft, use_default_alerts, created_at, updated_at)
+		VALUES (?, 'u1', 'mb1', 'Status series', ?, ?, 'UTC', 'daily', '[]', ?, '[]', ?, 'accepted', 'm-status-branch', 'org@example.test', 5, 0, ?, 'org@example.test', 'public', 'confirmed', ?, 0, 0, ?, ?)`)
+		.run(id, start, start + 3600, start + 4 * 86400, JSON.stringify(["owner@example.test", "org@example.test"]), uid, JSON.stringify(participants), now, now);
+	await seedInviteMessage(f, "m-status-branch", ics(
+		"BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Test//EN", "METHOD:REQUEST", "BEGIN:VEVENT", `UID:${uid}`,
+		"DTSTAMP:20270101T000000Z", "RECURRENCE-ID:20271002T090000Z", "DTSTART:20271002T090000Z", "DTEND:20271002T100000Z", "SEQUENCE:1", "SUMMARY:Status series",
+		"ORGANIZER:mailto:org@example.test", "ATTENDEE;PARTSTAT=ACCEPTED;RSVP=TRUE:mailto:owner@example.test", "END:VEVENT", "END:VCALENDAR",
+	), "org@example.test");
+	const answered = await app.invitePost(new Request(`${ORIGIN}/api/messages/m-status-branch/invite`, {
+		method: "POST", headers: { "Content-Type": "application/json", Origin: ORIGIN }, body: JSON.stringify({ response: "tentative", sendReply: false }),
+	}), { params: Promise.resolve({ messageId: "m-status-branch" }) });
+	assert.equal(answered.status, 200, await answered.clone().text());
+	assert.equal(f.sqlite.prepare("SELECT response_status FROM calendar_events WHERE id = ?").get(id).response_status, "accepted", "the series answer is not replaced by an occurrence answer");
+	assert.equal(f.sqlite.prepare("SELECT status FROM calendar_occurrence_responses WHERE event_id = ? AND occurrence_ms = ? AND guest = 'owner@example.test'").get(id, Date.parse("2027-10-02T09:00:00Z"))?.status, "tentative");
+});
+
+test("real mail invite route answers a received invitation read back over JMAP", async (t) => {
+	const f = await fixture(t, { multiple: true });
+	const id = "evt_route_invite";
+	const now = Math.floor(Date.now() / 1000);
+	const participants = {
+		p1: { "@type": "Participant", calendarAddress: "mailto:owner@example.test", email: "owner@example.test", role: "required", participationStatus: "needs-action", expectReply: true },
+		p2: { "@type": "Participant", calendarAddress: "mailto:org@example.test", email: "org@example.test", isOwner: true, role: "chair", participationStatus: "accepted" },
+	};
+	const start = Date.parse("2027-11-01T09:00:00Z") / 1000;
+	f.sqlite.prepare(`INSERT INTO calendar_events (id, user_id, mailbox_id, title, starts_at, ends_at, time_zone, repeat, repeat_days, excluded_occurrences, attendees, response_status, invite_message_id, invite_sender, invite_sequence, event_sequence, uid, organizer, privacy, event_status, participants, is_draft, use_default_alerts, created_at, updated_at)
+		VALUES (?, 'u1', 'mb1', 'Route invitation', ?, ?, 'UTC', 'none', '[]', '[]', ?, 'needs-action', 'm-route-invite', 'org@example.test', 0, 0, 'route-invite@example.test', 'org@example.test', 'public', 'confirmed', ?, 0, 0, ?, ?)`)
+		.run(id, start, start + 3600, JSON.stringify(["owner@example.test", "org@example.test"]), JSON.stringify(participants), now, now);
+	await seedInviteMessage(f, "m-route-invite", ics(
+		"BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Test//EN", "METHOD:REQUEST", "BEGIN:VEVENT", "UID:route-invite@example.test",
+		"DTSTAMP:20270101T000000Z", "DTSTART:20271101T090000Z", "DTEND:20271101T100000Z", "SEQUENCE:0", "SUMMARY:Route invitation",
+		"ORGANIZER:mailto:org@example.test", "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:owner@example.test", "END:VEVENT", "END:VCALENDAR",
+	), "org@example.test");
+	const answered = await app.invitePost(new Request(`${ORIGIN}/api/messages/m-route-invite/invite`, {
+		method: "POST", headers: { "Content-Type": "application/json", Origin: ORIGIN }, body: JSON.stringify({ response: "accepted", sendReply: false }),
+	}), { params: Promise.resolve({ messageId: "m-route-invite" }) });
+	assert.equal(answered.status, 200, await answered.clone().text());
+	const event = await readEvent(f, id);
+	assert.equal(event.participants.p1.participationStatus, "accepted");
+});
+
+test("real mail reply and web routes keep occurrence answers across a this-and-following split", async (t) => {
+	const f = await fixture(t, { multiple: true });
+	const participants = {
+		p1: { "@type": "Participant", calendarAddress: "mailto:owner@example.test", email: "owner@example.test", isOwner: true, role: "chair", participationStatus: "accepted", expectReply: false },
+		p2: { "@type": "Participant", calendarAddress: "mailto:guest@example.test", email: "guest@example.test", role: "required", participationStatus: "needs-action", expectReply: true },
+	};
+	const uid = "route-split@example.test";
+	const { id } = await createEvent(f, baseEvent({
+		uid, title: "Route series", start: "2027-09-01T09:00:00", duration: "PT1H", timeZone: "UTC", recurrenceRule: { frequency: "daily", count: 5 },
+		organizerCalendarAddress: "mailto:owner@example.test", participants,
+	}));
+	const reply = (messageId, occurrence) => app.registerInboundInvite(f.env, {
+		userId: "u1", mailboxId: "mb1", messageId, senderAddress: "guest@example.test", dmarc: "pass",
+		attachments: [{ filename: "reply.ics", type: "text/calendar; charset=utf-8", content: new TextEncoder().encode(ics(
+			"BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Test//EN", "METHOD:REPLY", "BEGIN:VEVENT", `UID:${uid}`, "DTSTAMP:20270101T000000Z",
+			"DTSTART:20270901T090000Z", "DTEND:20270901T100000Z", "SEQUENCE:0", "ORGANIZER:mailto:owner@example.test",
+			"ATTENDEE;PARTSTAT=ACCEPTED;CN=Guest:mailto:guest@example.test", `RECURRENCE-ID:${occurrence}`, "END:VEVENT", "END:VCALENDAR",
+		)).buffer }],
+	});
+	await reply("m-route-reply-1", "20270902T090000Z");
+	await reply("m-route-reply-2", "20270904T090000Z");
+	assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM calendar_occurrence_responses WHERE event_id = ?").get(id).n, 2);
+	const beforeSplit = await readEvent(f, id);
+	assert.equal(beforeSplit.recurrenceOverrides["2027-09-02T09:00:00"].participants.p2.participationStatus, "accepted");
+	assert.equal(beforeSplit.recurrenceOverrides["2027-09-04T09:00:00"].participants.p2.participationStatus, "accepted");
+	const webBefore = await app.eventsGet(new Request(`${ORIGIN}/api/calendar/events?start=2027-09-01T00:00:00.000Z&end=2027-09-10T00:00:00.000Z`));
+	assert.equal(webBefore.status, 200, await webBefore.clone().text());
+	const webData = await webBefore.json();
+	assert.ok(webData.occurrenceResponses?.[id]?.some((entry) => entry.guest === "guest@example.test" && entry.status === "accepted"));
+	const split = await app.eventPatch(new Request(`${ORIGIN}/api/calendar/events/${id}`, {
+		method: "PATCH", headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({
+			title: "Forked series", description: "", location: "", attendees: ["guest@example.test"],
+			startsAt: "2027-09-03T09:00:00Z", endsAt: "2027-09-03T10:00:00Z", repeat: "daily", timeZone: "UTC",
+			effectiveFrom: "2027-09-03T09:00:00Z",
+		}),
+	}), { params: Promise.resolve({ eventId: id }) });
+	assert.equal(split.status, 200, await split.clone().text());
+	const fork = f.sqlite.prepare("SELECT id FROM calendar_events WHERE user_id = 'u1' AND title = 'Forked series' AND recurrence_id IS NULL").get();
+	assert.ok(fork, "web split created the fork");
+	const oldAfter = await readEvent(f, id);
+	const forkAfter = await readEvent(f, fork.id);
+	assert.equal(oldAfter.recurrenceOverrides?.["2027-09-02T09:00:00"]?.participants?.p2?.participationStatus, "accepted");
+	assert.equal(forkAfter.recurrenceOverrides?.["2027-09-04T09:00:00"]?.participants?.p2?.participationStatus, "accepted", "the fork keeps the answered occurrence after the split");
+});
+
+test("old databases and mailbox-scoped keys keep safe calendar behaviour", async (t) => {
+	const old = await fixture(t);
+	const oldGet = await call(old, "Calendar/get", {});
+	assert.equal(oldGet.list.length, 1);
+	assert.equal((await call(old, "Calendar/set", { create: { c: { name: "Nope" } } })).notCreated.c.type, "singleton");
+	const oldForeign = await call(old, "CalendarEvent/set", { create: { c: baseEvent({ calendarIds: { "cal-other": true }, uid: "old-foreign@example.test" }) } });
+	assert.equal(oldForeign.notCreated.c.type, "invalidProperties");
+	assert.deepEqual(oldForeign.notCreated.c.properties, ["calendarIds"]);
+
+	const f = await fixture(t, { multiple: true });
+	const work = await createCalendar(f, { name: "Work" });
+	const scopedKey = await newScopedKey(f, ["mb1"]);
+	const scopedCall = async (methodCalls) => api(f, methodCalls, USING, f.env, scopedKey);
+	const scopedList = await scopedCall([["Calendar/get", { accountId: "u1" }, "g"]]);
+	assert.equal(scopedList.methodResponses[0][1].list.length, 2);
+	assert.equal(scopedList.methodResponses[0][1].list.find((item) => item.id === "cal-u1").myRights.mayDelete, false);
+	const scopedCreate = await scopedCall([["Calendar/set", { accountId: "u1", create: { c: { name: "Nope" } } }, "c"]]);
+	assert.equal(scopedCreate.methodResponses[0][1].notCreated.c.type, "forbidden");
+	const scopedUpdateWork = await scopedCall([["Calendar/set", { accountId: "u1", update: { "cal-work": { name: "Nope" } } }, "u"]]);
+	assert.equal(scopedUpdateWork.methodResponses[0][1].notUpdated["cal-work"].type, "forbidden");
+	const scopedDestroy = await scopedCall([["Calendar/set", { accountId: "u1", destroy: ["cal-work"] }, "d"]]);
+	assert.equal(scopedDestroy.methodResponses[0][1].notDestroyed["cal-work"].type, "forbidden");
+	const scopedDefault = await scopedCall([["Calendar/set", { accountId: "u1", onSuccessSetIsDefault: "cal-work" }, "default"]]);
+	assert.equal(scopedDefault.methodResponses[0][0], "Calendar/set", JSON.stringify(scopedDefault));
+	assert.equal(scopedDefault.methodResponses[0][1].error, undefined);
+	assert.equal(scopedDefault.methodResponses[0][1].updated, undefined, "a scoped key cannot switch the default, and the call still stands");
+	assert.equal((await call(f, "Calendar/get", { ids: [work.id] })).list[0].isDefault, false);
+	const scopedBaseUpdate = await scopedCall([["Calendar/set", { accountId: "u1", update: { "cal-u1": { name: "Scoped base", color: "#123456" } } }, "base"]]);
+	assert.equal(scopedBaseUpdate.methodResponses[0][1].updated["cal-u1"], null, JSON.stringify(scopedBaseUpdate));
+	const scopedEvent = await scopedCall([["CalendarEvent/set", {
+		accountId: "u1",
+		create: { e: baseEvent({ calendarIds: { [work.id]: true }, uid: "scoped-work@example.test" }) },
+	}, "e"]]);
+	const scopedCreated = scopedEvent.methodResponses[0][1].created.e;
+	assert.ok(scopedCreated, JSON.stringify(scopedEvent));
+	assert.deepEqual((await readEvent(f, scopedCreated.id)).calendarIds, { [work.id]: true });
 });

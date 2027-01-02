@@ -1,4 +1,5 @@
 import type { Area, DavContext, Member } from "./collections";
+import type { Calendar } from "@/lib/calendar/calendars";
 import type { ListedRow, Property } from "./common";
 import type { DavElement } from "./xml";
 import type { DavResponse } from "./xml-writer";
@@ -42,11 +43,17 @@ export type DavAreaAdapter = {
 	multiget(ctx: DavContext, names: string[], wanted: DavElement | undefined, found: Set<string>): AsyncGenerator<DavResponse[]>;
 	/** calendar-query / addressbook-query. */
 	query(ctx: DavContext, root: DavElement, wanted: DavElement | undefined): Promise<Response>;
-	/** For sync-collection: the live rows among these object keys, and the names of hidden ones that left the collection. */
-	liveNames(env: CloudflareEnv, userId: string, keys: string[]): Promise<Map<string, { name: string; updatedAt: Date }>>;
-	hiddenNames(env: CloudflareEnv, userId: string, keys: string[]): Promise<Map<string, string>>;
+	/** For sync-collection: the live rows among these object keys in the addressed calendar (none for address books), and the names of hidden ones that left the collection. */
+	liveNames(env: CloudflareEnv, userId: string, keys: string[], calendar?: Calendar): Promise<Map<string, { name: string; updatedAt: Date }>>;
+	hiddenNames(env: CloudflareEnv, userId: string, keys: string[], calendar?: Calendar): Promise<Map<string, string>>;
+	/** Optional: the names among these that are currently live in the collection (used to suppress contradictory 404s). */
+	liveNamed?(env: CloudflareEnv, userId: string, calendar: Calendar | undefined, names: string[]): Promise<Set<string>>;
 	put(ctx: DavContext, name: string, request: Request, own: { addresses: () => Promise<string[]> }): Promise<Response>;
 	remove(ctx: DavContext, name: string, request: Request): Promise<Response>;
+	/** Calendar area only: move or rename a resource, optionally replacing the destination. */
+	move?(ctx: DavContext, name: string, destination: { ctx: DavContext; name: string }, request: Request): Promise<Response>;
+	/** Calendar area only: delete a further calendar with its events. */
+	removeCollection?(ctx: DavContext, request: Request): Promise<Response>;
 	/** Before a read of the collection (the address book seeds itself from existing contacts). */
 	beforeRead?(env: CloudflareEnv, userId: string): Promise<void>;
 };

@@ -251,16 +251,24 @@ On a mailbox's settings page, **Generate masked address** creates a random alias
 
 | Route | Purpose |
 | --- | --- |
-| `GET /api/calendar/events?start=&end=` | List an ISO 8601 range (default next 31 days); series appear once |
-| `POST /api/calendar/events` | `{ title, startsAt, endsAt, description?, location?, attendees?, color?, repeat?, repeatDays?, timeZone?, mailboxId?, from? }` |
-| `PATCH /api/calendar/events/[eventId]` | Update an event or series. For a repeating event, pass an occurrence ID or `effectiveFrom` to change it from that occurrence onward. An event whose repeat was set in another app has `repeat: "custom"` and an `rrule`; it is edited as a whole series, and sending another `repeat` replaces the rule. Only its time of day may change; a `startsAt` on another day answers 409. Like `POST`, the response carries `inviteErrors` when some updated invitations could not be sent |
+| `GET /api/calendar/events?start=&end=` | List an ISO 8601 range (default next 31 days); series appear once. Each event carries `calendarId` and `useCalendarColor` |
+| `POST /api/calendar/events` | `{ title, startsAt, endsAt, description?, location?, attendees?, color?, calendarId?, useCalendarColor?, repeat?, repeatDays?, timeZone?, mailboxId?, from? }`. Omitted `calendarId` is the default calendar, `null` the base calendar. Omitted `useCalendarColor` is true unless `color` is given |
+| `PATCH /api/calendar/events/[eventId]` | Update an event or series. For a repeating event, pass an occurrence ID or `effectiveFrom` to change it from that occurrence onward; `calendarId` moves the series and omitted keeps it. An event whose repeat was set in another app has `repeat: "custom"` and an `rrule`; it is edited as a whole series, and sending another `repeat` replaces the rule. Only its time of day may change; a `startsAt` on another day answers 409. `useCalendarColor` true shows the calendar's colour; sending `color` without it chooses the event's own colour only when the colour differs from the stored one, so echoing the `color` returned by GET keeps a calendar-coloured event calendar-coloured. Stored hex colours (for example from a phone) are kept unchanged when omitted or echoed. Moving one occurrence of a CalDAV series to another calendar answers 409; move the whole series instead. Like `POST`, the response carries `inviteErrors` when some updated invitations could not be sent |
 | `DELETE /api/calendar/events/[eventId]` | Delete an event, or a series from an occurrence |
+| `GET /api/calendar/calendars` | List the user's calendars with `id`, `name`, `color`, `isVisible`, `inAvailability`, `isDefault`, `isBase` and `eventCount` |
+| `POST /api/calendar/calendars` | Create a calendar: `{ name, color?, inAvailability?, isVisible? }`. At most 50 calendars, names up to 255 bytes |
+| `PATCH /api/calendar/calendars/[calendarId]` | Change `name`, `color`, `isVisible`, `inAvailability`, or send `{ isDefault: true }` to make it the default |
+| `DELETE /api/calendar/calendars/[calendarId]` | Delete a calendar: `{ mode: "move", targetId }` moves its events to another calendar, `{ mode: "delete" }` deletes them. One request handles one page of at most 50 events and answers `{ ok: true, done, deleted, moved }` with that page's counts; repeat the same request while `done` is `false`. The calendar row is removed last, so an interrupted delete can be repeated and continues with the remaining events. Activity is logged and video-call rooms are closed for a page before its rows are removed. No cancellation mail is sent. The base and default calendars cannot be deleted |
 
-Auth: session, or a key with `calendar:read` / `calendar:write`. Invitations also need `send` on the mailbox.
+Auth: session, or a key with `calendar:read` / `calendar:write`. Invitations also need `send` on the mailbox. Creating, changing, deleting calendars and choosing the default need a session or a key that is not limited to mailboxes; `calendar:read` may list calendars. A mailbox-limited key with write access places events as before.
 
+- Calendar ids are collection ids (`cal:<userId>`, `cal:<userId>:<slug>`), JMAP ids (`cal-<userId>`, `cal-<slug>`) or slugs; every lookup is within the signed-in user, and another user's id answers like an unknown one.
 - `repeat`: `daily`, `weekly`, `monthly`, `weekdays`, with an optional end and skipped dates.
 - With attendees and a sending mailbox, invitations, updates and cancellations are emailed as `.ics`. Failed addresses are returned in `inviteErrors`.
 - MCP and assistant events send no invitations ([tools](email-assistant-and-mcp.md#calendar-tools)).
+- `GET /api/calendar/feed?key=<calendar:read key>` lists all calendars; add `&calendar=<id>` to subscribe to one. Hidden calendars stay in feeds and sync.
+- `POST /api/import/calendar` accepts `source.calendarId` to import into an existing calendar or `source.newCalendar: true` to use a calendar named and coloured after the file. Events in a new calendar or an existing target show that calendar's colour; the swatch stays the event's own colour only for imports without a target. File names longer than 255 UTF-8 bytes are cut at a character boundary. A new calendar that receives no event (for example all UIDs already exist) is removed again.
+- A single-calendar feed link still uses a key that can read all calendars if the `calendar=` parameter is removed; treat the link as a secret and revoke it under Settings → API keys.
 
 ## Booking pages
 

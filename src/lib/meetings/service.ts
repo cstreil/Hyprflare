@@ -1,5 +1,5 @@
 import type { VideoHost, VideoProvider } from "@mailflare/plugin-sdk/video";
-import { and, eq, like, lt, ne } from "drizzle-orm";
+import { and, eq, inArray, like, lt, ne } from "drizzle-orm";
 import { getDb } from "@/db";
 import { meetingLinks } from "@/db/schema";
 import { isAppAvailable } from "@/lib/apps/availability";
@@ -93,6 +93,24 @@ export async function cancelMeetingForEvent(env: CloudflareEnv, userId: string, 
 		await db.update(meetingLinks).set({ status: "cancelled", updatedAt: new Date() }).where(eq(meetingLinks.id, row.id));
 		const provider = videoProviders.find((candidate) => candidate.provider === row.provider);
 		if (provider?.cancelRoom && row.providerRoomId) await provider.cancelRoom(hostFor(env, provider), { providerRoomId: row.providerRoomId }).catch((error) => console.error("Cancelling a video room failed", error));
+	}
+}
+
+/**
+ * Cancels the meeting links of several events with a fixed number of database queries. Providers are closed before
+ * the rows are marked cancelled, so a retry after a crash closes the same rooms again instead of losing them.
+ */
+export async function cancelMeetingsForEvents(env: CloudflareEnv, userId: string, eventIds: readonly string[]): Promise<void> {
+	if (!eventIds.length) return;
+	const db = getDb(env);
+	const rows = await db.select().from(meetingLinks).where(and(eq(meetingLinks.userId, userId), inArray(meetingLinks.eventId, [...eventIds])));
+	const active = rows.filter((row) => row.status !== "cancelled");
+	if (!active.length) return;
+	for (const row of active) await closeRoom(env, row);
+	const now = new Date();
+	for (let offset = 0; offset < active.length; offset += 50) {
+		const ids = active.slice(offset, offset + 50).map((row) => row.id);
+		await db.update(meetingLinks).set({ status: "cancelled", updatedAt: now }).where(and(eq(meetingLinks.userId, userId), inArray(meetingLinks.id, ids)));
 	}
 }
 
